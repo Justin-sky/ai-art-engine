@@ -94,6 +94,36 @@ export const PROVIDER_ERRORS = {
     'provider.noMusicResult',
     '模型未返回音乐数据',
     'The model returned no music data'
+  ),
+  customHttpMissingBaseUrl: defErrSimple(
+    'provider.customHttp.missingBaseUrl',
+    '请先填写自定义 HTTP 端点的 Base URL',
+    'Please set the Base URL for the custom HTTP endpoint first'
+  ),
+  customHttpInvalidBaseUrl: defErr<{ url: string }>(
+    'provider.customHttp.invalidBaseUrl',
+    ({ url }) => `自定义 HTTP 端点 Base URL 无效：${url}`,
+    ({ url }) => `Invalid custom HTTP endpoint Base URL: ${url}`
+  ),
+  customHttpMissingProfile: defErrSimple(
+    'provider.customHttp.missingProfile',
+    '该自定义提供商缺少有效的 customHttp 协议配置，请检查设置中的数据配置',
+    'This custom provider is missing a valid customHttp profile; check the data configuration in settings'
+  ),
+  customHttpMissingImageConfig: defErrSimple(
+    'provider.customHttp.missingImageConfig',
+    'customHttp 配置缺少图片生成所需的 image 请求与轮询配置',
+    'The customHttp profile is missing the image submit/query configuration'
+  ),
+  customHttpReferenceUnsupported: defErrSimple(
+    'provider.customHttp.referenceUnsupported',
+    '该数据配置的参考图字段仅支持 http(s) URL',
+    'The configured reference-image field supports only http(s) URLs'
+  ),
+  customHttpApiError: defErr<{ code: string; message: string }>(
+    'provider.customHttp.apiError',
+    ({ code, message }) => `自定义 HTTP 接口错误 ${code}: ${message}`,
+    ({ code, message }) => `Custom HTTP API error ${code}: ${message}`
   )
 } satisfies Record<string, BiDef<never> | BiDef<undefined>>
 

@@ -592,10 +592,126 @@ export default {
       customApiStyleOptions: {
         openai: 'OpenAI 兼容',
         anthropic: 'Anthropic',
-        gemini: 'Gemini'
+        gemini: 'Gemini',
+        http: 'HTTP 自定义配置'
       },
       customApiStyleHint:
         '当前端点类型：{style}。OpenAI 兼容覆盖多数中转站 / one-api / vLLM 等，能力与官方 OpenAI 相同：文本、图片、语音（POST /audio/speech），不含视频。Gemini 走 Google 官方 OpenAI 兼容层；Anthropic 使用 Messages API，仅文本。KodikRouter 填 https://api.kodikrouter.ru/v1，语音请求必须带 voice。',
+      customHttpStyleHint:
+        '当前端点类型：HTTP 自定义配置。请求模板、字段映射、响应取值路径、异步任务轮询与静态模型目录由设置持久化数据中的 customHttp 配置声明；未在代码中内置任何厂商端点。',
+      customHttpProfile: {
+        title: 'HTTP 协议配置',
+        edit: '配置 HTTP 协议',
+        close: '关闭',
+        cancel: '取消',
+        save: '保存',
+        summaryUnconfigured: '尚未配置请求模板与模型，点击右侧按钮完成配置',
+        summaryLine: '提交 {submit} → 轮询 {query} · {n} 个模型',
+        tabs: {
+          basic: '基础与鉴权',
+          submit: '提交请求',
+          query: '查询请求',
+          models: '模型目录',
+          preview: '请求预览',
+          json: '高级 JSON'
+        },
+        imageModality: '支持图片生成',
+        basicHint:
+          '请求最终地址为 Base URL + 请求路径；Base URL 使用卡片上方的输入框。鉴权 Header 名与前缀留空时分别回退为 Authorization 与 Bearer。',
+        authHeader: '鉴权 Header 名',
+        authScheme: '鉴权前缀（留空则直接使用 Key）',
+        responseTitle: '响应判定与错误提取',
+        responseSuccessPath: '成功判定路径',
+        responseSuccessValue: '成功值（留空则只检查路径存在）',
+        responseErrorCodePath: '错误码路径',
+        responseErrorMessagePath: '错误消息路径',
+        pathExample: '例如 data.task_id',
+        successValuePlaceholder: '例如 0 或 success',
+        method: '方法',
+        path: '请求路径',
+        pathPlaceholder: '例如 /v1/images/generate',
+        encoding: '请求编码',
+        encodingJson: 'JSON',
+        encodingForm: 'Form URL Encoded',
+        taskIdPath: '任务 ID 路径',
+        resultUrlsPath: '结果 URL 路径',
+        pollIntervalMs: '轮询间隔（毫秒）',
+        pollIntervalPlaceholder: '默认 2000',
+        maxAttempts: '最大轮询次数',
+        maxAttemptsPlaceholder: '默认 300',
+        fieldsTitle: '字段映射',
+        emptyFields: '暂无字段映射，点击下方按钮添加请求字段。',
+        fieldName: '请求字段名',
+        fieldNamePlaceholder: '例如 prompt',
+        removeField: '删除',
+        fieldSource: '变量来源',
+        fieldSourceNone: '不使用变量',
+        fieldLiteral: '固定值',
+        fieldDefault: '默认值',
+        fieldEncode: '编码',
+        fieldEncodeDefault: '默认',
+        fieldEncodePlain: '纯文本',
+        fieldEncodeJson: 'JSON 字符串',
+        fieldTransform: '转换',
+        fieldTransformNone: '无',
+        fieldTransformLower: '小写',
+        fieldTransformUpper: '大写',
+        fieldOmitIfValues: '特定值省略（逗号分隔）',
+        fieldOmitIfEmpty: '空值省略',
+        fieldOnlyHttpUrls: '仅允许 http(s) 链接',
+        addField: '添加字段',
+        modelsHint:
+          '模型目录是图片页签可勾选模型的来源；图片页签手动填写的模型也会同步到这里。能力 JSON 可留空。',
+        emptyModels: '暂无模型，点击下方按钮添加。',
+        modelId: '模型 ID',
+        modelIdPlaceholder: '例如 image-model-a',
+        modelName: '显示名（留空同 ID）',
+        modelCapabilities: '能力（JSON，可留空）',
+        capabilitiesPlaceholder:
+          '填写能力字段的 JSON，例如 supported_parameters、supported_resolutions',
+        addModel: '添加模型',
+        previewHint: '使用示例变量生成，不会发送真实请求；密钥以 *** 代替。',
+        previewBaseUrl: 'Base URL',
+        previewMissingBaseUrl: '（未填写 Base URL）',
+        previewSubmit: '提交请求',
+        previewHeaders: '请求头',
+        previewBody: '请求字段',
+        previewQuery: '查询请求',
+        jsonHint: '直接编辑完整的 customHttp 配置；应用后会覆盖当前表单内容。',
+        jsonApply: '应用 JSON 到表单',
+        jsonLoadCurrent: '从表单生成 JSON',
+        jsonInvalidJson: 'JSON 解析失败：{detail}',
+        jsonInvalidProfile:
+          '配置不完整：需要有效的 image（submit/query 路径、taskIdPath、resultUrlsPath）',
+        jsonApplied: '已应用到表单',
+        errors: {
+          missingSubmitPath: '请填写提交请求的路径',
+          missingQueryPath: '请填写查询请求的路径',
+          missingTaskIdPath: '请填写任务 ID 路径',
+          missingResultUrlsPath: '请填写结果 URL 路径',
+          missingFieldName: '{section}：字段映射第 {row} 行缺少字段名',
+          fieldSourceConflict: '{section}：字段「{name}」同时设置了变量来源和固定值',
+          fieldEmpty: '{section}：字段「{name}」需要设置变量来源、固定值或默认值',
+          missingModelId: '模型第 {row} 行缺少模型 ID',
+          duplicateModelId: '模型 ID 重复：{id}',
+          invalidCapabilities: '模型「{id}」的能力必须是 JSON 对象',
+          invalidPollInterval: '轮询间隔需要是正整数',
+          invalidMaxAttempts: '最大轮询次数需要是正整数',
+          invalidProfile: '配置不完整，请检查请求路径与字段映射'
+        },
+        fieldSources: {
+          prompt: '提示词 prompt',
+          model: '模型 model',
+          resolution: '分辨率 resolution',
+          aspectRatio: '宽高比 aspectRatio',
+          quality: '质量 quality',
+          outputFormat: '输出格式 outputFormat',
+          n: '数量 n',
+          seed: '随机种子 seed',
+          taskId: '任务 ID taskId',
+          inputReferences: '参考图 inputReferences'
+        }
+      },
       customBaseUrlPlaceholder:
         '例如 https://api.openai.com/v1、https://api.kodikrouter.ru/v1、https://generativelanguage.googleapis.com/v1beta/openai 或 https://api.anthropic.com',
       nativeBaseUrl: 'ComfyUI 本体地址',
@@ -832,6 +948,10 @@ export default {
           '图片生成走 OpenAI 兼容 /images/generations（如 gpt-image-1 / dall-e-3 / FLUX），参考图走 /images/edits。目录不自动识别图片模型，请在下方手动填写图片模型 id 并勾选。',
         audio:
           '语音合成走 OpenAI 的 POST /audio/speech（model + input + voice）。GET /models 不提供音色列表，请在下方手填模型 id，音色在声音节点里填。KodikRouter 把 voice 当必填，留空会返回 400。'
+      },
+      customHttpModalityHint: {
+        image:
+          '图片生成按 customHttp 配置的提交请求与轮询请求执行，从响应路径读取任务 id 与结果 URL；模型目录和参数能力取自配置中的 models。'
       }
     },
     yoloModels: {

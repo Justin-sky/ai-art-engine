@@ -112,6 +112,7 @@ describe('设置页模态页签', () => {
       )
     ).toEqual(['text', 'image', 'audio'])
     expect(settingsModalitiesFor(provider('custom', { apiStyle: 'anthropic' }))).toEqual(['text'])
+    expect(settingsModalitiesFor(provider('custom', { apiStyle: 'http' }))).toEqual(['image'])
   })
 
   it('每个页签都在 MODEL_MODALITIES 里（不产生未知模态）', () => {

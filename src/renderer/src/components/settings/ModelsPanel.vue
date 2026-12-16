@@ -133,18 +133,23 @@
         <label v-if="isCustomProvider(provider)">
           {{ t('settings.models.customApiStyle') }}
           <select v-model="provider.apiStyle" class="api-style-select">
-            <option v-for="style in CUSTOM_API_STYLES" :key="style.value" :value="style.value">
-              {{ t(`settings.models.customApiStyleOptions.${style.value}`) }}
+            <option v-for="style in CUSTOM_API_STYLES" :key="style" :value="style">
+              {{ t(`settings.models.customApiStyleOptions.${style}`) }}
             </option>
           </select>
         </label>
         <p v-if="isCustomProvider(provider)" class="meta">
-          {{
-            t('settings.models.customApiStyleHint', {
-              style: t(`settings.models.customApiStyleOptions.${provider.apiStyle ?? 'openai'}`)
-            })
-          }}
+          {{ customApiStyleHintText(provider) }}
         </p>
+        <div v-if="isHttpCustomProvider(provider)" class="http-profile-bar">
+          <div class="http-profile-info">
+            <strong>{{ t('settings.models.customHttpProfile.title') }}</strong>
+            <span class="meta">{{ httpProfileSummaryText(provider) }}</span>
+          </div>
+          <button type="button" class="http-profile-edit-btn" @click="openHttpEditor(provider)">
+            {{ t('settings.models.customHttpProfile.edit') }}
+          </button>
+        </div>
         <label>
           {{ t('settings.models.baseUrl') }}
           <input
@@ -467,6 +472,13 @@
         </p>
       </div>
     </article>
+
+    <CustomHttpProfileEditor
+      v-if="editingHttpProvider"
+      :provider="editingHttpProvider"
+      @close="closeHttpEditor"
+      @save="saveHttpProfile"
+    />
   </div>
 </template>
 
@@ -474,6 +486,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type { AppSettings } from '@shared/domain'
 import {
+  CUSTOM_API_STYLES,
   MODEL_MODALITIES,
   MODEL_PROVIDER_KINDS,
   VOLCENGINE_OPENSPEECH_CREDENTIALS_URL,
@@ -485,15 +498,21 @@ import {
   modalityConfig,
   modelProviderCredentialsUrl,
   pickActiveProvider,
+  resolveCustomApiStyle,
   syncModalityCatalogEntries,
   type CatalogModel,
-  type CustomApiStyle,
   type ModelModality,
   type ModelProviderInstance,
   type ModelProviderKindMeta,
   type ModelProviderKind
 } from '@shared/modelProvider'
 import { settingsModalitiesFor } from '@shared/modelProviders/settingsModalities'
+import { customProviderModalityHintGroup } from '@shared/modelProviders/custom/modelCapabilities'
+import {
+  normalizeCustomHttpProfile,
+  type CustomHttpProfile
+} from '@shared/modelProviders/custom/httpProfile'
+import { summarizeCustomHttpProfile } from '@shared/modelProviders/custom/httpProfileForm'
 import {
   getStaticCatalogForProvider,
   resolveStaticCapabilitiesForProvider
@@ -501,19 +520,13 @@ import {
 import { useStudioI18n } from '../../composables/useStudioI18n'
 import { clearImageGenerateCapabilitiesCache } from '../../features/graph/model/imageGenerateCapabilities'
 import { clearVideoGenerateCapabilitiesCache } from '../../features/graph/model/videoGenerateCapabilities'
+import CustomHttpProfileEditor from './CustomHttpProfileEditor.vue'
 
 const props = defineProps<{
   models: AppSettings['models']
 }>()
 
 const { t, te } = useStudioI18n()
-
-/** 自定义提供商的端点类型选项（与 @shared/modelProvider 的 CustomApiStyle 对齐） */
-const CUSTOM_API_STYLES: ReadonlyArray<{ value: CustomApiStyle }> = [
-  { value: 'openai' },
-  { value: 'anthropic' },
-  { value: 'gemini' }
-]
 
 /**
  * 各提供商可用的模态页签。
@@ -578,7 +591,7 @@ function ensureProviderCatalog(
   const mod = targetModality ?? currentModality(provider)
   const key = catalogKey(provider.id, mod)
   if (catalogs[key] !== undefined) return
-  const staticList = getStaticCatalogForProvider(provider.providerKind, mod)
+  const staticList = getStaticCatalogForProvider(provider.providerKind, mod, provider)
   const sel = modalityConfig(provider, mod)
   const next: CatalogModel[] = [...staticList]
   const seen = new Set(next.map((m) => m.id))
@@ -616,7 +629,7 @@ function ensureProviderCatalog(
 function seedDefaultModelsForNewProvider(provider: ModelProviderInstance): void {
   for (const mod of settingsModalitiesFor(provider)) {
     if (provider.providerKind === 'volcengine-ark' && mod === 'audio') continue
-    const staticList = getStaticCatalogForProvider(provider.providerKind, mod)
+    const staticList = getStaticCatalogForProvider(provider.providerKind, mod, provider)
     if (!staticList.length) continue
     ensureProviderCatalog(provider, mod)
     const sel = modalityConfig(provider, mod)
@@ -789,8 +802,89 @@ function credentialsHintText(kind: ModelProviderKind): string {
   return t('settings.models.credentialsHint.openrouter')
 }
 
+function customApiStyleHintText(provider: ModelProviderInstance): string {
+  const style = resolveCustomApiStyle(provider)
+  if (style === 'http') return t('settings.models.customHttpStyleHint')
+  return t('settings.models.customApiStyleHint', {
+    style: t(`settings.models.customApiStyleOptions.${style}`)
+  })
+}
+
+function isHttpCustomProvider(provider: ModelProviderInstance): boolean {
+  return isCustomProvider(provider) && resolveCustomApiStyle(provider) === 'http'
+}
+
+const editingHttpProviderId = ref<string | null>(null)
+
+const editingHttpProvider = computed(() => {
+  const id = editingHttpProviderId.value
+  if (!id) return null
+  return props.models.providers.find((p) => p.id === id) ?? null
+})
+
+function openHttpEditor(provider: ModelProviderInstance): void {
+  editingHttpProviderId.value = provider.id
+}
+
+function closeHttpEditor(): void {
+  editingHttpProviderId.value = null
+}
+
+function httpProfileSummaryText(provider: ModelProviderInstance): string {
+  const summary = summarizeCustomHttpProfile(provider.customHttp)
+  if (!summary.configured) return t('settings.models.customHttpProfile.summaryUnconfigured')
+  return t('settings.models.customHttpProfile.summaryLine', {
+    submit: `${summary.submitMethod} ${summary.submitPath || '-'}`,
+    query: `${summary.queryMethod} ${summary.queryPath || '-'}`,
+    n: summary.modelCount
+  })
+}
+
+function reconcileHttpModels(provider: ModelProviderInstance, profile: CustomHttpProfile): void {
+  const modality: ModelModality = 'image'
+  const key = catalogKey(provider.id, modality)
+  delete catalogs[key]
+  delete catalogErrors[key]
+
+  const sel = modalityConfig(provider, modality)
+  const allowed = new Set((profile.models ?? []).map((model) => model.id))
+  sel.selectedModelIds = sel.selectedModelIds.filter((id) => allowed.has(id))
+  const existingCatalog = { ...(sel.catalog ?? {}) }
+  for (const id of Object.keys(existingCatalog)) {
+    if (!allowed.has(id)) delete existingCatalog[id]
+  }
+  sel.catalog = Object.keys(existingCatalog).length ? existingCatalog : undefined
+  if (sel.defaultModelId && !sel.selectedModelIds.includes(sel.defaultModelId)) {
+    sel.defaultModelId = sel.selectedModelIds[0] ?? ''
+  }
+
+  ensureProviderCatalog(provider, modality)
+  const staticModels = getStaticCatalogForProvider(provider.providerKind, modality, provider)
+  const modelById = new Map(staticModels.map((model) => [model.id, model]))
+  const catalog = { ...(sel.catalog ?? {}) }
+  for (const id of sel.selectedModelIds) {
+    const model = modelById.get(id)
+    if (model) catalog[id] = catalogEntryFromModel(model)
+  }
+  sel.catalog = Object.keys(catalog).length ? catalog : undefined
+  delete autoRefreshedKeys[key]
+  clearImageGenerateCapabilitiesCache()
+  clearVideoGenerateCapabilitiesCache()
+}
+
+function saveHttpProfile(profile: CustomHttpProfile): void {
+  const provider = editingHttpProvider.value
+  if (!provider) {
+    editingHttpProviderId.value = null
+    return
+  }
+  provider.customHttp = profile
+  reconcileHttpModels(provider, profile)
+  editingHttpProviderId.value = null
+}
+
 function resolveProviderModalityHintGroup(provider: ModelProviderInstance): string | null {
-  if (isCustomProvider(provider)) return 'customModalityHint'
+  if (isCustomProvider(provider)) return customProviderModalityHintGroup(provider)
   if (provider.providerKind === 'moonshot') return 'moonshotModalityHint'
   if (provider.providerKind === 'google') return 'googleModalityHint'
   if (provider.providerKind === 'xai') return 'xaiModalityHint'
@@ -921,7 +1015,8 @@ async function refreshModels(
       baseUrl: latestBefore.baseUrl,
       nativeBaseUrl: latestBefore.nativeBaseUrl,
       providerKind: latestBefore.providerKind,
-      apiStyle: latestBefore.apiStyle
+      apiStyle: latestBefore.apiStyle,
+      customHttp: normalizeCustomHttpProfile(latestBefore.customHttp)
     })
     if (seq !== refreshSeqByKey[key]) return
 
@@ -1046,13 +1141,28 @@ function addManualModel(provider: ModelProviderInstance, modality: ModelModality
   const key = catalogKey(provider.id, modality)
   const id = (manualModelIds[key] ?? '').trim()
   if (!id) return
+  if (isHttpCustomProvider(provider)) {
+    const existingModels = provider.customHttp?.models ?? []
+    if (!existingModels.some((model) => model.id === id)) {
+      const next = normalizeCustomHttpProfile({
+        ...(provider.customHttp ?? { modalities: ['image'] }),
+        models: [...existingModels, { id, name: id }]
+      })
+      if (next) {
+        provider.customHttp = next
+        delete catalogs[key]
+        ensureProviderCatalog(provider, modality)
+      }
+    }
+  }
   const list = catalogs[key] ?? (catalogs[key] = [])
   if (!list.some((m) => m.id === id)) {
     const capabilities = resolveStaticCapabilitiesForProvider(
       provider.providerKind,
       id,
       modality,
-      id
+      id,
+      provider
     )
     list.unshift({ id, name: id, modality, ...(capabilities ? { capabilities } : {}) })
   }
@@ -1195,6 +1305,33 @@ function capabilitySummary(model: CatalogModel): string {
 
 .credentials-hint {
   margin-top: -4px;
+}
+
+.http-profile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--wash-04);
+}
+
+.http-profile-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.http-profile-info .meta {
+  margin: 0;
+  word-break: break-all;
+}
+
+.http-profile-edit-btn {
+  flex-shrink: 0;
 }
 
 /* 停用提示：用告警色，避免和上方的模态说明混成一段被忽略 */

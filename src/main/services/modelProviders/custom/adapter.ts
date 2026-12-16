@@ -26,6 +26,11 @@ import {
   generateOpenAiCompatibleText
 } from '../openaiCompat'
 import { assertAnthropicAuth, generateAnthropicText, listAnthropicModels } from './anthropic'
+import {
+  assertCustomHttpAuth,
+  generateCustomHttpImage,
+  listCustomHttpCatalogModels
+} from './httpEngine'
 
 // ── 自定义提供商适配器 ──────────────────────────────────────────────
 // 一个 kind（custom）承载多种端点类型，由实例级 apiStyle 决定走哪套协议：
@@ -33,6 +38,7 @@ import { assertAnthropicAuth, generateAnthropicText, listAnthropicModels } from 
 //                语音 /audio/speech。与官方 OpenAI 提供商同一组能力，不含视频。
 //   - gemini   ：Gemini 的 OpenAI 兼容层，请求形状与 openai 相同
 //   - anthropic：Anthropic Messages API（/v1/messages），仅文本
+//   - http     ：数据驱动的通用 HTTP 配置（provider.customHttp 声明协议）
 // 视频 / 3D 明确不支持。KodikRouter 只在语音上多一条：网关强制 body.voice。
 
 const E_CUSTOM_MISSING_BASE_URL = defErrSimple(
@@ -146,16 +152,32 @@ async function listOpenAiCompatModels(
   }
 }
 
+function unsupportedHttpFeature(
+  provider: ModelProviderInstance,
+  kind: 'text' | 'speech'
+): Promise<never> {
+  return Promise.reject(
+    fail(PROVIDER_ERRORS.unsupportedModality, {
+      kind,
+      name: { zh: provider.label, en: provider.label }
+    })
+  )
+}
+
 export const customAdapter: ModelProviderAdapter = {
   kind: 'custom',
 
   async assertAuth(provider) {
     const style = resolveCustomApiStyle(provider)
     if (style === 'anthropic') return assertAnthropicAuth(provider)
+    if (style === 'http') return assertCustomHttpAuth(provider)
     return assertOpenAiCompatAuth(provider)
   },
 
   async fetchCatalog(provider, modality) {
+    if (resolveCustomApiStyle(provider) === 'http') {
+      return listCustomHttpCatalogModels(provider, modality)
+    }
     // 图片、语音都不从 GET /models 自动识别：官方 OpenAI 的这个接口只给 id，
     // 不标明是出图还是朗读。图片与语音模型 id 由用户在对应页签手填。
     if (modality === 'image' || modality === 'audio') return []
@@ -180,6 +202,7 @@ export const customAdapter: ModelProviderAdapter = {
     input: GenerateTextInput
   ): Promise<GenerateTextResult> {
     const style = resolveCustomApiStyle(provider)
+    if (style === 'http') return unsupportedHttpFeature(provider, 'text')
     if (style === 'anthropic') return generateAnthropicText(provider, modelId, input)
     return generateOpenAiCompatibleText(provider, modelId, input)
   },
@@ -189,7 +212,9 @@ export const customAdapter: ModelProviderAdapter = {
     modelId: string,
     input: GenerateImageInput
   ): Promise<GenerateImageResult> {
-    if (resolveCustomApiStyle(provider) === 'anthropic') return notSupported('image')
+    const style = resolveCustomApiStyle(provider)
+    if (style === 'anthropic') return notSupported('image')
+    if (style === 'http') return generateCustomHttpImage(provider, modelId, input)
     requireBaseUrl(provider)
     if (!provider.apiKey.trim()) throw fail(PROVIDER_ERRORS.missingApiKey)
     return generateOpenAiCompatibleImage(provider, modelId, input)
@@ -215,7 +240,9 @@ export const customAdapter: ModelProviderAdapter = {
     modelId: string,
     input: GenerateSpeechInput
   ): Promise<GenerateSpeechResult> {
-    if (resolveCustomApiStyle(provider) === 'anthropic') return notSupported('audio')
+    const style = resolveCustomApiStyle(provider)
+    if (style === 'http') return unsupportedHttpFeature(provider, 'speech')
+    if (style === 'anthropic') return notSupported('audio')
     requireBaseUrl(provider)
     if (!provider.apiKey.trim()) throw fail(PROVIDER_ERRORS.missingApiKey)
     // 与 OpenAI 提供商同一条 POST /audio/speech。

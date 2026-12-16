@@ -81,11 +81,69 @@ export async function readHttpError(err: unknown): Promise<string> {
     // 只能靠 err.message + err.code + err.cause 给出可定位的诊断串。
     if (!err.response) return annotateAxiosNetworkError(err)
     // 上游业务错：归一化出原因，统一在出口补一次可操作提示
+    const streamText = await readStreamErrorText(err.response.data)
     return withGenericUpstreamFailureHint(
-      normalizeUpstreamErrorBody(err.response.data, err.response.status)
+      normalizeUpstreamErrorBody(streamText ?? err.response.data, err.response.status)
     )
   }
   return withGenericUpstreamFailureHint(err instanceof Error ? err.message : String(err))
+}
+
+type ReadableLikeBody = AsyncIterable<Buffer | string | Uint8Array> & {
+  destroy?: () => void
+}
+
+function isReadableLikeBody(data: unknown): data is ReadableLikeBody {
+  if (!data || typeof data !== 'object') return false
+  const record = data as {
+    on?: unknown
+    pipe?: unknown
+    [Symbol.asyncIterator]?: unknown
+  }
+  return (
+    typeof record.on === 'function' &&
+    typeof record.pipe === 'function' &&
+    typeof record[Symbol.asyncIterator] === 'function'
+  )
+}
+
+const streamErrorTextCache = new WeakMap<object, Promise<string | undefined>>()
+
+/**
+ * 流式请求（`responseType: 'stream'`）失败时，axios 的 response.data 是可读流；
+ * 消费一次转成文本，并按流对象缓存结果，避免上层多次 readHttpError 时重复读取。
+ */
+function readStreamErrorText(data: unknown): Promise<string | undefined> | undefined {
+  if (!isReadableLikeBody(data)) return undefined
+  const key = data as object
+  const cached = streamErrorTextCache.get(key)
+  if (cached) return cached
+  const promise = (async (): Promise<string | undefined> => {
+    const chunks: Buffer[] = []
+    let total = 0
+    const maxBytes = 1024 * 1024
+    try {
+      for await (const chunk of data) {
+        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk)
+        total += buf.length
+        chunks.push(buf)
+        if (total > maxBytes) {
+          data.destroy?.()
+          break
+        }
+      }
+    } catch {
+      // 读取中断时按空体处理，让上层退回通用错误提示
+    }
+    if (!chunks.length) return undefined
+    const text = Buffer.concat(chunks).toString('utf8').trim()
+    if (!text) return undefined
+    return total > maxBytes
+      ? `${text.slice(0, maxBytes)}… [truncated ${total - maxBytes} bytes]`
+      : text
+  })()
+  streamErrorTextCache.set(key, promise)
+  return promise
 }
 
 /**

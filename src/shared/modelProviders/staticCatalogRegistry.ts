@@ -1,4 +1,9 @@
 import type { CatalogModel, ModelModality, ModelProviderKind } from '@shared/modelProvider'
+import {
+  listCustomProviderStaticModels,
+  resolveCustomProviderStaticCapabilities,
+  type CustomProviderStaticContext
+} from './custom/modelCapabilities'
 import { listOpenAiCatalogModels, resolveOpenAiModelCapabilities } from './openai/modelCapabilities'
 import { listOpenAiTtsCatalogModels } from './openai/ttsModels'
 import { listZhipuCatalogModels, resolveZhipuModelCapabilities } from './zhipu/modelCapabilities'
@@ -24,6 +29,8 @@ import {
   resolveMagicRouterModelCapabilities
 } from './magicrouter/modelCapabilities'
 import { listElevenModelsOfKind } from './elevenlabs/voice'
+
+export type StaticProviderContext = CustomProviderStaticContext
 
 const ANTHROPIC_STATIC_TEXT_MODELS: CatalogModel[] = [
   { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', modality: 'text' },
@@ -53,7 +60,8 @@ const MOONSHOT_STATIC_TEXT_MODELS: CatalogModel[] = [
  */
 export function getStaticCatalogForProvider(
   providerKind: ModelProviderKind,
-  modality: ModelModality
+  modality: ModelModality,
+  context?: StaticProviderContext
 ): CatalogModel[] {
   switch (providerKind) {
     case 'openai':
@@ -81,6 +89,8 @@ export function getStaticCatalogForProvider(
       return listModelScopeCatalogModels(modality)
     case 'magicrouter':
       return listMagicRouterCatalogModels(modality)
+    case 'custom':
+      return listCustomProviderStaticModels(context, modality)
     case 'elevenlabs':
       if (modality === 'audio') return listElevenModelsOfKind([], 'tts')
       if (modality === 'music') {
@@ -186,7 +196,8 @@ export function resolveStaticCapabilitiesForProvider(
   providerKind: ModelProviderKind | undefined,
   modelId: string,
   modality: ModelModality,
-  catalogName?: string
+  catalogName?: string,
+  context?: StaticProviderContext
 ): Record<string, unknown> | undefined {
   switch (providerKind) {
     case 'volcengine-ark':
@@ -257,6 +268,8 @@ export function resolveStaticCapabilitiesForProvider(
         return resolveOpenAiModelCapabilities(modelId, modality) ?? undefined
       }
       return undefined
+    case 'custom':
+      return resolveCustomProviderStaticCapabilities(context, modelId, modality)
     default:
       return undefined
   }

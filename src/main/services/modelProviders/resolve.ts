@@ -12,10 +12,12 @@ import {
   findProviderById,
   isCustomApiStyle,
   modalityConfig,
+  normalizeCustomProviderFields,
   pickActiveProvider,
   supportsSoundEffect
 } from '@shared/modelProvider'
 import { ELEVEN_SOUND_MODEL } from '@shared/modelProviders/elevenlabs/voice'
+import type { CustomHttpProfile } from '@shared/modelProviders/custom/httpProfile'
 import { settingsService } from '../settingsService'
 import { fail } from '@shared/errors/appError'
 import { PROVIDER_ERRORS } from './catalog'
@@ -127,13 +129,14 @@ export function resolveActiveSoundEffectProvider(providerInstanceId?: string): {
   nativeBaseUrl?: string
   providerKind?: ModelProviderKind
   apiStyle?: CustomApiStyle
+  customHttp?: CustomHttpProfile
 }): ModelProviderInstance {
   const settings = settingsService.get()
   const saved = findProviderById(settings.models.providers, input.providerInstanceId)
   const kind = input.providerKind ?? saved?.providerKind ?? 'openrouter'
-  const apiStyle =
-    saved?.apiStyle ??
-    (isCustomApiStyle(input.apiStyle) ? input.apiStyle : DEFAULT_CUSTOM_API_STYLE)
+  const apiStyle = isCustomApiStyle(input.apiStyle)
+    ? input.apiStyle
+    : (saved?.apiStyle ?? DEFAULT_CUSTOM_API_STYLE)
   return {
     id: input.providerInstanceId,
     providerKind: kind,
@@ -141,7 +144,12 @@ export function resolveActiveSoundEffectProvider(providerInstanceId?: string): {
     apiKey: input.apiKey ?? saved?.apiKey ?? '',
     baseUrl: input.baseUrl ?? saved?.baseUrl ?? defaultBaseUrlForKind(kind),
     nativeBaseUrl: input.nativeBaseUrl ?? saved?.nativeBaseUrl ?? '',
-    ...(kind === 'custom' ? { apiStyle } : {}),
+    ...(kind === 'custom'
+      ? normalizeCustomProviderFields({
+          apiStyle,
+          customHttp: input.customHttp ?? saved?.customHttp
+        })
+      : {}),
     enabled: saved?.enabled ?? true,
     modalities: saved?.modalities ?? createEmptyModalityMap()
   }

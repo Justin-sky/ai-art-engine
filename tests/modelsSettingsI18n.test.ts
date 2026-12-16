@@ -2,14 +2,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import {
   createEmptyModalityMap,
+  CUSTOM_API_STYLES,
   isCustomProvider,
   isLocalOpenAiProvider,
   MODEL_MODALITIES,
   MODEL_PROVIDER_KINDS,
-  type CustomApiStyle,
   type ModelProviderInstance,
   type ModelProviderKind
 } from '../src/shared/modelProvider'
+import { customProviderModalityHintGroup } from '../src/shared/modelProviders/custom/modelCapabilities'
 import type { McpActivityTool } from '../src/shared/ipc'
 import { settingsModalitiesFor } from '../src/shared/modelProviders/settingsModalities'
 import enUS from '../src/renderer/src/i18n/locales/en-US'
@@ -32,7 +33,7 @@ function makeProvider(
 }
 
 function providerModalityHintGroup(provider: ModelProviderInstance): string {
-  if (isCustomProvider(provider)) return 'customModalityHint'
+  if (isCustomProvider(provider)) return customProviderModalityHintGroup(provider)
   if (provider.providerKind === 'moonshot') return 'moonshotModalityHint'
   if (provider.providerKind === 'google') return 'googleModalityHint'
   if (provider.providerKind === 'xai') return 'xaiModalityHint'
@@ -112,7 +113,7 @@ describe('settings.models & graph.tasks.mcpKind 动态 i18n 键完整性（零 i
           expect(t(genericHintKey)).not.toBe(genericHintKey)
         }
 
-        const customStyles: CustomApiStyle[] = ['openai', 'anthropic', 'gemini']
+        const customStyles = CUSTOM_API_STYLES
         for (const meta of MODEL_PROVIDER_KINDS) {
           const credKey = `settings.models.credentialsHint.${meta.id}`
           expect(te(credKey, locale), credKey).toBe(true)
