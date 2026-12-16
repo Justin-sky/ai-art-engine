@@ -41,9 +41,51 @@ import { settingsService } from './settingsService'
 
 const execFileAsync = promisify(execFile)
 
-/** ggml-org/whisper.cpp 官方 Windows x64 便携包（含 whisper-cli.exe / main.exe 及 ggml/whisper DLL） */
-const WHISPER_RELEASE_ZIP_URL =
-  'https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.4/whisper-bin-x64.zip'
+/** Windows x64 便携包在 release 里的附件名（含 whisper-cli.exe / main.exe 及 ggml/whisper DLL） */
+const WHISPER_WIN_ZIP_ASSET = 'whisper-bin-x64.zip'
+/** 解析失败时的兜底 tag：这是最近一个确认附带 Windows x64 包的 release */
+const WHISPER_WIN_ZIP_FALLBACK_TAG = 'b5907'
+const WHISPER_RELEASES_API =
+  'https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=15'
+
+function whisperZipUrl(tag: string): string {
+  return `https://github.com/ggml-org/whisper.cpp/releases/download/${tag}/${WHISPER_WIN_ZIP_ASSET}`
+}
+
+/**
+ * 解析可用的 Windows 便携包下载地址。
+ *
+ * ggml-org 的 release 附件并不稳定：早期稳定版（v1.7.x/v1.8.x/v1.9.0–v1.9.2）带
+ * `whisper-bin-x64.zip`，之后的稳定版（v1.9.3+）不再上传 Windows 包，包只挂在 nightly
+ * （bNNNN）tag 下；而旧版本钉的 v1.7.4 恰好又是「不带附件」的那一类，于是下载必然 404。
+ * 所以这里不在代码里钉死单个 tag，改为查询最近的 release（API 按发布时间倒序返回，预发布
+ * 与正式版混排），取最新的一个带该附件的；全部查不到才退回已知可用的兜底 tag。
+ */
+async function resolveWhisperZipUrl(): Promise<string> {
+  try {
+    const response = await fetch(WHISPER_RELEASES_API, {
+      headers: { accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(15_000)
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const releases = (await response.json()) as Array<{
+      tag_name?: string
+      draft?: boolean
+      assets?: Array<{ name?: string }>
+    }>
+    const usable = releases.filter(
+      (release) =>
+        !release.draft &&
+        typeof release.tag_name === 'string' &&
+        (release.assets ?? []).some((asset) => asset.name === WHISPER_WIN_ZIP_ASSET)
+    )
+    const tag = usable[0]?.tag_name
+    if (tag) return whisperZipUrl(tag)
+  } catch {
+    /* 网络不可用 / 限流：退回兜底 tag */
+  }
+  return whisperZipUrl(WHISPER_WIN_ZIP_FALLBACK_TAG)
+}
 
 const MANUAL_RELEASE_URL = 'https://github.com/ggml-org/whisper.cpp/releases'
 
@@ -297,7 +339,8 @@ async function installWhisperWin(): Promise<VideoBeatInstallResult> {
   await mkdir(binDir, { recursive: true })
   await mkdir(extractRoot, { recursive: true })
   try {
-    await downloadFileStream(WHISPER_RELEASE_ZIP_URL, zipAbs, (loaded, total) => {
+    const zipUrl = await resolveWhisperZipUrl()
+    await downloadFileStream(zipUrl, zipAbs, (loaded, total) => {
       broadcastEngineProgress({
         phase: 'downloading',
         percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0,

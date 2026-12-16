@@ -5,11 +5,14 @@
  * （帧序列 → MP4），而「怎么起进程、失败时说什么」只该有一份 —— 这个仓库反复踩过的
  * 就是同一件事在两处各写一遍，然后慢慢漂移。
  */
-import { spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import { copyFileSync, existsSync, linkSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { extname, join } from 'path'
+import { promisify } from 'util'
 import { defErr, fail } from '@shared/errors/appError'
+
+const execFileAsync = promisify(execFile)
 
 /**
  * Windows `CreateProcessW` 命令行硬上限为 32,767 字符；预留安全余量，超过该阈值时将长路径输入短链化。
@@ -17,11 +20,25 @@ import { defErr, fail } from '@shared/errors/appError'
 export const WINDOWS_CMD_SAFE_LIMIT = 24_000
 
 /**
- * 将 FFmpeg 参数中的 `-filter_complex <graph>` 落盘转为 `-filter_complex_script <file>`，
+ * 将 FFmpeg 参数中的 `-filter_complex <graph>` 落盘后改为从文件读取滤镜图，
  * 并在命令行总长仍接近 Windows 32KB 限制时将本地 `-i <path>` 输入映射为临时短文件名，
  * 彻底杜绝 `spawn ENAMETOOLONG`。
+ *
+ * 写法选择（两个选项的可用区间并不重叠，必须按版本挑）：
+ *  - `-/filter_complex <file>`：FFmpeg 7.0 引入的通用「选项文件」语法（`-/` 前缀表示把该
+ *    选项的值从文件读取），8.0 起官方推荐用它替代 `-filter_complex_script`；
+ *  - `-filter_complex_script <file>`：5.1–8.0 可用，8.1 起移除（本机 9.1 实测直接报
+ *    `Unrecognized option`）。
+ * 因此 7.0 及以上用 `-/filter_complex`，6.x 及更早只能用 `-filter_complex_script`
+ * （那里根本没有 `-/` 语法），由 `resolveFilterComplexOption` 按运行时版本决定。
+ * 另：把 `-filter_complex` 的值改写成 `@file` 的写法不成立，FFmpeg 会把它当滤镜名 `''`
+ * 报 `No such filter`。
  */
-export function materializeFfmpegFilterComplexArgs(args: string[], tempDir: string): string[] {
+export function materializeFfmpegFilterComplexArgs(
+  args: string[],
+  tempDir: string,
+  filterOption = '-/filter_complex'
+): string[] {
   const out: string[] = []
   let scriptIndex = 0
   for (let i = 0; i < args.length; i += 1) {
@@ -30,7 +47,7 @@ export function materializeFfmpegFilterComplexArgs(args: string[], tempDir: stri
       const filterGraph = String(args[i + 1] ?? '')
       const scriptPath = join(tempDir, `fc_${scriptIndex++}.txt`)
       writeFileSync(scriptPath, filterGraph, 'utf-8')
-      out.push('-filter_complex_script', scriptPath)
+      out.push(filterOption, scriptPath)
       i += 1
       continue
     }
@@ -67,6 +84,38 @@ export function materializeFfmpegFilterComplexArgs(args: string[], tempDir: stri
   }
 
   return out
+}
+
+/** 探测过的主版本号缓存：按 bin 路径记，避免每次渲染都多起一个 ffmpeg -version 进程。 */
+const ffmpegMajorCache = new Map<string, number | null>()
+
+/** 读取 `ffmpeg -version` 首行里的主版本号；拿不到返回 null（按新版处理）。 */
+async function probeFfmpegMajorVersion(bin: string): Promise<number | null> {
+  const cached = ffmpegMajorCache.get(bin)
+  if (cached !== undefined) return cached
+  let major: number | null = null
+  try {
+    const { stdout } = await execFileAsync(bin, ['-version'], {
+      timeout: 5_000,
+      windowsHide: true,
+      maxBuffer: 64 * 1024
+    })
+    const matched = /ffmpeg version n?(\d+)\./.exec(stdout)
+    if (matched) major = Number(matched[1])
+  } catch {
+    /* 探测失败不阻断：按新版语法继续，真不可用时由实际调用报错 */
+  }
+  ffmpegMajorCache.set(bin, major)
+  return major
+}
+
+/**
+ * 滤镜图落盘用哪个选项：7.0+ 用通用选项文件语法，6.x 及更早退回
+ * `-filter_complex_script`。版本探测不到时按新版处理（当前主流发行版都 ≥ 7）。
+ */
+async function resolveFilterComplexOption(bin: string): Promise<string> {
+  const major = await probeFfmpegMajorVersion(bin)
+  return major !== null && major < 7 ? '-filter_complex_script' : '-/filter_complex'
 }
 
 /**
@@ -112,19 +161,21 @@ export interface RunFfmpegOptions {
  *
  * `onTime` 可选：从 stderr 的 `time=HH:MM:SS.mmm` 里解析进度（ffmpeg 把进度写在 stderr）。
  */
-export function runFfmpeg(
+export async function runFfmpeg(
   bin: string,
   args: string[],
   onTime?: (sec: number) => void,
   options?: RunFfmpegOptions
 ): Promise<void> {
+  const needsScriptTemp =
+    args.includes('-filter_complex') ||
+    args.reduce((sum, item) => sum + item.length + 3, 0) > WINDOWS_CMD_SAFE_LIMIT
+  const scriptTempDir = needsScriptTemp ? mkdtempSync(join(tmpdir(), 'aiart-ffscript-')) : null
+  const filterOption = needsScriptTemp ? await resolveFilterComplexOption(bin) : '-/filter_complex'
+
   return new Promise((resolve, reject) => {
-    const needsScriptTemp =
-      args.includes('-filter_complex') ||
-      args.reduce((sum, item) => sum + item.length + 3, 0) > WINDOWS_CMD_SAFE_LIMIT
-    const scriptTempDir = needsScriptTemp ? mkdtempSync(join(tmpdir(), 'aiart-ffscript-')) : null
     const effectiveArgs = scriptTempDir
-      ? materializeFfmpegFilterComplexArgs(args, scriptTempDir)
+      ? materializeFfmpegFilterComplexArgs(args, scriptTempDir, filterOption)
       : args
 
     let stderr = ''
