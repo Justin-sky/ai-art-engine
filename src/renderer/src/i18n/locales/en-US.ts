@@ -634,6 +634,7 @@ export default {
         dashscope: 'Get Bailian API key:',
         modelscope: 'Get access token:',
         comfyui: 'Local can omit the key; cloud API key:',
+        tela: 'Get the node MCP API key (Tela Studio → LAN MCP service):',
         magicrouter: 'Get MagicRouter API key (starts with mr-):',
         newapi: 'NewAPI panel → Tokens → add a token, then copy the string starting with sk-:',
         tripo: 'Get Tripo API key:',
@@ -817,6 +818,12 @@ export default {
           'ComfyUI API v2 video uses the same /api/v2/jobs poll. Use txt2vid / img2vid API-format workflows; a first frame is written into LoadImage.',
         audio:
           'ComfyUI API v2 audio uses the same /api/v2/jobs path and collects type=audio outputs. Use a txt2audio API-format workflow.'
+      },
+      telaModalityHint: {
+        image:
+          "Tela compute-node images go through the node's LAN MCP service (JSON-RPC, default http://127.0.0.1:17890). Set the API key to the MCP bearer token from Tela Studio settings; jobs queue on the node and are polled by task_id.",
+        video:
+          'Tela compute-node video: MiniMax-H3 text-to-video / image-to-video / first-last-frame / multi-reference, polled as an async queue. Upload reference images via upload_media to obtain controlled media ids first.'
       },
       magicrouterModalityHint: {
         text: 'MagicRouter multi-provider aggregator (OpenAI-compatible). Default Base URL is api.magicrouter.ai/v1 via /chat/completions; the catalog is fetched from /models/live.',

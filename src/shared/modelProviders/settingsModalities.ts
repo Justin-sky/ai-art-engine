@@ -49,6 +49,8 @@ function settingsModalitiesBase(provider: ModelProviderInstance): ModelModality[
   if (provider.providerKind === 'google') return ['text', 'image', 'video']
   if (provider.providerKind === 'xai') return ['text', 'image', 'video']
   if (isComfyUiProvider(provider)) return ['image', 'video', 'audio']
+  // Tela 算力节点：只有 H3 生图 / 生视频（MCP 桥没有文本 / 语音端点）
+  if (provider.providerKind === 'tela') return ['image', 'video']
   if (isVllmProvider(provider)) return ['text', 'video']
   if (isLocalOpenAiProvider(provider)) return ['text']
   if (provider.providerKind === 'zhipu') return ['text', 'image']
