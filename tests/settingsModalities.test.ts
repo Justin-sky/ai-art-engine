@@ -32,7 +32,9 @@ describe('设置页模态页签', () => {
   it('有音乐能力的商家都给出「音乐」页签', () => {
     // OpenRouter 也在此列：它聚合了 Google Lyria 3 音乐生成
     // （走 /audio/speech，没有 /v1/music 端点）
-    for (const kind of ['elevenlabs', 'minimax', 'dashscope', 'openrouter'] as const) {
+    // ComfyUI 同样在此列：音乐走用户导入的 workflow（如 MiniMaxMusic3 文本编码节点），
+    // 适配器的 generateMusic 已经实现；能力表漏了它时页签不出现、音乐节点也选不到模型。
+    for (const kind of ['elevenlabs', 'minimax', 'dashscope', 'openrouter', 'comfyui'] as const) {
       expect(settingsModalitiesFor(provider(kind)), kind).toContain('music')
     }
   })

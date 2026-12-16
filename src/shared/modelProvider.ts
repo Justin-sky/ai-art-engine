@@ -483,6 +483,12 @@ export function supportsMusicModality(kind: ModelProviderKind): boolean {
   // MiniMax music-3.0 / 通义千问（百炼）Fun-Music：各家私有音乐端点
   if (kind === 'minimax' || kind === 'dashscope') return true
   /**
+   * ComfyUI：音乐走 workflow（如 MiniMaxMusic3 一类文本编码节点），没有固定端点，
+   * 能力取决于用户导入的工作流——所以这里只表达「这家能做音乐」，具体模型由
+   * 设置页「音乐」页签的勾选决定（适配器的 `generateMusic` 按 workflow 跑）。
+   */
+  if (kind === 'comfyui') return true
+  /**
    * OpenRouter：聚合了 Google Lyria 3 音乐生成（`google/lyria-3-*`）。
    * 它**没有** `/v1/music` 端点，音乐走的是 `POST /audio/speech`（与 TTS 同端点）——
    * 所以不能按「有没有音乐端点」判断，要看目录里有没有音乐模型

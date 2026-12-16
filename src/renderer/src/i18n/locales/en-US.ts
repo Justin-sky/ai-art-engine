@@ -816,7 +816,9 @@ export default {
         video:
           'ComfyUI API v2 video uses the same /api/v2/jobs poll. Use txt2vid / img2vid API-format workflows; a first frame is written into LoadImage.',
         audio:
-          'ComfyUI API v2 audio uses the same /api/v2/jobs path and collects type=audio outputs. Use a txt2audio API-format workflow.'
+          'ComfyUI API v2 audio uses the same /api/v2/jobs path and collects type=audio outputs. Use a txt2audio API-format workflow.',
+        music:
+          'ComfyUI API v2 music shares the audio /api/v2/jobs path. Workflows infer no music tier, so the audio catalog is reused here; pick a music workflow and write lyrics into CLIPTextEncode lyrics inputs.'
       },
       magicrouterModalityHint: {
         text: 'MagicRouter multi-provider aggregator (OpenAI-compatible). Default Base URL is api.magicrouter.ai/v1 via /chat/completions; the catalog is fetched from /models/live.',

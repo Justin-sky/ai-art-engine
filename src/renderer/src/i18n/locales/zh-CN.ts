@@ -802,7 +802,9 @@ export default {
         video:
           'ComfyUI API 2 视频：同一套 /api/v2/jobs 轮询。请使用 txt2vid / img2vid 等 API 格式 workflow；有首帧时写入 LoadImage。',
         audio:
-          'ComfyUI API 2 声音：同一套 /api/v2/jobs，收取 type=audio 的输出。请使用 txt2audio 等 API 格式 workflow。'
+          'ComfyUI API 2 声音：同一套 /api/v2/jobs，收取 type=audio 的输出。请使用 txt2audio 等 API 格式 workflow。',
+        music:
+          'ComfyUI API 2 音乐：与声音同一套 /api/v2/jobs。工作流推断不出音乐档，这里复用声音目录，勾选 music 工作流即可；歌词写在 CLIPTextEncode 的 lyrics 输入里。'
       },
       magicrouterModalityHint: {
         text: 'MagicRouter 多供应商聚合（OpenAI 兼容），默认 Base URL 为 api.magicrouter.ai/v1，对应 /chat/completions；目录由 /models/live 拉取。',
