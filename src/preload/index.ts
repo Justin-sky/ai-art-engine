@@ -431,6 +431,7 @@ const api: StudioApi = {
   getBlenderMcpInfo: (input) => ipcRenderer.invoke(IpcChannels.MCP_BLENDER_GET_INFO, input),
   restartBlenderMcp: (input) => ipcRenderer.invoke(IpcChannels.MCP_BLENDER_RESTART, input),
   runBlenderMcpTool: (input) => ipcRenderer.invoke(IpcChannels.MCP_BLENDER_RUN_TOOL, input),
+  renderBlenderPreviz: (input) => ipcRenderer.invoke(IpcChannels.BLENDER_PREVIZ_RENDER, input),
   onMcpActivityUpdated: (callback) => {
     const listener = (_event: unknown, activity: import('@shared/ipc').McpActivity): void => {
       callback(activity)

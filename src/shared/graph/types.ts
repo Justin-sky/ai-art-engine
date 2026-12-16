@@ -1345,6 +1345,11 @@ export interface GraphNodeParams {
   filmRenderContinuity?: boolean
   /** 批量拍摄：生成视频时是否参考 3D 白模运镜视频（@2，默认开启；关闭后生视频仅用 @1 写实首帧图） */
   filmRenderPrevizVideoRef?: boolean
+  /**
+   * 3D 白模预演渲染引擎：`auto`（默认，先试 Blender，不可用回退内置 Three.js）/
+   * `blender`（强制 Blender，失败仍回退）/ `three`（只用内置渲染进程）
+   */
+  filmRenderPrevizEngine?: 'auto' | 'blender' | 'three'
   /** 批量拍摄：关键帧视觉质检（不合格自动重拍） */
   filmRenderQc?: boolean
   /** 批量拍摄：单镜最大重拍次数 */

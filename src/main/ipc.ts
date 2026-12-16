@@ -111,6 +111,7 @@ import {
   restartMcpServer
 } from './services/mcpServerService'
 import { runBlenderTool } from './services/blenderMcpService'
+import { runBlenderPreviz } from './services/blenderPrevizService'
 import { blenderToolSpec } from '@shared/blenderMcp'
 import { modelProviderFacade, toMediaUrl } from './services/modelProviders'
 import { YOLO_CATALOG_ALL } from '@shared/yoloCatalog'
@@ -723,6 +724,10 @@ export function registerIpcHandlers(): void {
       if (!spec) return { error: `Unknown Blender tool: ${input?.name ?? ''}` }
       return runBlenderTool(spec, input?.args ?? {})
     }
+  )
+  handle(
+    IpcChannels.BLENDER_PREVIZ_RENDER,
+    (input: import('@shared/ipc').BlenderPrevizRenderInput) => runBlenderPreviz(input)
   )
   handle(IpcChannels.MCP_ACTIVITY_LIST, () => mcpActivityService.list())
 

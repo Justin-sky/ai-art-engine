@@ -6809,6 +6809,10 @@ export default {
         continuityFrom: '承接 {id}',
         continuityHint: '同场上一镜（{id}）关键帧将作为参考图注入，继承环境光影与空间轴线',
         previzVideoRefToggle: "生成分镜视频时参考 3D 白模运镜视频（{'@'}2）",
+        previzEngineLabel: '白模预演渲染引擎', // cjk-ok
+        previzEngineAuto: '自动（优先 Blender）', // cjk-ok
+        previzEngineBlender: 'Blender（真实光影）', // cjk-ok
+        previzEngineThree: '内置渲染（无需 Blender）', // cjk-ok
         qc: '关键帧视觉质检（不合格自动重拍）',
         maxRetries: '最多重拍次数',
         renderCacheHint:

@@ -33,6 +33,12 @@ import {
 } from '../videoGenerateParams'
 import type { VideoGeneratePortLimits } from '../portInputLimits'
 import {
+  composeH3VideoPrompt,
+  h3PromptInputHash,
+  isH3VideoModelName,
+  type H3PromptMode
+} from '../film/h3Prompt'
+import {
   applyFilmReview,
   buildFilmContinuityChains,
   composeFilmShotImagePrompt,
@@ -981,11 +987,23 @@ export async function executeFilmShotNode(
     prevKeyframeRefIndex,
     previzRefIndex
   })
-  const videoPrompt = composeFilmShotVideoPrompt(shot, ctx.locale, {
-    prevShot,
-    castRefs: refs,
-    storyboard
-  })
+  const shotVideoModel = ctx.node.params.filmVideoModel?.trim() || ''
+  const videoPrompt = isH3VideoModelName(shotVideoModel)
+    ? (
+        await composeH3VideoPrompt({
+          mode: shot.media?.previzVideo?.trim() ? 'ref2va' : 'i2va',
+          shot,
+          storyboard,
+          castRefs: refs,
+          ...(prevShot ? { prevShot } : {}),
+          ...(ctx.generateText ? { generateText: ctx.generateText } : {})
+        })
+      ).prompt
+    : composeFilmShotVideoPrompt(shot, ctx.locale, {
+        prevShot,
+        castRefs: refs,
+        storyboard
+      })
   const refItems: GraphImageItem[] = [
     ...refs.map((entry) => ({
       id: `cast:${entry.id}`,
@@ -1029,6 +1047,8 @@ export interface FilmRenderEntry {
   keyframeHash?: string
   video?: string
   videoHash?: string
+  /** MiniMax-H3 formatted prompt cache per mode (llm output keyed by input hash). */
+  h3Prompts?: Partial<Record<H3PromptMode, { hash: string; prompt: string }>>
   voice?: string
   voiceHash?: string
   qc?: { pass: boolean; issues: string }
@@ -1197,29 +1217,72 @@ export async function executeFilmRenderNode(
       }
     }
 
-    if (missingPrevizShotIds.length > 0 && ctx.renderDirectorStagePreviz) {
+    if (
+      missingPrevizShotIds.length > 0 &&
+      (ctx.renderBlenderPreviz || ctx.renderDirectorStagePreviz)
+    ) {
       try {
+        const previzEngine = node.params.filmRenderPrevizEngine
         ctx.log?.(
           pickLogBi(
             ctx,
             previzVideoRefOn && mode === 'video'
-              ? `正在从 3D 分镜白模预演离屏渲染 ${missingPrevizShotIds.length} 镜运镜视频与构图参考图…`
-              : `正在从 3D 分镜白模预演离屏渲染 ${missingPrevizShotIds.length} 镜构图参考图…`,
+              ? `正在从 3D 分镜白模预演渲染 ${missingPrevizShotIds.length} 镜运镜视频与构图参考图…`
+              : `正在从 3D 分镜白模预演渲染 ${missingPrevizShotIds.length} 镜构图参考图…`,
             previzVideoRefOn && mode === 'video'
               ? `Rendering 3D white-box previz videos & keyframes for ${missingPrevizShotIds.length} shot(s)…`
               : `Rendering 3D white-box previz keyframes for ${missingPrevizShotIds.length} shot(s)…`
           )
         )
-        const renderedPreviz = await ctx.renderDirectorStagePreviz({
-          stage: directorStage.stage,
-          shots,
-          onlyShotIds: missingPrevizShotIds,
-          node,
-          hostAssetId,
-          hostAssetName: ctx.resolveHostAssetName?.(),
-          includeKeyframe: true,
-          includeVideo: mode === 'video' && previzVideoRefOn
-        })
+        type PrevizItem = {
+          shotId: string
+          keyframePath?: string
+          keyframeDataUrl?: string
+          videoPath?: string
+          videoDataUrl?: string
+        }
+        // 引擎选择：explicit blender 直接走 Blender；auto 先试 Blender（画质真实、
+        // 有真实阴影与全局光照），不可用/失败时回退渲染进程 Three.js（无依赖，总能出图）。
+        const tryBlender = previzEngine !== 'three' && !!ctx.renderBlenderPreviz
+        let renderedPreviz: PrevizItem[] = []
+        if (tryBlender) {
+          try {
+            const blender = await ctx.renderBlenderPreviz!({
+              stage: directorStage.stage,
+              shots,
+              onlyShotIds: missingPrevizShotIds
+            })
+            renderedPreviz = blender.shots.map((item) => ({
+              shotId: item.shotId,
+              keyframePath: item.keyframePath,
+              videoPath: item.videoPath
+            }))
+          } catch (blenderErr) {
+            ctx.log?.(
+              pickLogBi(
+                ctx,
+                `Blender 白模预演不可用，已回退内置 3D 渲染：${blenderErr instanceof Error ? blenderErr.message : String(blenderErr)}`,
+                `Blender previz unavailable, falling back to built-in 3D render: ${blenderErr instanceof Error ? blenderErr.message : String(blenderErr)}`
+              ),
+              'warn'
+            )
+            renderedPreviz = []
+          }
+        }
+        // 只要 Blender 这一轮没产出任何镜头，就回退内置 Three.js（explicit 'blender'
+        // 也一样：宁可用低一档的近似渲染，也不要静默没有 previz）
+        if (!renderedPreviz.length && ctx.renderDirectorStagePreviz) {
+          renderedPreviz = await ctx.renderDirectorStagePreviz({
+            stage: directorStage.stage,
+            shots,
+            onlyShotIds: missingPrevizShotIds,
+            node,
+            hostAssetId,
+            hostAssetName: ctx.resolveHostAssetName?.(),
+            includeKeyframe: true,
+            includeVideo: mode === 'video' && previzVideoRefOn
+          })
+        }
         const byShotId = new Map(
           renderedPreviz.map((item) => [item.shotId.trim().toLowerCase(), item])
         )
@@ -1241,6 +1304,16 @@ export async function executeFilmRenderNode(
         }
       } catch (previzErr) {
         console.warn('[film] offscreen 3D previz render failed:', previzErr)
+        // 3D 白模预演失败只降级（不带 previz 参考照常出片），但必须让用户看见原因，
+        // 否则画布上只会表现为「previz 静默失效」而无法自查。
+        ctx.log?.(
+          pickLogBi(
+            ctx,
+            `3D 白模预演渲染失败，已降级为无 previz 参考出片：${previzErr instanceof Error ? previzErr.message : String(previzErr)}`,
+            `3D white-box previz render failed; continuing without previz reference: ${previzErr instanceof Error ? previzErr.message : String(previzErr)}`
+          ),
+          'warn'
+        )
       }
     }
 
@@ -1361,21 +1434,96 @@ export async function executeFilmRenderNode(
         videoPortLimits.maxVideos > 0
       const wantPrevizVideoRef = previzVideoRefOn && Boolean(previzVideoRaw) && modelAllowsVideoRef
       const shotRefs = matchFilmCastForShot(cast, shot)
-      const videoPromptFallback = composeFilmShotVideoPrompt(shot, ctx.locale, {
-        ...(prevShot ? { prevShot } : {}),
-        ...(previzVideoSpec ? { previzVideoSpec } : {}),
-        castRefs: shotRefs,
-        storyboard: input
-      })
-      const videoPrompt = wantPrevizVideoRef
-        ? composeFilmShotVideoPrompt(shot, ctx.locale, {
+      const videoModelName = node.params.filmVideoModel?.trim() || ''
+      const useH3Prompt = isH3VideoModelName(videoModelName)
+      let videoPromptFallback: string
+      let videoPrompt: string
+      let resolveFallbackPrompt: () => Promise<string> = async () => videoPromptFallback
+      if (useH3Prompt) {
+        // MiniMax-H3 needs the I2VA / Ref2VA script skeleton (aligned first line, sectioned
+        // prose, verbatim <d> dialogue in spoken order) or its audio/dialogue timing drifts.
+        const h3TextModel = node.params.filmTextModel?.trim() || undefined
+        const h3TextProvider = node.params.filmTextProviderInstanceId?.trim() || undefined
+        const resolveH3Prompt = async (h3Mode: H3PromptMode): Promise<string> => {
+          const promptHash = `${h3PromptInputHash(shot, {
+            mode: h3Mode,
+            storyboard: input,
+            castRefs: shotRefs,
+            ...(prevShot ? { prevShot } : {}),
+            ...(previzVideoSpec ? { previzVideoSpec } : {})
+          })}|${h3TextModel ?? ''}|${h3TextProvider ?? ''}`
+          const cachedPrompt = entry.h3Prompts?.[h3Mode]
+          if (cachedPrompt && cachedPrompt.hash === promptHash && cachedPrompt.prompt) {
+            return cachedPrompt.prompt
+          }
+          const composed = await composeH3VideoPrompt({
+            mode: h3Mode,
+            shot,
+            storyboard: input,
+            castRefs: shotRefs,
             ...(prevShot ? { prevShot } : {}),
             ...(previzVideoSpec ? { previzVideoSpec } : {}),
-            hasPrevizVideoRef: true,
-            castRefs: shotRefs,
-            storyboard: input
+            ...(h3TextModel ? { model: h3TextModel } : {}),
+            ...(h3TextProvider ? { providerInstanceId: h3TextProvider } : {}),
+            ...(generateText ? { generateText } : {}),
+            checkAbort: () => checkAbort(ctx)
           })
-        : videoPromptFallback
+          if (composed.source !== 'fallback' || !generateText) {
+            entry.h3Prompts = {
+              ...(entry.h3Prompts ?? {}),
+              [h3Mode]: { hash: promptHash, prompt: composed.prompt }
+            }
+            cache[shot.id] = entry
+            persist()
+          }
+          if (composed.source === 'fallback') {
+            ctx.log?.(
+              pickLogBi(
+                ctx,
+                `${progress} H3 提示词按规范兜底生成（${composed.issues.join('; ').slice(0, 200)}）`,
+                `${progress} H3 prompt fell back to the deterministic skeleton (${composed.issues.join('; ').slice(0, 200)})`
+              ),
+              'warn'
+            )
+          } else if (composed.source === 'llm-repair') {
+            ctx.log?.(
+              pickLogBi(
+                ctx,
+                `${progress} H3 提示词经一次格式自检修复后合格`,
+                `${progress} H3 prompt passed after one repair round`
+              )
+            )
+          }
+          return composed.prompt
+        }
+        const primaryMode: H3PromptMode = wantPrevizVideoRef ? 'ref2va' : 'i2va'
+        videoPrompt = await resolveH3Prompt(primaryMode)
+        videoPromptFallback = videoPrompt
+        if (primaryMode === 'ref2va') {
+          // The I2VA prompt is only needed if the multimodal call fails; build it lazily so a
+          // successful Ref2VA shot does not pay for a second text-model call.
+          resolveFallbackPrompt = async () => {
+            videoPromptFallback = await resolveH3Prompt('i2va')
+            return videoPromptFallback
+          }
+        }
+      } else {
+        videoPromptFallback = composeFilmShotVideoPrompt(shot, ctx.locale, {
+          ...(prevShot ? { prevShot } : {}),
+          ...(previzVideoSpec ? { previzVideoSpec } : {}),
+          castRefs: shotRefs,
+          storyboard: input
+        })
+        videoPrompt = wantPrevizVideoRef
+          ? composeFilmShotVideoPrompt(shot, ctx.locale, {
+              ...(prevShot ? { prevShot } : {}),
+              ...(previzVideoSpec ? { previzVideoSpec } : {}),
+              hasPrevizVideoRef: true,
+              castRefs: shotRefs,
+              storyboard: input
+            })
+          : videoPromptFallback
+      }
       const fallbackShotSec =
         typeof node.params.filmShotDurationSec === 'number' &&
         Number.isFinite(node.params.filmShotDurationSec) &&
@@ -1471,7 +1619,7 @@ export async function executeFilmRenderNode(
       }
       const fallbackFrameVideoInput = {
         ...commonVideoFields,
-        prompt: videoPromptFallback,
+        prompt: multimodalRefs ? videoPromptFallback : await resolveFallbackPrompt(),
         ...(useFirstFrame ? { firstFrameImageUrl: useFirstFrame } : {}),
         ...(fallbackRefs ? { inputReferences: fallbackRefs } : {})
       }
@@ -1528,7 +1676,10 @@ export async function executeFilmRenderNode(
           ),
           'warn'
         )
-        video = await invokeWithDurationRetry(fallbackFrameVideoInput)
+        video = await invokeWithDurationRetry({
+          ...fallbackFrameVideoInput,
+          prompt: await resolveFallbackPrompt()
+        })
       }
       checkAbort(ctx)
       entry.video = video.relativePath

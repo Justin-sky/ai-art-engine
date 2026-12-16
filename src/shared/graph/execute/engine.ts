@@ -575,6 +575,7 @@ async function executeOneNode(
     removeImageSolidBackground: options.removeImageSolidBackground,
     composeTimelineVideo: options.composeTimelineVideo,
     renderDirectorStagePreviz: options.renderDirectorStagePreviz,
+    renderBlenderPreviz: options.renderBlenderPreviz,
     resolveBeatCatalogJson: options.resolveBeatCatalogJson,
     importBeatCatalogJson: options.importBeatCatalogJson,
     runHostInnerGraph: options.runHostInnerGraph,
