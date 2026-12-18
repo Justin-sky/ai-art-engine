@@ -19,7 +19,7 @@
  *
  * - 本模块只产出**脚本文本**与**作业参数**，不碰文件系统、不发起连接；
  * - 脚本里所有用户数据都经 `pyLiteral` 序列化，避免对象名/材质名里的引号破坏语法；
- * - 渲染参数走命令行而不是 `bpy.ops.render.render` 的 UI 面板参数，便于无头复用。
+ * - 只操作本次新建的场景和数据块，渲染时显式指定临时场景。
  */
 
 import {
@@ -245,6 +245,8 @@ export function sampleBlenderPrevizShot(
   const cam = (stage.cameras ?? []).find((c) => c.id === shot.cameraId) ?? stage.cameras?.[0]
   const duration = Math.max(0.5, shot.endSec - shot.startSec)
   const frameCount = Math.max(2, Math.round(duration * fps))
+  if (!Number.isSafeInteger(frameCount))
+    throw new Error('BLENDER_PREVIZ_FAILED: invalid shot duration')
   const frames: ShotSamples['frames'] = []
   for (let f = 0; f < frameCount; f++) {
     const alpha = frameCount > 1 ? f / (frameCount - 1) : 0
@@ -332,12 +334,14 @@ function eulerToBlenderRadians(rot: StageVec3): [number, number, number] {
   return [rot.x, rot.y, rot.z]
 }
 
+/** 镜头 ID 只作清单数据，文件名由作业内的顺序决定，避免越界和同名覆盖。 */
+export function blenderPrevizOutputNames(index: number): { video: string; keyframe: string } {
+  const id = String(index + 1).padStart(4, '0')
+  return { video: 'previz-' + id + '.mp4', keyframe: 'previz-keyframe-' + id + '.png' }
+}
+
 /**
- * 生成一段 Blender Python：建白模场景 → 设渲染参数 → 逐镜渲染帧序列 → 输出清单。
- *
- * 脚本是**幂等**的：开头先清掉上一轮留下的 `AIAE_PREVIZ` collection，可以反复执行。
- * 用户正在编辑的场景不会被碰——addon 的 `execute_code` 在同一个 .blend 里跑，但本脚本
- * 只建/删自己的 collection、世界与相机，并在 `finally` 里全部还原。
+ * 在临时场景中渲染白模。全部数据按引用创建和回收，不依赖用户场景中的名称、选择或模式。
  *
  * 坐标系：入参是 Three.js 约定（Y 向上、相机沿 −Z 看），脚本里的 `to_blender_vec3` /
  * `to_blender_rot` 负责换到 Blender 的 Z-up。漏掉这一步的表现是「能渲染，但构图全错」，
@@ -364,9 +368,11 @@ export function buildBlenderPrevizScript(
     id: l.id,
     name: l.name,
     color: l.color ?? '#ffffff',
+    pos: [l.position.x, l.position.y, l.position.z],
     intensity: l.light?.intensity ?? 1.2
   }))
-  const shotDefs = samples.map((s) => ({
+  const shotDefs = samples.map((s, index) => ({
+    ...blenderPrevizOutputNames(index),
     shotId: s.shot.shotId,
     cameraName: s.shot.cameraName,
     startSec: s.shot.startSec,
@@ -393,7 +399,8 @@ export function buildBlenderPrevizScript(
 
   return `# AIAE 3D white-box previz -> Blender render
 import bpy
-from mathutils import Matrix, Euler
+import bmesh
+from mathutils import Matrix
 import json
 import math
 import os
@@ -420,34 +427,41 @@ def hex_rgb(hex_color, default=(0.6, 0.64, 0.7)):
     except Exception:
         return default
 
-def clear_previz():
-    """Remove only the collection this job built; leave the rest of the user scene alone."""
-    col = bpy.data.collections.get('AIAE_PREVIZ')
-    if col is not None:
-        for obj in list(col.objects):
-            bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.data.collections.remove(col)
-    return bpy.data.collections.new('AIAE_PREVIZ')
+# New datablocks only. Never run mesh/object operators in the user's edit context.
+created_objects = []
+created_data = []
+created_actions = []
 
-def make_primitive(col, kind, name, color, parent=None):
-    if kind == 'sphere':
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16)
-    elif kind == 'cylinder':
-        bpy.ops.mesh.primitive_cylinder_add(vertices=32)
-    elif kind == 'capsule':
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8)
-    elif kind in ('plane', 'quad'):
-        bpy.ops.mesh.primitive_plane_add(size=1)
-    elif kind in ('disc', 'ring'):
-        bpy.ops.mesh.primitive_circle_add(vertices=32, fill_type='NGON')
-    else:
-        bpy.ops.mesh.primitive_cube_add()
-    obj = bpy.context.active_object
-    obj.name = name or kind
-    for c in list(obj.users_collection):
-        c.objects.unlink(obj)
-    col.objects.link(obj)
-    mat = bpy.data.materials.new(name=obj.name + '_mat')
+def new_data(store, *args, **kwargs):
+    block = store.new(*args, **kwargs)
+    created_data.append((store, block))
+    return block
+
+def new_object(scene, name, data):
+    obj = bpy.data.objects.new(name, data)
+    created_objects.append(obj)
+    scene.collection.objects.link(obj)
+    return obj
+
+def make_primitive(scene, kind, name, color):
+    mat = new_data(bpy.data.materials, name + '_mat')
+    mesh = new_data(bpy.data.meshes, name)
+    bm = bmesh.new()
+    try:
+        if kind in ('sphere', 'capsule'):
+            bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=16, radius=1.0)
+        elif kind == 'cylinder':
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=1.0, radius2=1.0, depth=2.0)
+        elif kind in ('plane', 'quad'):
+            bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=0.5)
+        elif kind in ('disc', 'ring'):
+            bmesh.ops.create_circle(bm, cap_ends=True, segments=32, radius=1.0)
+        else:
+            bmesh.ops.create_cube(bm, size=2.0)
+        bm.to_mesh(mesh)
+    finally:
+        bm.free()
+    obj = new_object(scene, name, mesh)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get('Principled BSDF')
     if bsdf is not None:
@@ -456,55 +470,31 @@ def make_primitive(col, kind, name, color, parent=None):
         bsdf.inputs['Roughness'].default_value = 0.65
         bsdf.inputs['Metallic'].default_value = 0.1
     obj.data.materials.append(mat)
-    if parent is not None:
-        obj.parent = parent
     return obj
 
-def build_scene():
-    col = clear_previz()
-    bpy.context.scene.collection.children.link(col)
+def build_scene(scene):
     objs = {}
     for d in OBJ_DEFS:
-        try:
-            objs[d['id']] = make_primitive(col, d.get('primitive') or 'box', d.get('name') or d['id'], d.get('color') or '#9aa4b2')
-        except Exception:
-            continue
+        objs[d['id']] = make_primitive(scene, d.get('primitive') or 'box', d.get('name') or d['id'], d.get('color') or '#9aa4b2')
     for d in OBJ_DEFS:
-        o = objs.get(d['id'])
         pid = d.get('parentId')
-        if o is not None and pid and pid in objs:
-            o.parent = objs[pid]
-    # ground plane
-    bpy.ops.mesh.primitive_plane_add(size=80)
-    ground = bpy.context.active_object
-    ground.name = 'AIAE_GROUND'
-    ground.location = (0, GRID_Y - 0.01, 0)
-    for c in list(ground.users_collection):
-        c.objects.unlink(ground)
-    col.objects.link(ground)
-    # three-point lighting
-    bpy.ops.object.light_add(type='AREA', location=(6, 10, 7))
-    key = bpy.context.active_object
-    key.name = 'AIAE_KEY'
+        if pid and pid in objs and pid != d['id']:
+            objs[d['id']].parent = objs[pid]
+    ground = make_primitive(scene, 'plane', 'AIAE_GROUND', '#cccccc')
+    ground.scale = (80.0, 80.0, 1.0)
+    ground.location = (0, 0, GRID_Y - 0.01)
+    key = new_object(scene, 'AIAE_KEY', new_data(bpy.data.lights, 'AIAE_KEY', type='AREA'))
+    key.location = (6, 10, 7)
     key.data.energy = 800
     key.data.size = 4
-    for c in list(key.users_collection):
-        c.objects.unlink(key)
-    col.objects.link(key)
     for d in LIGHT_DEFS:
-        try:
-            bpy.ops.object.light_add(type='POINT')
-            lt = bpy.context.active_object
-            lt.name = d.get('name') or d['id']
-            lt.data.energy = max(1.0, float(d.get('intensity') or 1.2)) * 100.0
-            for c in list(lt.users_collection):
-                c.objects.unlink(lt)
-            col.objects.link(lt)
-        except Exception:
-            continue
-    # world background
-    world = bpy.context.scene.world or bpy.data.worlds.new('AIAE_WORLD')
-    bpy.context.scene.world = world
+        name = d.get('name') or d['id']
+        lt = new_object(scene, name, new_data(bpy.data.lights, name, type='POINT'))
+        lt.location = to_blender_vec3(d['pos'])
+        lt.data.color = hex_rgb(d['color'])
+        lt.data.energy = max(1.0, float(d.get('intensity') or 1.2)) * 100.0
+    world = new_data(bpy.data.worlds, 'AIAE_WORLD')
+    scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes.get('Background')
     if bg is not None:
@@ -513,34 +503,24 @@ def build_scene():
         bg.inputs['Strength'].default_value = 1.0
     return objs
 
-def make_camera(col):
-    bpy.ops.object.camera_add()
-    cam = bpy.context.active_object
-    cam.name = 'AIAE_CAM'
-    for c in list(cam.users_collection):
-        c.objects.unlink(cam)
-    col.objects.link(cam)
+def make_camera(scene):
+    cam = new_object(scene, 'AIAE_CAM', new_data(bpy.data.cameras, 'AIAE_CAM'))
     cam.data.sensor_width = 36.0
-    bpy.context.scene.camera = cam
+    scene.camera = cam
     return cam
 
-def resolve_engine():
-    """Blender renames engine enums across versions (4.2's BLENDER_EEVEE_NEXT became
-    BLENDER_EEVEE again in 5.x); hard-coding makes the whole script fail with TypeError.
-    Pick the first candidate that actually exists."""
-    try:
-        items = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items]
-    except Exception:
-        items = []
+def resolve_engine(scene):
+    # The engine enum is dynamic. Probe only the temporary scene.
     for name in ENGINE_CANDIDATES:
-        if not items or name in items:
+        try:
+            scene.render.engine = name
             return name
-    return 'BLENDER_EEVEE' if (not items or 'BLENDER_EEVEE' in items) else 'CYCLES'
+        except (TypeError, ValueError):
+            continue
+    raise RuntimeError('No supported Blender render engine')
 
-def configure_render():
-    scene = bpy.context.scene
-    engine = resolve_engine()
-    scene.render.engine = engine
+def configure_render(scene):
+    engine = resolve_engine(scene)
     scene.render.resolution_x = WIDTH
     scene.render.resolution_y = HEIGHT
     scene.render.resolution_percentage = 100
@@ -578,11 +558,11 @@ def to_blender_vec3(v):
     return v
 
 def to_blender_rot(v):
-    """Three.js XYZ Euler -> Blender Euler under the basis change R' = M R M^T.
+    """Three.js XYZ Euler -> Blender Euler for an object with unchanged local axes.
 
     Three.js applies XYZ as Rx * Ry * Rz; Blender's 'XYZ' mode applies Rz * Ry * Rx,
     so rebuilding from components with the same order would tilt the camera. Build
-    the matrix explicitly, conjugate it, and decompose in Blender's order.
+    the matrix explicitly, change the world basis, and decompose in Blender's order.
     """
     if not isinstance(v, (list, tuple)) or len(v) != 3:
         return v
@@ -606,32 +586,31 @@ def apply_frame(objs, cam, frame):
     cam.rotation_euler = to_blender_rot(frame['cam']['rot'])
     fov = float(frame['cam'].get('fov') or 50.0)
     cam.data.angle = math.radians(fov)
-    bpy.context.view_layer.update()
 
-def render_shot(objs, cam, shot):
-    shot_id = shot['shotId']
+def insert_keys(block, paths, frame):
+    for path in paths:
+        fresh = block.animation_data is None
+        block.keyframe_insert(data_path=path, frame=frame)
+        if fresh and block.animation_data and block.animation_data.action:
+            created_actions.append(block.animation_data.action)
+
+def render_shot(scene, objs, cam, shot):
     frames = shot.get('frames') or []
     if not frames:
-        return None
-    safe = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in shot_id)
-    out_video = os.path.join(OUT_DIR, 'previz-' + safe + '.mp4')
-    scene = bpy.context.scene
+        raise ValueError('Empty previz shot')
+    out_video = os.path.join(OUT_DIR, shot['video'])
     scene.frame_start = 1
     scene.frame_end = max(1, len(frames))
-    scene.render.filepath = os.path.join(OUT_DIR, 'frames-' + safe)
     # keyframe every sampled frame so Blender interpolates between them
     for i, fr in enumerate(frames):
         scene.frame_set(i + 1)
         apply_frame(objs, cam, fr)
-        cam.keyframe_insert(data_path='location', frame=i + 1)
-        cam.keyframe_insert(data_path='rotation_euler', frame=i + 1)
+        insert_keys(cam, ('location', 'rotation_euler'), i + 1)
+        insert_keys(cam.data, ('lens',), i + 1)
         for o in fr.get('objs') or []:
             obj = objs.get(o['id'])
-            if obj is None:
-                continue
-            obj.keyframe_insert(data_path='location', frame=i + 1)
-            obj.keyframe_insert(data_path='rotation_euler', frame=i + 1)
-            obj.keyframe_insert(data_path='scale', frame=i + 1)
+            if obj is not None:
+                insert_keys(obj, ('location', 'rotation_euler', 'scale'), i + 1)
     scene.frame_set(1)
     ims = scene.render.image_settings
     # Blender 5.x added image_settings.media_type ('IMAGE' | 'MULTI_LAYER_IMAGE' | 'VIDEO');
@@ -647,62 +626,59 @@ def render_shot(objs, cam, shot):
     ff.ffmpeg_preset = 'GOOD'
     ff.audio_codec = 'NONE'
     scene.render.filepath = out_video
-    bpy.ops.render.render(animation=True)
+    bpy.ops.render.render(scene=scene.name, animation=True)
     return out_video
 
-def render_keyframe(objs, cam, shot):
-    frames = shot.get('frames') or []
-    if not frames or not INCLUDE_KEYFRAME:
+def render_keyframe(scene, shot):
+    if not INCLUDE_KEYFRAME:
         return None
-    mid = frames[len(frames) // 2]
-    apply_frame(objs, cam, mid)
-    safe = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in shot['shotId'])
-    path = os.path.join(OUT_DIR, 'previz-keyframe-' + safe + '.png')
-    scene = bpy.context.scene
+    scene.frame_set(1 + len(shot['frames']) // 2)
+    path = os.path.join(OUT_DIR, shot['keyframe'])
     ims = scene.render.image_settings
     if 'media_type' in [p.identifier for p in ims.bl_rna.properties]:
         ims.media_type = 'IMAGE'
     ims.file_format = 'PNG'
     ims.color_mode = 'RGB'
     scene.render.filepath = path
-    bpy.ops.render.render(write_still=True)
+    bpy.ops.render.render(scene=scene.name, write_still=True)
     return path
 
-def cleanup(previous_world):
-    """Remove every object this job added so the user's scene is left untouched."""
-    col = bpy.data.collections.get('AIAE_PREVIZ')
-    if col is not None:
-        for obj in list(col.objects):
-            bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.data.collections.remove(col)
-    scene = bpy.context.scene
-    if scene.world is not None and scene.world != previous_world:
-        world = scene.world
-        scene.world = previous_world
-        bpy.data.worlds.remove(world)
-    try:
-        scene.camera = None
-    except Exception:
-        pass
+def cleanup(scene):
+    # Drop dependencies before their targets. Shared blocks must never be unlinked.
+    for obj in created_objects:
+        obj.parent = None
+    bpy.data.scenes.remove(scene)
+    for obj in created_objects:
+        if obj.users == 0:
+            bpy.data.objects.remove(obj, do_unlink=False)
+    for store, block in reversed(created_data):
+        if block.users == 0:
+            store.remove(block, do_unlink=False)
+    for action in created_actions:
+        if action.users == 0:
+            bpy.data.actions.remove(action, do_unlink=False)
 
 def main():
-    previous_world = bpy.context.scene.world
     results = []
+    window = bpy.context.window
+    previous_scene = window.scene if window else None
+    scene = bpy.data.scenes.new('AIAE_PREVIZ')
     try:
-        configure_render()
-        objs = build_scene()
-        col = bpy.data.collections.get('AIAE_PREVIZ')
-        cam = make_camera(col)
+        configure_render(scene)
+        objs = build_scene(scene)
+        cam = make_camera(scene)
         for shot in SHOTS:
-            video = render_shot(objs, cam, shot)
-            keyframe = render_keyframe(objs, cam, shot)
+            video = render_shot(scene, objs, cam, shot)
+            keyframe = render_keyframe(scene, shot)
             results.append({'shotId': shot['shotId'], 'video': video, 'keyframe': keyframe})
         # Also write the result to disk: stdout relay differs between addon dialects.
         with open(os.path.join(OUT_DIR, 'result.json'), 'w', encoding='utf-8') as f:
             json.dump(results, f, ensure_ascii=False)
         print('AIAE_PREVIZ_RESULT ' + json.dumps(results))
     finally:
-        cleanup(previous_world)
+        if window and window.scene == scene:
+            window.scene = previous_scene
+        cleanup(scene)
 
 main()
 `

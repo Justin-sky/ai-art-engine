@@ -1,6 +1,10 @@
 /** Model provider + catalog types shared by main/renderer */
 
 import { meshOpsProvidersFor } from './meshOps'
+import {
+  normalizeCustomHttpProfile,
+  type CustomHttpProfile
+} from './modelProviders/custom/httpProfile'
 
 export const OPENROUTER_DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1'
 /** OpenAI 官方 API（文本 / 图片） */
@@ -121,13 +125,16 @@ export type ModelProviderKind =
  * - openai：OpenAI 兼容（/chat/completions + /models），覆盖绝大多数中转站 / one-api / vLLM 等
  * - anthropic：Anthropic Messages API（/v1/messages + /v1/models），如 Claude 官方与 Anthropic 兼容代理
  * - gemini：Gemini 兼容（走 Google 官方 OpenAI 兼容层与多数 Gemini 网关），/chat/completions + /models
+ * - http：数据驱动的通用 HTTP 配置（请求模板 / 响应路径 / 异步任务轮询由 provider.customHttp 声明）
  */
-export type CustomApiStyle = 'openai' | 'anthropic' | 'gemini'
+export const CUSTOM_API_STYLES = ['openai', 'anthropic', 'gemini', 'http'] as const
+
+export type CustomApiStyle = (typeof CUSTOM_API_STYLES)[number]
 
 export const DEFAULT_CUSTOM_API_STYLE: CustomApiStyle = 'openai'
 
 export function isCustomApiStyle(value: unknown): value is CustomApiStyle {
-  return value === 'openai' || value === 'anthropic' || value === 'gemini'
+  return typeof value === 'string' && (CUSTOM_API_STYLES as readonly string[]).includes(value)
 }
 
 export function isCustomProvider(
@@ -139,8 +146,23 @@ export function isCustomProvider(
 }
 
 /** 自定义提供商的端点类型：非法/缺失时回退 openai */
-export function resolveCustomApiStyle(provider: ModelProviderInstance): CustomApiStyle {
+export function resolveCustomApiStyle(
+  provider: Pick<ModelProviderInstance, 'apiStyle'>
+): CustomApiStyle {
   return isCustomApiStyle(provider.apiStyle) ? provider.apiStyle : DEFAULT_CUSTOM_API_STYLE
+}
+
+/** 归一化自定义提供商实例上的端点类型与数据驱动协议配置 */
+export function normalizeCustomProviderFields(input: {
+  apiStyle?: unknown
+  customHttp?: unknown
+}): Pick<ModelProviderInstance, 'apiStyle' | 'customHttp'> {
+  const apiStyle = isCustomApiStyle(input.apiStyle) ? input.apiStyle : DEFAULT_CUSTOM_API_STYLE
+  const customHttp = normalizeCustomHttpProfile(input.customHttp)
+  return {
+    apiStyle,
+    ...(customHttp ? { customHttp } : {})
+  }
 }
 
 export interface ModelProviderKindMeta {
@@ -441,6 +463,8 @@ export interface ModelProviderInstance {
   nativeBaseUrl?: string
   /** 自定义提供商（providerKind === 'custom'）的端点类型；其它提供商忽略该字段 */
   apiStyle?: CustomApiStyle
+  /** 自定义 HTTP 端点（apiStyle === 'http'）的数据驱动协议配置；仅个人设置持久化 */
+  customHttp?: CustomHttpProfile
   enabled: boolean
   /** 各模态下的模型勾选与默认项 */
   modalities: ProviderModalityMap
@@ -1056,6 +1080,8 @@ export interface ListModelsInput {
   providerKind?: ModelProviderKind
   /** 自定义提供商的端点类型；未保存时由设置页传入 */
   apiStyle?: CustomApiStyle
+  /** HTTP 自定义配置的数据 profile；未保存时由设置页传入 */
+  customHttp?: CustomHttpProfile
 }
 
 /** 音色标签查询：字段与 ListModelsInput 一致（同一套「未保存覆盖」口径） */
@@ -2529,9 +2555,7 @@ function normalizeProviderInstance(
       kind === 'comfyui' && typeof item.nativeBaseUrl === 'string' && item.nativeBaseUrl.trim()
         ? item.nativeBaseUrl.replace(/\/$/, '')
         : '',
-    ...(kind === 'custom'
-      ? { apiStyle: isCustomApiStyle(item.apiStyle) ? item.apiStyle : DEFAULT_CUSTOM_API_STYLE }
-      : {}),
+    ...(kind === 'custom' ? normalizeCustomProviderFields(item) : {}),
     enabled: item.enabled !== false,
     modalities: normalizeModalityMap(item.modalities, kind)
   }

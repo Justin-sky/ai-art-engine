@@ -11,8 +11,15 @@
  */
 import { app, shell } from 'electron'
 import { execFile } from 'child_process'
-import { randomUUID } from 'crypto'
-import { createWriteStream, existsSync, readdirSync, readFileSync, statSync } from 'fs'
+import { createHash, randomUUID } from 'crypto'
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync
+} from 'fs'
 import { copyFile, mkdir, readdir, rename, rm, stat, unlink } from 'fs/promises'
 import { tmpdir } from 'os'
 import { extname, join } from 'path'
@@ -43,8 +50,11 @@ const execFileAsync = promisify(execFile)
 
 /** Windows x64 便携包在 release 里的附件名（含 whisper-cli.exe / main.exe 及 ggml/whisper DLL） */
 const WHISPER_WIN_ZIP_ASSET = 'whisper-bin-x64.zip'
-/** 解析失败时的兜底 tag：这是最近一个确认附带 Windows x64 包的 release */
-const WHISPER_WIN_ZIP_FALLBACK_TAG = 'b5907'
+/** 兜底包和摘要来自 ggml-org/whisper.cpp 的同一份发布记录。 */
+const WHISPER_WIN_FALLBACK = {
+  tag: 'b5907',
+  digest: 'sha256:ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b'
+}
 const WHISPER_RELEASES_API =
   'https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=15'
 
@@ -61,7 +71,7 @@ function whisperZipUrl(tag: string): string {
  * 所以这里不在代码里钉死单个 tag，改为查询最近的 release（API 按发布时间倒序返回，预发布
  * 与正式版混排），取最新的一个带该附件的；全部查不到才退回已知可用的兜底 tag。
  */
-async function resolveWhisperZipUrl(): Promise<string> {
+async function resolveWhisperZip(): Promise<typeof WHISPER_WIN_FALLBACK> {
   try {
     const response = await fetch(WHISPER_RELEASES_API, {
       headers: { accept: 'application/vnd.github+json' },
@@ -71,20 +81,18 @@ async function resolveWhisperZipUrl(): Promise<string> {
     const releases = (await response.json()) as Array<{
       tag_name?: string
       draft?: boolean
-      assets?: Array<{ name?: string }>
+      assets?: Array<{ name?: string; digest?: string }>
     }>
-    const usable = releases.filter(
-      (release) =>
-        !release.draft &&
-        typeof release.tag_name === 'string' &&
-        (release.assets ?? []).some((asset) => asset.name === WHISPER_WIN_ZIP_ASSET)
-    )
-    const tag = usable[0]?.tag_name
-    if (tag) return whisperZipUrl(tag)
+    for (const release of releases) {
+      const tag = release.tag_name
+      if (release.draft || !tag || !/^(?:v\d+\.\d+\.\d+|b\d+)$/.test(tag)) continue
+      const digest = release.assets?.find((a) => a.name === WHISPER_WIN_ZIP_ASSET)?.digest
+      if (digest && /^sha256:[0-9a-f]{64}$/.test(digest)) return { tag, digest }
+    }
   } catch {
     /* 网络不可用 / 限流：退回兜底 tag */
   }
-  return whisperZipUrl(WHISPER_WIN_ZIP_FALLBACK_TAG)
+  return WHISPER_WIN_FALLBACK
 }
 
 const MANUAL_RELEASE_URL = 'https://github.com/ggml-org/whisper.cpp/releases'
@@ -339,8 +347,8 @@ async function installWhisperWin(): Promise<VideoBeatInstallResult> {
   await mkdir(binDir, { recursive: true })
   await mkdir(extractRoot, { recursive: true })
   try {
-    const zipUrl = await resolveWhisperZipUrl()
-    await downloadFileStream(zipUrl, zipAbs, (loaded, total) => {
+    const { tag, digest } = await resolveWhisperZip()
+    await downloadFileStream(whisperZipUrl(tag), zipAbs, (loaded, total) => {
       broadcastEngineProgress({
         phase: 'downloading',
         percent: total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0,
@@ -348,6 +356,11 @@ async function installWhisperWin(): Promise<VideoBeatInstallResult> {
         totalBytes: total > 0 ? total : undefined
       })
     })
+    const sha256 = createHash('sha256')
+    for await (const chunk of createReadStream(zipAbs)) sha256.update(chunk)
+    if (`sha256:${sha256.digest('hex')}` !== digest) {
+      throw new Error('whisper.cpp archive SHA-256 mismatch')
+    }
     broadcastEngineProgress({ phase: 'extracting' })
     await extractZip(zipAbs, extractRoot)
     const srcFolder = await findWhisperBinFolder(extractRoot)

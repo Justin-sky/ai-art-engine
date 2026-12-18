@@ -10,6 +10,11 @@
 - **选择推理强度**。在模型选择器中调整当前模型支持的推理强度。应用会按提供商和模型分别记住选择。
 - **开启 Craft 持续模式**。多轮任务可保存进度，支持暂停、继续和结束。返回原工程时，未暂停且可继续的任务会自动恢复。恢复时会校验工作区和权限。持续执行可能消耗更多额度。
 - **拉取 Gemini 生图模型**。Google 和自定义 Gemini 端点现在会分页读取模型目录，区分图片输出和文本对话。新增 Nano Banana 3（支持 8K）和 Nano Banana 2.1 的参数配置。若端点不提供图片目录，Google 提供商会使用内置列表，自定义端点可手动添加模型。刷新时保留已选模型，鉴权和限流错误会直接显示。
+- **接入自定义 HTTP 生图服务**（[#5](https://github.com/Justin-sky/ai-art-engine/pull/5)）。可在设置中配置提交请求、结果查询、字段映射和模型目录。兼容只接受流式请求的对话端点。
+- **修复音视频工具兼容性**（[#6](https://github.com/Justin-sky/ai-art-engine/pull/6)）。按 FFmpeg 版本选择滤镜脚本参数。Windows 安装 Whisper 时自动查找可用的官方压缩包，在解压前校验 SHA-256。
+- **用 ComfyUI 生成音乐**（[#7](https://github.com/Justin-sky/ai-art-engine/pull/7)）。在音乐页签选择工作流，填写风格描述和歌词，也可生成纯音乐。
+- **预演分镜**（[#8](https://github.com/Justin-sky/ai-art-engine/pull/8)）。支持按 MiniMax H3 格式整理视频提示词，可选用 Blender 渲染白模预演，Blender 不可用时回退到 Three.js。
+- **连接 Tela 算力节点**（[#9](https://github.com/Justin-sky/ai-art-engine/pull/9)）。可通过 MCP 提交 MiniMax H3 图片和视频任务，查看进度并下载结果。
 
 - **修复 · Gemini OpenAI 兼容协议工具调用 `thought_signature` 保留与回放（`piGeminiThoughtSignature` + `piModelResolver` + `piSessionStore`）**：在单次响应内捕获 SSE 流中随 `tool_calls` 下发的 `extra_content.google.thought_signature` 并持久化到对应 `ToolCall`；后续轮次发出请求时按同模型工具步骤精准回放原始签名，并在历史会话跨轮缺失原签名且允许占位符的场景下按 Google 官方规范为首并行调用注入 `skip_thought_signature_validator`，彻底消除多轮工具调用签名校验失败。
 - **修复 · Windows PowerShell 顶层 `&&` / `||` 命令链与有界输出缓冲（`piWindowsShell` + `piShellOutput` + `piWorkspaceTools` + `piHarnessService`）**：优先从 `PATH` 解析 `pwsh.exe` 并回退系统 `powershell.exe`；在 PowerShell 5.1 下通过官方 AST 解析安全改写顶层 `&&` / `||` 管道连接符（保留引号、注释、普通管道与中文报错可读性），并通过 stdin 传入脚本与显式设置 UTF-8 输入/输出编码；默认超时放宽至 10 分钟（匹配 Git 提交钩子与全量单测），同时引入有界首尾输出缓冲与 ANSI 清洗避免长日志内存膨胀与错误摘要乱码。

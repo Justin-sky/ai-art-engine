@@ -602,10 +602,130 @@ export default {
       customApiStyleOptions: {
         openai: 'OpenAI compatible',
         anthropic: 'Anthropic',
-        gemini: 'Gemini'
+        gemini: 'Gemini',
+        http: 'Custom HTTP profile'
       },
       customApiStyleHint:
         'Endpoint type: {style}. OpenAI compatible covers most relays / one-api / vLLM and matches the official OpenAI provider: text, image, and speech (POST /audio/speech), not video. Gemini can fetch text and image models from your gateway. Anthropic uses the Messages API and is text only. For KodikRouter use https://api.kodikrouter.ru/v1; speech requests must include voice.',
+      customHttpStyleHint:
+        'Endpoint type: Custom HTTP profile. Request templates, field mappings, response paths, async task polling and the static model catalog are declared by the customHttp data profile persisted in settings; no vendor endpoints are built into source code.',
+      customHttpProfile: {
+        title: 'HTTP profile',
+        edit: 'Configure HTTP profile',
+        close: 'Close',
+        cancel: 'Cancel',
+        save: 'Save',
+        summaryUnconfigured: 'Not configured yet — use the button on the right to set it up',
+        summaryLine: 'Submit {submit} → poll {query} · {n} models',
+        tabs: {
+          basic: 'Basics & auth',
+          submit: 'Submit request',
+          query: 'Query request',
+          models: 'Model catalog',
+          preview: 'Request preview',
+          json: 'Advanced JSON'
+        },
+        imageModality: 'Support image generation',
+        basicHint:
+          'The final request URL is Base URL + request path; Base URL comes from the input above the card. Leaving the auth header or scheme empty falls back to Authorization and Bearer.',
+        authHeader: 'Auth header name',
+        authScheme: 'Auth scheme (empty uses the key directly)',
+        responseTitle: 'Response checks & error extraction',
+        responseSuccessPath: 'Success path',
+        responseSuccessValue: 'Success value (empty checks path existence only)',
+        responseErrorCodePath: 'Error code path',
+        responseErrorMessagePath: 'Error message path',
+        pathExample: 'e.g. data.task_id',
+        successValuePlaceholder: 'e.g. 0 or success',
+        method: 'Method',
+        path: 'Request path',
+        pathPlaceholder: 'e.g. /v1/images/generate',
+        encoding: 'Encoding',
+        encodingJson: 'JSON',
+        encodingForm: 'Form URL Encoded',
+        taskIdPath: 'Task ID path',
+        resultUrlsPath: 'Result URL path',
+        pollIntervalMs: 'Poll interval (ms)',
+        pollIntervalPlaceholder: 'Default 2000',
+        maxAttempts: 'Max poll attempts',
+        maxAttemptsPlaceholder: 'Default 300',
+        fieldsTitle: 'Field mapping',
+        emptyFields: 'No field mappings yet. Use the button below to add request fields.',
+        fieldName: 'Request field name',
+        fieldNamePlaceholder: 'e.g. prompt',
+        removeField: 'Remove',
+        fieldSource: 'Variable source',
+        fieldSourceNone: 'No variable',
+        fieldLiteral: 'Literal',
+        fieldDefault: 'Default value',
+        fieldEncode: 'Encoding',
+        fieldEncodeDefault: 'Default',
+        fieldEncodePlain: 'Plain text',
+        fieldEncodeJson: 'JSON string',
+        fieldTransform: 'Transform',
+        fieldTransformNone: 'None',
+        fieldTransformLower: 'Lowercase',
+        fieldTransformUpper: 'Uppercase',
+        fieldOmitIfValues: 'Omit for values (comma separated)',
+        fieldOmitIfEmpty: 'Omit if empty',
+        fieldOnlyHttpUrls: 'Allow http(s) URLs only',
+        addField: 'Add field',
+        modelsHint:
+          'This catalog is the source of selectable image models; models added manually in the image tab are synced here. Capability JSON can be left empty.',
+        emptyModels: 'No models yet. Use the button below to add one.',
+        modelId: 'Model ID',
+        modelIdPlaceholder: 'e.g. image-model-a',
+        modelName: 'Display name (empty uses ID)',
+        modelCapabilities: 'Capabilities (JSON, optional)',
+        capabilitiesPlaceholder:
+          'JSON capability fields, e.g. supported_parameters, supported_resolutions',
+        addModel: 'Add model',
+        previewHint:
+          'Generated with sample variables; nothing is sent. The API key is shown as ***.',
+        previewBaseUrl: 'Base URL',
+        previewMissingBaseUrl: '(Base URL not set)',
+        previewSubmit: 'Submit request',
+        previewHeaders: 'Headers',
+        previewBody: 'Request fields',
+        previewQuery: 'Query request',
+        jsonHint:
+          'Edit the complete customHttp profile directly; applying it replaces the current form values.',
+        jsonApply: 'Apply JSON to form',
+        jsonLoadCurrent: 'Generate JSON from form',
+        jsonInvalidJson: 'Failed to parse JSON: {detail}',
+        jsonInvalidProfile:
+          'Incomplete profile: a valid image section is required (submit/query paths, taskIdPath, resultUrlsPath)',
+        jsonApplied: 'Applied to form',
+        errors: {
+          missingSubmitPath: 'Submit request path is required',
+          missingQueryPath: 'Query request path is required',
+          missingTaskIdPath: 'Task ID path is required',
+          missingResultUrlsPath: 'Result URL path is required',
+          missingFieldName: '{section}: field mapping row {row} is missing a field name',
+          fieldSourceConflict:
+            '{section}: field "{name}" has both a variable source and a literal value',
+          fieldEmpty:
+            '{section}: field "{name}" needs a variable source, literal, or default value',
+          missingModelId: 'Model row {row} is missing a model ID',
+          duplicateModelId: 'Duplicate model ID: {id}',
+          invalidCapabilities: 'Capabilities for model "{id}" must be a JSON object',
+          invalidPollInterval: 'Poll interval must be a positive integer',
+          invalidMaxAttempts: 'Max poll attempts must be a positive integer',
+          invalidProfile: 'Incomplete profile — check request paths and field mappings'
+        },
+        fieldSources: {
+          prompt: 'Prompt',
+          model: 'Model',
+          resolution: 'Resolution',
+          aspectRatio: 'Aspect ratio',
+          quality: 'Quality',
+          outputFormat: 'Output format',
+          n: 'Count n',
+          seed: 'Seed',
+          taskId: 'Task ID',
+          inputReferences: 'Input references'
+        }
+      },
       customBaseUrlPlaceholder:
         'e.g. https://api.openai.com/v1, https://api.kodikrouter.ru/v1, https://generativelanguage.googleapis.com/v1beta/openai, or https://api.anthropic.com',
       nativeBaseUrl: 'ComfyUI native URL',
@@ -857,6 +977,10 @@ export default {
           'Image generation uses the OpenAI-compatible /images/generations endpoint (e.g. gpt-image-1 / dall-e-3 / FLUX); reference images go through /images/edits. The catalog does not auto-detect image models — add the image model id below and select it.',
         audio:
           'Speech uses OpenAI POST /audio/speech (model + input + voice). GET /models does not list voices, so type the model id below and set the voice on the voice node. KodikRouter requires voice; leaving it empty returns 400.'
+      },
+      customHttpModalityHint: {
+        image:
+          'Image generation follows the submit and poll requests declared in the customHttp profile, reading the task id and result URLs from the configured response paths; the model catalog and parameter capabilities come from the models list in that profile.'
       }
     },
     yoloModels: {

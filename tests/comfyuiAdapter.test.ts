@@ -1,16 +1,25 @@
+import { writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { dirname } from 'path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelProviderInstance } from '../src/shared/modelProvider'
 import { createEmptyModalityMap } from '../src/shared/modelProvider'
 
 const getMock = vi.fn()
 const postMock = vi.fn()
+const createMock = vi.fn()
+
+vi.mock('fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('fs')>()),
+  writeFileSync: vi.fn()
+}))
 
 vi.mock('axios', () => ({
   default: {
-    create: () => ({
-      get: getMock,
-      post: postMock
-    }),
+    create: (options: unknown) => {
+      createMock(options)
+      return { get: getMock, post: postMock }
+    },
     isAxiosError: (err: unknown) =>
       Boolean(err && typeof err === 'object' && (err as { isAxiosError?: boolean }).isAxiosError)
   }
@@ -58,6 +67,8 @@ describe('comfyUiAdapter', () => {
   beforeEach(() => {
     getMock.mockReset()
     postMock.mockReset()
+    createMock.mockClear()
+    vi.mocked(writeFileSync).mockClear()
   })
 
   it('allows empty api key on auth when v2 jobs responds', async () => {
@@ -349,6 +360,39 @@ describe('comfyUiAdapter', () => {
     expect(audio.map((m) => m.id)).toContain('music_minimax')
     // 音乐页签没有独立的目录档位：直接复用 audio 那一批，否则音乐下拉永远为空
     expect(music.map((m) => m.id)).toEqual(audio.map((m) => m.id))
+  })
+
+  it.each([
+    ['/view/song.wav', 'https://node.example/proxy/view/song.wav', true],
+    ['https://cdn.example/song.wav?sig=test', 'https://cdn.example/song.wav?sig=test', false],
+    ['//cdn.example/song.wav', 'https://cdn.example/song.wav', false]
+  ] as const)('scopes music download credentials for %s', async (url, target, sameOrigin) => {
+    postMock.mockResolvedValueOnce({
+      data: { id: 'music', status: 'succeeded', outputs: [{ type: 'audio', url }] }
+    })
+    getMock.mockResolvedValueOnce({
+      data: new Uint8Array([1, 2]),
+      headers: { 'content-type': 'audio/wav' }
+    })
+    const result = await comfyUiAdapter.generateMusic!(
+      provider({ apiKey: 'test-key', baseUrl: 'https://node.example/proxy' }),
+      JSON.stringify(workflow),
+      { prompt: 'jazz' }
+    )
+    const credentials = { Authorization: 'Bearer test-key', 'X-API-Key': 'test-key' }
+    const config = createMock.mock.lastCall![0]
+    if (sameOrigin) expect(config.headers).toMatchObject(credentials)
+    else expect(config.headers).toBeUndefined()
+    const [requested, options] = getMock.mock.lastCall!
+    expect(requested).toBe(target)
+    const headers = { ...credentials, Accept: 'audio/wav' }
+    options.beforeRedirect({ href: 'https://cdn.example/audio.wav', headers })
+    expect(headers).toEqual({ Accept: 'audio/wav' })
+    expect(dirname(result.filePath!)).toBe(tmpdir())
+    expect(writeFileSync).toHaveBeenCalledWith(result.filePath, Buffer.from([1, 2]), {
+      flag: 'wx',
+      mode: 0o600
+    })
   })
 
   it('classifies a generically named workflow by its node types', async () => {

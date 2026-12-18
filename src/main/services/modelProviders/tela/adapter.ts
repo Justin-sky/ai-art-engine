@@ -328,8 +328,19 @@ function applyVideoGeometry(args: Record<string, unknown>, input: GenerateVideoI
 /** get_task_status 记录里取产物下载地址（/artifacts 路由同样要 Bearer，必须走鉴权客户端） */
 function artifactUrl(provider: ModelProviderInstance, rec: Record<string, unknown>): string {
   const artifact = typeof rec.artifact_path === 'string' ? rec.artifact_path : ''
-  if (!artifact) return ''
-  return `${trimBaseUrl(provider.baseUrl)}${artifact}`
+  if (!artifact.startsWith('/artifacts/')) return ''
+  // 图片和视频均携带节点密钥。只接受节点产物目录内的路径，保留反向代理前缀。
+  const base = new URL(`${trimBaseUrl(provider.baseUrl)}/`)
+  const url = new URL(artifact.slice(1), base)
+  if (
+    url.origin !== base.origin ||
+    url.username ||
+    url.password ||
+    !url.pathname.startsWith(`${base.pathname}artifacts/`)
+  ) {
+    return ''
+  }
+  return url.href
 }
 
 async function downloadArtifactAsDataUrl(
@@ -341,8 +352,9 @@ async function downloadArtifactAsDataUrl(
   const client = createProviderHttpClient(provider, 300_000)
   let resp
   try {
-    resp = await client.get(new URL(url).pathname + new URL(url).search, {
-      responseType: 'arraybuffer'
+    resp = await client.get(url, {
+      responseType: 'arraybuffer',
+      maxRedirects: 0
     })
   } catch (err) {
     throw fail(E_TELA_ARTIFACT_DOWNLOAD, { detail: await readHttpError(err) })

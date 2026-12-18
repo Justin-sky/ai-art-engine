@@ -37,7 +37,7 @@ function stageOf(overrides: Partial<DirectorStageState> = {}): DirectorStageStat
       {
         id: 'hero',
         name: 'Hero',
-        kind: 'mannequin',
+        kind: 'character',
         position: { x: 0, y: 0, z: 0 },
         rotation: { x: 0, y: 0, z: 0 },
         scale: { x: 1, y: 1, z: 1 }
@@ -100,8 +100,8 @@ describe('resolveBlenderPrevizShots', () => {
       keyframes: [],
       cameraCut: true,
       cameraSegments: [
-        { cameraId: 'cam-a', start: 0, end: 5 },
-        { cameraId: 'cam-a', start: 5, end: 10 }
+        { id: 'cut-1', cameraId: 'cam-a', start: 0, end: 5 },
+        { id: 'cut-2', cameraId: 'cam-a', start: 5, end: 10 }
       ]
     }
     const stage = stageOf({ animation: { duration: 10, loop: false, tracks: [cutTrack] } })
@@ -131,8 +131,8 @@ describe('resolveBlenderPrevizShots', () => {
             keyframes: [],
             cameraCut: true,
             cameraSegments: [
-              { cameraId: 'cam-a', start: 0, end: 5 },
-              { cameraId: 'cam-a', start: 5, end: 10 }
+              { id: 'cut-1', cameraId: 'cam-a', start: 0, end: 5 },
+              { id: 'cut-2', cameraId: 'cam-a', start: 5, end: 10 }
             ]
           } as DirectorAnimTrack
         ]
@@ -175,6 +175,7 @@ describe('sampling', () => {
       path: null,
       keyframes: [
         {
+          id: 'first',
           time: 0,
           position: { x: 0, y: 2, z: 8 },
           rotation: { x: 0, y: 0, z: 0 },
@@ -182,6 +183,7 @@ describe('sampling', () => {
           easing: 'easeIn'
         },
         {
+          id: 'last',
           time: 1,
           position: { x: 10, y: 2, z: 8 },
           rotation: { x: 0, y: 0, z: 0 },
@@ -211,7 +213,7 @@ describe('buildBlenderPrevizScript', () => {
     expect(script).toContain('bpy')
     // 引擎名按候选表在 Blender 里运行时解析（4.2 与 5.x 枚举名不同）
     expect(script).toContain('ENGINE_CANDIDATES = ["BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"]')
-    expect(script).toContain('def resolve_engine():')
+    expect(script).toContain('def resolve_engine(scene):')
     expect(script).toContain('WIDTH = 640')
     expect(script).toContain('HEIGHT = 360')
     expect(script).toContain('FPS = 24')
@@ -221,13 +223,57 @@ describe('buildBlenderPrevizScript', () => {
     expect(script).toContain('AIAE_PREVIZ_RESULT')
   })
 
+  it('renders only the new scene and cleans up by reference even on failure', () => {
+    const script = buildBlenderPrevizScript(stage, job, samples, job.outDir)
+    expect(script).toContain("scene = bpy.data.scenes.new('AIAE_PREVIZ')")
+    expect(script).toContain("world = new_data(bpy.data.worlds, 'AIAE_WORLD')")
+    expect(script).toContain('bpy.ops.render.render(scene=scene.name, animation=True)')
+    expect(script).toContain('bpy.ops.render.render(scene=scene.name, write_still=True)')
+    expect(script).toMatch(
+      /finally:\s+if window and window.scene == scene:\s+window.scene = previous_scene\s+cleanup\(scene\)/
+    )
+    expect(script).toContain('bpy.data.scenes.remove(scene)')
+    expect(script).toContain('bpy.data.objects.remove(obj, do_unlink=False)')
+    expect(script).not.toMatch(
+      /bpy\.data\.collections|bpy\.context\.(scene|active_object)|bpy\.ops\.(mesh|object)|do_unlink=True/
+    )
+  })
+
+  it('serializes missing parents and disabled keyframes as Python literals', () => {
+    const script = buildBlenderPrevizScript(
+      stage,
+      { ...job, includeKeyframe: false },
+      samples,
+      job.outDir
+    )
+    expect(script).toContain('"parentId": None')
+    expect(script).toContain('INCLUDE_KEYFRAME = False')
+  })
+
+  it('keeps untrusted shot IDs out of filenames even when sanitized names would collide', () => {
+    const tricky = ['../A:B', '../A/B'].map((shotId) => ({ ...shots[0], shotId }))
+    const script = buildBlenderPrevizScript(
+      stage,
+      { ...job, shots: tricky },
+      buildBlenderPrevizSamples(stage, tricky, 2),
+      job.outDir
+    )
+    expect(script).toContain('"shotId": "../A:B"')
+    expect(script).toContain('"shotId": "../A/B"')
+    expect(script).toContain('"video": "previz-0001.mp4"')
+    expect(script).toContain('"video": "previz-0002.mp4"')
+    expect(script).toContain('"keyframe": "previz-keyframe-0002.png"')
+    expect(script).toContain("os.path.join(OUT_DIR, shot['video'])")
+    expect(script).toContain("os.path.join(OUT_DIR, shot['keyframe'])")
+  })
+
   it('escapes quotes and backslashes in user data', () => {
     const tricky = stageOf({
       objects: [
         {
           id: 'o"1',
           name: 'Hero "A" \\ path',
-          kind: 'box',
+          kind: 'primitive',
           position: { x: 0, y: 0, z: 0 },
           rotation: { x: 0, y: 0, z: 0 },
           scale: { x: 1, y: 1, z: 1 }

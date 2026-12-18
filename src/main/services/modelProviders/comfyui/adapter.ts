@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
+import axios from 'axios'
 import type {
   CatalogModel,
   GenerateImageInput,
@@ -34,7 +36,7 @@ import {
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
 import { fail, defErr, defErrSimple, isAppError } from '@shared/errors/appError'
-import { sleep } from '../http'
+import { LONG_GENERATE_TIMEOUT_MS, sleep } from '../http'
 import {
   comfyUiBaseUrl,
   createComfyUiFormClient,
@@ -678,6 +680,29 @@ function injectMusicWorkflow(workflow: ComfyApiWorkflow, prompt: string, lyrics:
   }
 }
 
+/** 仅向当前节点发送密钥。签名 CDN 链接和跨源重定向均不携带节点凭据。 */
+async function downloadMusic(provider: ModelProviderInstance, url: string) {
+  const base = new URL(`${comfyUiBaseUrl(provider)}/`)
+  // 保持 axios 对 /view 等相对地址的处理，保留反向代理的路径前缀。
+  const target = new URL(url.replace(/^\/(?!\/)/, './'), base)
+  if (!/^https?:$/.test(target.protocol) || target.username || target.password) {
+    throw fail(E_COMFY_NO_AUDIO_OUTPUT)
+  }
+  const client =
+    target.origin === base.origin
+      ? createComfyUiLongClient(provider)
+      : axios.create({ timeout: LONG_GENERATE_TIMEOUT_MS })
+  return client.get<ArrayBuffer>(target.href, {
+    responseType: 'arraybuffer',
+    beforeRedirect(options) {
+      if (new URL(options.href).origin === base.origin) return
+      for (const key of Object.keys(options.headers)) {
+        if (/^(authorization|x-api-key)$/i.test(key)) delete options.headers[key]
+      }
+    }
+  })
+}
+
 export const comfyUiAdapter: ModelProviderAdapter = {
   kind: 'comfyui',
 
@@ -939,14 +964,11 @@ export const comfyUiAdapter: ModelProviderAdapter = {
       const url = outputUrls(done, 'audio')[0]
       if (!url) throw fail(E_COMFY_NO_AUDIO_OUTPUT)
 
-      const client = createComfyUiLongClient(provider)
-      const { data, headers } = await client.get<ArrayBuffer>(url, { responseType: 'arraybuffer' })
+      const { data, headers } = await downloadMusic(provider, url)
       const contentType = String(headers['content-type'] ?? '')
       const ext = contentType.includes('wav') || contentType.includes('pcm') ? 'wav' : 'mp3'
-      const tmpDir = join(process.cwd(), '.aiartengine-tmp', 'music')
-      if (!existsSync(tmpDir)) mkdirSync(tmpDir, { recursive: true })
-      const tmpPath = join(tmpDir, `music-${Date.now()}.${ext}`)
-      writeFileSync(tmpPath, Buffer.from(data))
+      const tmpPath = join(tmpdir(), `aiae-music-${randomUUID()}.${ext}`)
+      writeFileSync(tmpPath, Buffer.from(data), { flag: 'wx', mode: 0o600 })
       return { model: modelId, filePath: tmpPath }
     } catch (err) {
       if (isAppError(err)) throw err

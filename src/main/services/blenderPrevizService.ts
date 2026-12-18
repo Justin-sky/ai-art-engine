@@ -9,12 +9,17 @@
  * 选择哪条路由 `filmRenderPrevizEngine` 参数决定，Blender 不可用时自动回退。
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs'
+import { lstatSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { join, relative as pathRelative } from 'path'
 import { randomUUID } from 'crypto'
-import { directorAspectRatioValue, resolveCacheOutputRoot } from '@shared/domain'
+import {
+  directorAspectRatioValue,
+  normalizeDirectorAspectRatio,
+  resolveCacheOutputRoot
+} from '@shared/domain'
 import type { FilmShot } from '@shared/graph/film/storyboard'
 import {
+  blenderPrevizOutputNames,
   buildBlenderPrevizSamples,
   buildBlenderPrevizScript,
   resolveBlenderPrevizShots,
@@ -24,9 +29,6 @@ import { blenderToolSpec } from '@shared/blenderMcp'
 import type { BlenderPrevizRenderInput, BlenderPrevizRenderResult } from '@shared/ipc'
 import { probeBlenderAddon, runBlenderTool } from './blenderMcpService'
 import { projectService } from './projectService'
-
-/** 预演作业目录：Cache/BlenderPreviz/<jobId> */
-const PREVIZ_ROOT = 'Cache/BlenderPreviz'
 
 /** 每镜渲染超时：Cycles 一镜 4 秒 × 24fps × 64 采样可能要好几分钟 */
 const PREVIZ_TIMEOUT_MS = 20 * 60_000
@@ -58,7 +60,7 @@ function toPosix(path: string): string {
 
 function parseManifest(outDirAbs: string): BlenderPrevizManifest[] {
   const file = join(outDirAbs, 'result.json')
-  if (!existsSync(file)) return []
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return []
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf-8'))
     return Array.isArray(parsed) ? (parsed as BlenderPrevizManifest[]) : []
@@ -67,12 +69,35 @@ function parseManifest(outDirAbs: string): BlenderPrevizManifest[] {
   }
 }
 
-/** 把一个 Blender 产物路径变成工程相对路径；不在工程根下时返回 null */
-function toProjectRelative(root: string, absPath: string | null): string | null {
-  if (!absPath) return null
-  const rel = pathRelative(root, absPath)
-  if (!rel || rel.startsWith('..')) return null
-  return toPosix(rel)
+/** 拒绝向工程外、已有符号链接或目录联接写入。作业目录必须由本次调用创建。 */
+function createJobDir(root: string, cacheRoot: string): string {
+  const parts = cacheRoot.split('/').filter(Boolean)
+  if (parts.some((part) => part.trim() === '..' || part.includes(':'))) {
+    throw new Error('BLENDER_PREVIZ_FAILED: invalid cache directory')
+  }
+  let dir = root
+  for (const part of [...parts, 'BlenderPreviz']) {
+    dir = join(dir, part)
+    if (!lstatSync(dir, { throwIfNoEntry: false })) mkdirSync(dir)
+    if (!lstatSync(dir).isDirectory())
+      throw new Error('BLENDER_PREVIZ_FAILED: unsafe cache directory')
+  }
+  const jobDir = join(dir, randomUUID())
+  mkdirSync(jobDir)
+  return jobDir
+}
+
+function verifyArtifact(dir: string, filename: string, reported: string | null): void {
+  const file = join(dir, filename)
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (
+    typeof reported !== 'string' ||
+    toPosix(reported) !== toPosix(file) ||
+    !stat?.isFile() ||
+    !stat.size
+  ) {
+    throw new Error('BLENDER_PREVIZ_FAILED: missing or invalid ' + filename)
+  }
 }
 
 /**
@@ -100,15 +125,17 @@ export async function runBlenderPreviz(
   )
   if (!shots.length) return { shots: [], engine: 'blender' }
 
-  const jobId = randomUUID()
   const cacheRoot = resolveCacheOutputRoot(projectService.getConfig()?.cacheOutputDir)
-  const jobDirRel = `${PREVIZ_ROOT}/${jobId}`
-  const outDirAbs = join(root, cacheRoot, 'BlenderPreviz', jobId)
-  mkdirSync(outDirAbs, { recursive: true })
+  const outDirAbs = createJobDir(root, cacheRoot)
+  const jobDirRel = toPosix(pathRelative(root, outDirAbs))
 
-  const ratio = directorAspectRatioValue(input.stage.aspectRatio ?? '16:9', 16, 9)
-  const width = Math.max(16, Math.round(options?.width ?? 640))
-  const height = Math.max(16, Math.round(width / Math.max(0.01, ratio)))
+  const ratio = directorAspectRatioValue(
+    normalizeDirectorAspectRatio(input.stage.aspectRatio),
+    16,
+    9
+  )
+  const width = Math.max(16, 2 * Math.round((options?.width ?? 640) / 2))
+  const height = Math.max(16, 2 * Math.round(width / Math.max(0.01, ratio) / 2))
 
   const job: BlenderPrevizJob = {
     shots,
@@ -132,18 +159,24 @@ export async function runBlenderPreviz(
   }
 
   const manifest = parseManifest(outDirAbs)
-  const byShot = new Map(manifest.map((m) => [m.shotId.trim().toLowerCase(), m]))
-  const results: BlenderPrevizRenderResult['shots'] = shots.map((shot) => {
-    const hit = byShot.get(shot.shotId.trim().toLowerCase())
-    const videoRel = toProjectRelative(root, hit?.video ?? null)
-    const keyframeRel = toProjectRelative(root, hit?.keyframe ?? null)
+  if (manifest.length !== shots.length) {
+    throw new Error('BLENDER_PREVIZ_FAILED: incomplete render manifest')
+  }
+  const results: BlenderPrevizRenderResult['shots'] = shots.map((shot, index) => {
+    const hit = manifest[index]
+    if (!hit || hit.shotId !== shot.shotId) {
+      throw new Error('BLENDER_PREVIZ_FAILED: mismatched shot')
+    }
+    const { video, keyframe } = blenderPrevizOutputNames(index)
+    verifyArtifact(outDirAbs, video, hit.video)
+    verifyArtifact(outDirAbs, keyframe, hit.keyframe)
     return {
       shotId: shot.shotId,
       cameraId: shot.cameraId,
       cameraName: shot.cameraName,
       label: shot.label ?? shot.cameraName,
-      ...(videoRel ? { videoPath: videoRel } : {}),
-      ...(keyframeRel ? { keyframePath: keyframeRel } : {})
+      videoPath: jobDirRel + '/' + video,
+      keyframePath: jobDirRel + '/' + keyframe
     }
   })
 

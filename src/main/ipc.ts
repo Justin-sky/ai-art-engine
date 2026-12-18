@@ -559,7 +559,8 @@ export function registerIpcHandlers(): void {
       baseUrl: input.baseUrl,
       nativeBaseUrl: input.nativeBaseUrl,
       providerKind: input.providerKind,
-      apiStyle: input.apiStyle
+      apiStyle: input.apiStyle,
+      customHttp: input.customHttp
     })
   )
   handle(IpcChannels.LIST_SPEECH_VOICE_LABELS, (input: SpeechVoiceLabelsInput) =>

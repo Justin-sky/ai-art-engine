@@ -150,9 +150,43 @@ describe('telaAdapter', () => {
     expect(result.images).toHaveLength(2)
     expect(result.images[0]).toMatch(/^data:image\/png;base64,/)
     expect(result.model).toBe(IMAGE_CKPT)
-    expect(getMock).toHaveBeenCalledWith('/artifacts/image/t-1.png', {
-      responseType: 'arraybuffer'
+    expect(getMock).toHaveBeenCalledWith('http://127.0.0.1:17890/artifacts/image/t-1.png', {
+      responseType: 'arraybuffer',
+      maxRedirects: 0
     })
+  })
+
+  it.each([
+    '//cdn.example/a.png',
+    '@cdn.example/a.png',
+    'https://cdn.example/a.png',
+    '/artifacts/%2e%2e/private'
+  ])('rejects unsafe image and video artifact paths: %s', async (artifact) => {
+    toolRouter({
+      submit_image: { task_ids: ['t-1'] },
+      get_task_status: { status: 'done', artifact_path: artifact }
+    })
+    await expect(
+      telaAdapter.generateImage(provider(), IMAGE_CKPT, { prompt: 'x' })
+    ).rejects.toThrow()
+    await expect(
+      telaAdapter.pollVideo(provider(), { jobId: 'v-1', pollingUrl: 'v-1' })
+    ).rejects.toThrow()
+    expect(getMock).not.toHaveBeenCalled()
+  })
+
+  it('preserves the proxy prefix and artifact query exactly once', async () => {
+    const node = provider({ baseUrl: 'https://node.example/proxy/' })
+    toolRouter({
+      submit_image: { task_ids: ['t-1'] },
+      get_task_status: { status: 'done', artifact_path: '/artifacts/image/a.png?sig=test' }
+    })
+    getMock.mockResolvedValue(pngArtifact())
+    await telaAdapter.generateImage(node, IMAGE_CKPT, { prompt: 'x' })
+    expect(getMock).toHaveBeenCalledWith(
+      'https://node.example/proxy/artifacts/image/a.png?sig=test',
+      expect.objectContaining({ maxRedirects: 0 })
+    )
   })
 
   it('generateImage maps non-standard aspect to 32-aligned custom size', async () => {

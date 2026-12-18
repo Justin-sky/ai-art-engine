@@ -206,4 +206,16 @@ describe('readHttpError', () => {
     await expect(readHttpError('plain string')).resolves.toBe('plain string')
     await expect(readHttpError(42)).resolves.toBe('42')
   })
+
+  it('流式错误体（Readable）读取一次并缓存错误内容', async () => {
+    const axios = (await import('axios')).default
+    const { Readable } = await import('node:stream')
+    const body = Readable.from([Buffer.from('{"message":"stream upstream error"}')])
+    const err = new axios.AxiosError('ignored', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 400,
+      data: body
+    } as never)
+    await expect(readHttpError(err)).resolves.toBe('stream upstream error')
+    await expect(readHttpError(err)).resolves.toBe('stream upstream error')
+  })
 })

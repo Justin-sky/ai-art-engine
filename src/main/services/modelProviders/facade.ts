@@ -67,6 +67,7 @@ import {
   supportsModel3dSegment,
   supportsVisionTextModel
 } from '@shared/modelProvider'
+import type { CustomHttpProfile } from '@shared/modelProviders/custom/httpProfile'
 import { describeDecisionVerdicts, resolveDecisionVerdicts } from '@shared/decisionQuestion'
 import {
   appendImageTransparentBgPrompt,
@@ -422,6 +423,7 @@ class ModelProviderFacade {
       nativeBaseUrl?: string
       providerKind?: ModelProviderKind
       apiStyle?: CustomApiStyle
+      customHttp?: CustomHttpProfile
     }
   ): Promise<CatalogModel[]> {
     const provider = buildProviderSnapshot({
@@ -430,7 +432,8 @@ class ModelProviderFacade {
       baseUrl: overrides?.baseUrl,
       nativeBaseUrl: overrides?.nativeBaseUrl,
       providerKind: overrides?.providerKind,
-      apiStyle: overrides?.apiStyle
+      apiStyle: overrides?.apiStyle,
+      customHttp: overrides?.customHttp
     })
     const adapter = getProviderAdapter(provider.providerKind)
     if (typeof adapter.listAllAudioModels !== 'function') {
@@ -448,6 +451,7 @@ class ModelProviderFacade {
       nativeBaseUrl?: string
       providerKind?: ModelProviderKind
       apiStyle?: CustomApiStyle
+      customHttp?: CustomHttpProfile
     }
   ): Promise<CatalogModel[]> {
     const provider = buildProviderSnapshot({
@@ -456,7 +460,8 @@ class ModelProviderFacade {
       baseUrl: overrides?.baseUrl,
       nativeBaseUrl: overrides?.nativeBaseUrl,
       providerKind: overrides?.providerKind,
-      apiStyle: overrides?.apiStyle
+      apiStyle: overrides?.apiStyle,
+      customHttp: overrides?.customHttp
     })
     // 本地服务（vLLM / Ollama / LM Studio / ComfyUI）无需 API Key
     if (!provider.apiKey.trim() && !allowsEmptyApiKey(provider)) {
@@ -937,6 +942,7 @@ class ModelProviderFacade {
         : createProviderHttpClient(provider, 300_000)
     const response = await client.get(downloadUrl, {
       responseType: 'stream',
+      ...(provider.providerKind === 'tela' ? { maxRedirects: 0 } : {}),
       timeout: 300_000
     })
     await pipeline(response.data as Readable, createWriteStream(destPath))

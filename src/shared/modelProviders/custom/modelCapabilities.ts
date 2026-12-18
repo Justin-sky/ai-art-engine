@@ -1,5 +1,23 @@
-import type { ModelModality, ModelProviderInstance } from '../../modelProvider'
+import type {
+  CatalogModel,
+  CustomApiStyle,
+  ModelModality,
+  ModelProviderInstance
+} from '../../modelProvider'
 import { resolveCustomApiStyle } from '../../modelProvider'
+import type { CustomHttpProfile } from './httpProfile'
+import {
+  listCustomHttpProfileModels,
+  resolveCustomHttpProfileCapabilities,
+  resolveCustomHttpProfileModalities
+} from './httpProfile'
+
+type CustomProviderConfig = Pick<ModelProviderInstance, 'apiStyle' | 'customHttp'>
+
+export interface CustomProviderStaticContext {
+  apiStyle?: CustomApiStyle
+  customHttp?: CustomHttpProfile
+}
 
 /**
  * 自定义提供商在设置页和节点下拉里开放哪些模态。
@@ -8,18 +26,69 @@ import { resolveCustomApiStyle } from '../../modelProvider'
  * （`POST /audio/speech`）。视频不对齐：本应用的 OpenAI 适配器也没有接入 Sora。
  * Anthropic Messages API 只有文本。
  */
-export function customProviderModalities(
-  provider: Pick<ModelProviderInstance, 'apiStyle'>
-): ModelModality[] {
-  if (resolveCustomApiStyle(provider as ModelProviderInstance) === 'anthropic') return ['text']
-  return ['text', 'image', 'audio']
+const CUSTOM_STYLE_MODALITIES: Record<
+  CustomApiStyle,
+  (provider: CustomProviderConfig) => ModelModality[]
+> = {
+  openai: () => ['text', 'image', 'audio'],
+  gemini: () => ['text', 'image', 'audio'],
+  anthropic: () => ['text'],
+  http: (provider) => resolveCustomHttpProfileModalities(provider.customHttp)
+}
+
+export function customProviderModalities(provider: CustomProviderConfig): ModelModality[] {
+  return CUSTOM_STYLE_MODALITIES[resolveCustomApiStyle(provider)](provider)
+}
+
+const CUSTOM_STYLE_MODALITY_HINT_GROUPS: Partial<Record<CustomApiStyle, string>> = {
+  http: 'customHttpModalityHint'
+}
+
+export function customProviderModalityHintGroup(provider: CustomProviderConfig): string {
+  return CUSTOM_STYLE_MODALITY_HINT_GROUPS[resolveCustomApiStyle(provider)] ?? 'customModalityHint'
 }
 
 export function customProviderSupportsModality(
-  provider: Pick<ModelProviderInstance, 'apiStyle'>,
+  provider: CustomProviderConfig,
   modality: ModelModality
 ): boolean {
   return customProviderModalities(provider).includes(modality)
+}
+
+interface CustomStyleStaticAccessors {
+  listModels(provider: CustomProviderConfig, modality: ModelModality): CatalogModel[]
+  resolveCapabilities(
+    provider: CustomProviderConfig,
+    modelId: string,
+    modality: ModelModality
+  ): Record<string, unknown> | undefined
+}
+
+const CUSTOM_STYLE_STATIC_ACCESSORS: Partial<Record<CustomApiStyle, CustomStyleStaticAccessors>> = {
+  http: {
+    listModels: (provider, modality) => listCustomHttpProfileModels(provider.customHttp, modality),
+    resolveCapabilities: (provider, modelId, modality) =>
+      resolveCustomHttpProfileCapabilities(provider.customHttp, modelId, modality)
+  }
+}
+
+export function listCustomProviderStaticModels(
+  context: CustomProviderStaticContext | undefined,
+  modality: ModelModality
+): CatalogModel[] {
+  if (!context) return []
+  const accessors = CUSTOM_STYLE_STATIC_ACCESSORS[resolveCustomApiStyle(context)]
+  return accessors?.listModels(context, modality) ?? []
+}
+
+export function resolveCustomProviderStaticCapabilities(
+  context: CustomProviderStaticContext | undefined,
+  modelId: string,
+  modality: ModelModality
+): Record<string, unknown> | undefined {
+  if (!context) return undefined
+  const accessors = CUSTOM_STYLE_STATIC_ACCESSORS[resolveCustomApiStyle(context)]
+  return accessors?.resolveCapabilities(context, modelId, modality)
 }
 
 /**

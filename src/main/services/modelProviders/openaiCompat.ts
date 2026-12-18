@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { StringDecoder } from 'node:string_decoder'
 import type {
   GenerateImageInput,
   GenerateImageResult,
@@ -9,6 +10,7 @@ import type {
   GenerateSpeechResult,
   GenerateTextInput,
   GenerateTextResult,
+  GenerateTextToolCall,
   ModelProviderInstance
 } from '@shared/modelProvider'
 import { buildOpenRouterMusicInput } from '@shared/modelProviders/openrouter/music'
@@ -73,11 +75,39 @@ type ChatCompletionResponse = {
   model?: string
 }
 
+type ChatCompletionStreamChunk = {
+  model?: string
+  error?: unknown
+  type?: string
+  choices?: Array<{
+    finish_reason?: string | null
+    delta?: {
+      content?: string | null
+      reasoning_content?: string | null
+      reasoning?: string | null
+      tool_calls?: Array<{
+        index?: number
+        id?: string
+        type?: string
+        function?: { name?: string; arguments?: string }
+      }>
+    }
+    /** 部分兼容端点会把流式文本放在 choice.text */
+    text?: string | null
+  }>
+}
+
 // ── 本文件错误条目（catalog 未覆盖的个性文案）──
 const E_EMPTY_CHAT_TEXT = defErrSimple(
   'provider.openai-compat.empty-chat-text',
   '模型未返回文本内容。可能原因：思考模型只产出了内部推理字段、响应走了 tool_calls、或 choices 为空。请换普通 chat 文本模型重试，并确认接入点支持 /chat/completions。',
   'The model returned no text content. Possible causes: a reasoning model only produced internal reasoning fields, the response took tool_calls, or choices was empty. Try a regular chat text model and confirm the endpoint supports /chat/completions.'
+)
+
+const E_INVALID_CHAT_STREAM = defErrSimple(
+  'provider.openai-compat.invalid-chat-stream',
+  '上游流式响应出错，未采用不完整的回复。请重试。',
+  'The upstream stream failed. The partial response was discarded. Please retry.'
 )
 
 const E_CHAT_REFUSAL = defErr<{ refusal: string }>(
@@ -383,6 +413,140 @@ export function buildOpenRouterTosFallbackModels(
   return candidates
 }
 
+function isStreamRequiredError(message: string): boolean {
+  return /stream\s+must\s+be\s+set\s+to\s+true/i.test(message)
+}
+
+function applyStreamDelta(
+  chunk: ChatCompletionStreamChunk,
+  state: {
+    textParts: string[]
+    reasoningParts: string[]
+    toolCalls: Map<number, GenerateTextToolCall>
+    model?: string
+    finishReason?: string
+  }
+): void {
+  if (chunk.model?.trim()) state.model = chunk.model.trim()
+  const choice = chunk.choices?.[0]
+  if (!choice) return
+  if (choice.finish_reason) state.finishReason = choice.finish_reason
+  if (typeof choice.text === 'string' && choice.text) state.textParts.push(choice.text)
+
+  const delta = choice.delta
+  if (!delta) return
+  if (typeof delta.content === 'string' && delta.content) state.textParts.push(delta.content)
+  if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+    state.reasoningParts.push(delta.reasoning_content)
+  }
+  if (typeof delta.reasoning === 'string' && delta.reasoning) {
+    state.reasoningParts.push(delta.reasoning)
+  }
+
+  for (const call of delta.tool_calls ?? []) {
+    const index = Number.isInteger(call.index) ? call.index! : state.toolCalls.size
+    const existing = state.toolCalls.get(index) ?? {
+      id: call.id?.trim() || `call_${index}`,
+      type: 'function' as const,
+      function: { name: '', arguments: '' }
+    }
+    if (call.id?.trim()) existing.id = call.id.trim()
+    if (call.function?.name) existing.function.name += call.function.name
+    if (call.function?.arguments) existing.function.arguments += call.function.arguments
+    state.toolCalls.set(index, existing)
+  }
+}
+
+export async function parseOpenAiChatCompletionStream(
+  stream: AsyncIterable<Buffer | string | Uint8Array>,
+  modelId: string
+): Promise<GenerateTextResult> {
+  const state: {
+    textParts: string[]
+    reasoningParts: string[]
+    toolCalls: Map<number, GenerateTextToolCall>
+    model?: string
+    finishReason?: string
+  } = { textParts: [], reasoningParts: [], toolCalls: new Map() }
+  const decoder = new StringDecoder('utf8')
+  let buffer = ''
+  let done = false
+
+  const consumeEvent = (rawEvent: string): void => {
+    const trimmedEvent = rawEvent.trim()
+    if (!trimmedEvent || done) return
+    if (/^event:\s*error\s*$/im.test(trimmedEvent)) throw fail(E_INVALID_CHAT_STREAM)
+    const dataLines = rawEvent
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim())
+    const payloads = dataLines.length ? dataLines : [trimmedEvent]
+    for (const payload of payloads) {
+      const trimmed = payload.trim()
+      if (!trimmed) continue
+      if (trimmed === '[DONE]') {
+        done = true
+        return
+      }
+      if (!trimmed.startsWith('{')) continue
+      let frame: ChatCompletionStreamChunk
+      try {
+        frame = JSON.parse(trimmed)
+      } catch {
+        throw fail(E_INVALID_CHAT_STREAM)
+      }
+      if (frame.error || frame.type === 'error' || frame.choices?.[0]?.finish_reason === 'error') {
+        throw fail(E_INVALID_CHAT_STREAM)
+      }
+      applyStreamDelta(frame, state)
+    }
+  }
+
+  for await (const chunk of stream) {
+    buffer += typeof chunk === 'string' ? chunk : decoder.write(chunk)
+    let boundary: RegExpExecArray | null
+    while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+      const event = buffer.slice(0, boundary.index)
+      buffer = buffer.slice(boundary.index + boundary[0].length)
+      consumeEvent(event)
+      if (done) break
+    }
+    if (done) break
+  }
+  if (!done) consumeEvent(buffer + decoder.end())
+
+  const text = state.textParts.join('').trim() || state.reasoningParts.join('').trim()
+  const toolCalls = [...state.toolCalls.values()].filter((call) => call.function.name.trim())
+  if (!text && !toolCalls.length) throw fail(E_EMPTY_CHAT_TEXT)
+  return {
+    text,
+    model: state.model ?? modelId,
+    toolCalls: toolCalls.length ? toolCalls : undefined,
+    finishReason: state.finishReason
+  }
+}
+
+async function generateOpenAiCompatibleTextStream(
+  provider: ModelProviderInstance,
+  modelId: string,
+  body: Record<string, unknown>
+): Promise<GenerateTextResult> {
+  const client = createProviderHttpClient(provider, LONG_GENERATE_TIMEOUT_MS)
+  const response = await client.post(
+    '/chat/completions',
+    { ...body, stream: true },
+    {
+      headers: authHeaders(provider.apiKey),
+      responseType: 'stream'
+    }
+  )
+  return parseOpenAiChatCompletionStream(
+    response.data as AsyncIterable<Buffer | string | Uint8Array>,
+    modelId
+  )
+}
+
 async function formatTextGenerateFailure(
   err: unknown,
   provider: ModelProviderInstance
@@ -402,7 +566,11 @@ async function formatTextGenerateFailure(
     return fail(E_TEXT_REQUEST_TIMEOUT, { sec }).message
   }
 
-  const raw = await readHttpError(err)
+  const message = await readHttpError(err)
+  const key = provider.apiKey.trim()
+  const raw = (key ? message.split(key).join('***') : message)
+    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***')
+    .replace(/([?&](?:key|api[_-]?key|token|access_token)=)[^&\s]+/gi, '$1***')
   const requestId = extractRequestId(raw)
   const status = axios.isAxiosError(err) ? err.response?.status : undefined
   const data = axios.isAxiosError(err)
@@ -412,6 +580,10 @@ async function formatTextGenerateFailure(
 
   const tosHint = explainProviderTosDenial(raw, provider.baseUrl)
   if (tosHint) return tosHint
+
+  // 某些中转站把上游流式 SSE 当 JSON 解析，会返回 bad_response_body；
+  // 这类 500 的原始错误比统一「服务端内部错误」更有诊断价值。
+  if (/bad_response_body|invalid character/i.test(raw)) return formatAuthError(raw, provider)
 
   if (status === 504 || status === 502) {
     return fail(E_TEXT_GATEWAY_TIMEOUT).message
@@ -467,6 +639,70 @@ function buildOpenAiModelNotFoundFallbacks(
   return candidates
 }
 
+function buildChatCompletionBody(
+  modelId: string,
+  messages: ChatMessage[],
+  input: GenerateTextInput,
+  options: {
+    reasoningEffortGuard?: boolean
+    providerPatch?: Record<string, unknown>
+  } = {}
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: modelId,
+    messages,
+    ...(options.providerPatch ?? {})
+  }
+  const hasTools = Boolean(input.tools && input.tools.length)
+  if (hasTools && input.tools) {
+    body.tools = input.tools.map((t) => ({ ...t }))
+    body.tool_choice = input.toolChoice ?? 'auto'
+    if (options.reasoningEffortGuard && /^gpt-(?:[5-9]|\d{2,})/i.test(modelId)) {
+      body.reasoning_effort = 'none'
+    }
+  } else if (input.toolChoice) {
+    body.tool_choice = input.toolChoice
+  }
+  return body
+}
+
+function toChatCompletionResult(
+  data: ChatCompletionResponse,
+  fallbackModelId: string
+): GenerateTextResult | null {
+  const text = extractChatCompletionText(data)
+  const toolCalls = extractChatCompletionToolCalls(data)
+  if (!text && !toolCalls.length) return null
+  return {
+    text,
+    model: data.model ?? fallbackModelId,
+    toolCalls: toolCalls.length ? toolCalls : undefined,
+    finishReason: data.choices?.[0]?.finish_reason ?? undefined
+  }
+}
+
+type StreamFallbackOutcome =
+  | { kind: 'not-required' }
+  | { kind: 'succeeded'; result: GenerateTextResult }
+  | { kind: 'failed'; error: unknown }
+
+async function tryStreamRequiredFallback(
+  provider: ModelProviderInstance,
+  modelId: string,
+  body: Record<string, unknown>,
+  rawError: string
+): Promise<StreamFallbackOutcome> {
+  if (!isStreamRequiredError(rawError)) return { kind: 'not-required' }
+  try {
+    return {
+      kind: 'succeeded',
+      result: await generateOpenAiCompatibleTextStream(provider, modelId, body)
+    }
+  } catch (error) {
+    return { kind: 'failed', error }
+  }
+}
+
 /** OpenAI 兼容：POST /chat/completions（OpenRouter / 方舟文本共用） */
 export async function generateOpenAiCompatibleText(
   provider: ModelProviderInstance,
@@ -487,66 +723,47 @@ export async function generateOpenAiCompatibleText(
 
   let lastError: unknown
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const body: Record<string, unknown> = {
-      model: effectiveModelId,
-      messages
-    }
     // 方舟重试：部分 Seed 思考模型在重负载下易 500，第二次尝试关闭 thinking
-    if (ark && attempt > 0) {
-      body.thinking = { type: 'disabled' }
-    }
-    // Agent loop：透传 tool schema + tool_choice。带了 tools 但没传 tool_choice 默认 'auto'
-    if (hasTools && input.tools) {
-      body.tools = input.tools.map((t) => ({ ...t }))
-      body.tool_choice = input.toolChoice ?? 'auto'
-      if (isOpenAiCompat && /^gpt-(?:[5-9]|\d{2,})/i.test(effectiveModelId)) {
-        body.reasoning_effort = 'none'
-      }
-    } else if (input.toolChoice) {
-      body.tool_choice = input.toolChoice
-    }
+    const body = buildChatCompletionBody(effectiveModelId, messages, input, {
+      reasoningEffortGuard: isOpenAiCompat,
+      providerPatch: ark && attempt > 0 ? { thinking: { type: 'disabled' } } : undefined
+    })
 
     try {
       const { data } = await client.post<ChatCompletionResponse>('/chat/completions', body, {
         headers: authHeaders(provider.apiKey)
       })
-      const text = extractChatCompletionText(data)
-      const toolCalls = extractChatCompletionToolCalls(data)
-      const finishReason = data.choices?.[0]?.finish_reason ?? undefined
-      // agent 路径：tool_calls 与 text 任一即可；纯文本路径仍要求 text 非空
-      if (!text && !toolCalls.length) throw fail(E_EMPTY_CHAT_TEXT)
-      return {
-        text,
-        model: data.model ?? effectiveModelId,
-        toolCalls: toolCalls.length ? toolCalls : undefined,
-        finishReason
-      }
+      const result = toChatCompletionResult(data, effectiveModelId)
+      if (!result) throw fail(E_EMPTY_CHAT_TEXT)
+      return result
     } catch (err) {
       lastError = err
+      const raw = await readHttpError(err)
+      const streamFallback = await tryStreamRequiredFallback(provider, effectiveModelId, body, raw)
+      if (streamFallback.kind === 'succeeded') return streamFallback.result
+      if (streamFallback.kind === 'failed') {
+        lastError = streamFallback.error
+        break
+      }
       // thinking.disabled 不被该模型接受时，去掉该字段再试一次（仍计在同一 attempt 的补救）
       if (
         ark &&
         attempt > 0 &&
         axios.isAxiosError(err) &&
         err.response?.status === 400 &&
-        /thinking/i.test(await readHttpError(err))
+        /thinking/i.test(raw)
       ) {
         try {
           const { data } = await client.post<ChatCompletionResponse>(
             '/chat/completions',
-            { model: effectiveModelId, messages },
+            buildChatCompletionBody(effectiveModelId, messages, input, {
+              reasoningEffortGuard: isOpenAiCompat
+            }),
             { headers: authHeaders(provider.apiKey) }
           )
-          const text = extractChatCompletionText(data)
-          const toolCalls = extractChatCompletionToolCalls(data)
-          const finishReason = data.choices?.[0]?.finish_reason ?? undefined
-          if (!text && !toolCalls.length) throw fail(E_EMPTY_CHAT_TEXT)
-          return {
-            text,
-            model: data.model ?? effectiveModelId,
-            toolCalls: toolCalls.length ? toolCalls : undefined,
-            finishReason
-          }
+          const result = toChatCompletionResult(data, effectiveModelId)
+          if (!result) throw fail(E_EMPTY_CHAT_TEXT)
+          return result
         } catch (retryErr) {
           lastError = retryErr
         }
@@ -563,34 +780,15 @@ export async function generateOpenAiCompatibleText(
     if (isModelNotFoundError(rawErrText)) {
       const fallbackModels = buildOpenAiModelNotFoundFallbacks(provider, effectiveModelId, hasTools)
       for (const fallbackModel of fallbackModels) {
-        const fbBody: Record<string, unknown> = {
-          model: fallbackModel,
-          messages
-        }
-        if (hasTools && input.tools) {
-          fbBody.tools = input.tools.map((t) => ({ ...t }))
-          fbBody.tool_choice = input.toolChoice ?? 'auto'
-          if (/^gpt-(?:[5-9]|\d{2,})/i.test(fallbackModel)) {
-            fbBody.reasoning_effort = 'none'
-          }
-        } else if (input.toolChoice) {
-          fbBody.tool_choice = input.toolChoice
-        }
+        const fbBody = buildChatCompletionBody(fallbackModel, messages, input, {
+          reasoningEffortGuard: true
+        })
         try {
           const { data } = await client.post<ChatCompletionResponse>('/chat/completions', fbBody, {
             headers: authHeaders(provider.apiKey)
           })
-          const text = extractChatCompletionText(data)
-          const toolCalls = extractChatCompletionToolCalls(data)
-          const finishReason = data.choices?.[0]?.finish_reason ?? undefined
-          if (text || toolCalls.length) {
-            return {
-              text,
-              model: data.model ?? fallbackModel,
-              toolCalls: toolCalls.length ? toolCalls : undefined,
-              finishReason
-            }
-          }
+          const result = toChatCompletionResult(data, fallbackModel)
+          if (result) return result
         } catch {
           // 继续尝试下一个候选模型
         }
@@ -610,32 +808,15 @@ export async function generateOpenAiCompatibleText(
         Boolean(input.images?.length)
       )
       for (const fallbackModel of fallbackModels) {
-        const fbBody: Record<string, unknown> = {
-          model: fallbackModel,
-          messages,
-          provider: { allow_fallbacks: true }
-        }
-        if (input.tools && input.tools.length) {
-          fbBody.tools = input.tools.map((t) => ({ ...t }))
-          fbBody.tool_choice = input.toolChoice ?? 'auto'
-        } else if (input.toolChoice) {
-          fbBody.tool_choice = input.toolChoice
-        }
+        const fbBody = buildChatCompletionBody(fallbackModel, messages, input, {
+          providerPatch: { provider: { allow_fallbacks: true } }
+        })
         try {
           const { data } = await client.post<ChatCompletionResponse>('/chat/completions', fbBody, {
             headers: authHeaders(provider.apiKey)
           })
-          const text = extractChatCompletionText(data)
-          const toolCalls = extractChatCompletionToolCalls(data)
-          const finishReason = data.choices?.[0]?.finish_reason ?? undefined
-          if (text || toolCalls.length) {
-            return {
-              text,
-              model: data.model ?? fallbackModel,
-              toolCalls: toolCalls.length ? toolCalls : undefined,
-              finishReason
-            }
-          }
+          const result = toChatCompletionResult(data, fallbackModel)
+          if (result) return result
         } catch {
           // 继续尝试下一个非受限候选模型
         }

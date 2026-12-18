@@ -5,7 +5,10 @@ import {
   type ImageGenerateParamCapabilities
 } from '@shared/graph'
 import { getSavedModelCatalogEntry, type ModelProviderKind } from '@shared/modelProvider'
-import { resolveStaticCapabilitiesForProvider } from '@shared/modelProviders/staticCatalogRegistry'
+import {
+  resolveStaticCapabilitiesForProvider,
+  type StaticProviderContext
+} from '@shared/modelProviders/staticCatalogRegistry'
 import { resolveVolcengineArkModelCapabilities } from '@shared/modelProviders/volcengineArk/modelCapabilities'
 import { modelKey, parseModelKey } from './generateModelOptions'
 
@@ -38,10 +41,12 @@ async function resolveSupportedParameters(
 ): Promise<unknown> {
   let catalogName: string | undefined
   let providerKind: ModelProviderKind | undefined
+  let providerContext: StaticProviderContext | undefined
   try {
     const settings = await window.studio.getSettings()
     const provider = settings.models?.providers?.find((p) => p.id === providerInstanceId)
     providerKind = provider?.providerKind
+    providerContext = provider
     const saved = getSavedModelCatalogEntry(
       settings.models?.providers,
       providerInstanceId,
@@ -69,7 +74,13 @@ async function resolveSupportedParameters(
   }
 
   if (providerKind) {
-    const local = resolveStaticCapabilitiesForProvider(providerKind, modelId, 'image', catalogName)
+    const local = resolveStaticCapabilitiesForProvider(
+      providerKind,
+      modelId,
+      'image',
+      catalogName,
+      providerContext
+    )
     if (local?.supported_parameters) return local.supported_parameters
     if (providerKind !== 'openrouter' && providerKind !== 'custom' && providerKind !== 'newapi') {
       return undefined
