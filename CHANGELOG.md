@@ -2,6 +2,18 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。版本号以 [`package.json`](./package.json) 为准；发版时打 `vX.Y.Z` tag，由 GitHub Actions 构建并上传安装包。预发布（如 `4.0.0-alpha.0`）会标为 GitHub prerelease，**不会**作为 `latest` 推给 3.x 稳定版自动更新。
 
+## [9.0.7] — 2026-12-18
+
+本版为 Pi Agent 增加工具输出预览、推理强度选择和 Craft 持续模式，更新 Gemini 生图模型目录，并修复 Gemini 多轮工具调用和 Windows 终端执行问题。
+
+- **查看 Agent 操作细节**。在主 Agent 和子 Agent 的工具卡片中查看文件路径、命令、输出和编辑差异，展开即可检查更多细节。
+- **选择推理强度**。在模型选择器中调整当前模型支持的推理强度。应用会按提供商和模型分别记住选择。
+- **开启 Craft 持续模式**。多轮任务可保存进度，支持暂停、继续和结束。返回原工程时，未暂停且可继续的任务会自动恢复。恢复时会校验工作区和权限。持续执行可能消耗更多额度。
+- **拉取 Gemini 生图模型**。Google 和自定义 Gemini 端点现在会分页读取模型目录，区分图片输出和文本对话。新增 Nano Banana 3（支持 8K）和 Nano Banana 2.1 的参数配置。若端点不提供图片目录，Google 提供商会使用内置列表，自定义端点可手动添加模型。刷新时保留已选模型，鉴权和限流错误会直接显示。
+
+- **修复 · Gemini OpenAI 兼容协议工具调用 `thought_signature` 保留与回放（`piGeminiThoughtSignature` + `piModelResolver` + `piSessionStore`）**：在单次响应内捕获 SSE 流中随 `tool_calls` 下发的 `extra_content.google.thought_signature` 并持久化到对应 `ToolCall`；后续轮次发出请求时按同模型工具步骤精准回放原始签名，并在历史会话跨轮缺失原签名且允许占位符的场景下按 Google 官方规范为首并行调用注入 `skip_thought_signature_validator`，彻底消除多轮工具调用签名校验失败。
+- **修复 · Windows PowerShell 顶层 `&&` / `||` 命令链与有界输出缓冲（`piWindowsShell` + `piShellOutput` + `piWorkspaceTools` + `piHarnessService`）**：优先从 `PATH` 解析 `pwsh.exe` 并回退系统 `powershell.exe`；在 PowerShell 5.1 下通过官方 AST 解析安全改写顶层 `&&` / `||` 管道连接符（保留引号、注释、普通管道与中文报错可读性），并通过 stdin 传入脚本与显式设置 UTF-8 输入/输出编码；默认超时放宽至 10 分钟（匹配 Git 提交钩子与全量单测），同时引入有界首尾输出缓冲与 ANSI 清洗避免长日志内存膨胀与错误摘要乱码。
+
 ## [9.0.6] — 2026-11-26
 
 9.0.6 OpenAI GPT-5/6 工具调用全链路兼容与 HTML 预览沙箱修复版：彻底解决 **Pi Agent 选择 OpenAI 最新模型（`gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6-astra`、`gpt-5.x` 等）时因 `/v1/chat/completions` 下 `reasoning_effort` 与 Function `tools` 互斥触发 `400` 报错** 的问题，接入 **`/v1/responses`（`openai-responses`）流式协议与四层故障自愈自动升级/回退机制**，并修复 **工作区 `.html` 资产预览因 `about:srcdoc` 触发渲染器严格 CSP 拦截内联脚本** 的问题。

@@ -264,7 +264,8 @@ export function rewindPiSession(
     cwd: existing.cwd,
     loadedToolsets: existing.loadedToolsets,
     todos: keepTurns === 0 ? [] : existing.todos,
-    goal: keepTurns === 0 ? null : existing.goal,
+    // 回退、分叉后原来的执行进度已经失效，禁止重新唤醒截断前的持续任务。
+    goal: keepTurns === 0 || existing.goal?.persistent ? null : existing.goal,
     messages: keptMessages
   })
 

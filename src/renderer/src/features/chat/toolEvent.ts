@@ -1,0 +1,39 @@
+import type { HarnessEvent } from '@shared/ipc'
+import { extractMcpToolStepsFromArgs } from '@shared/mcpToolOperationSummary'
+import type { ChatMsg } from '../../composables/useChatHistory'
+
+/** 主会话和后台会话共用更新逻辑。结果事件通常不再携带开始事件中的参数。 */
+export function applyChatToolEvent(
+  list: ChatMsg[],
+  from: number,
+  event: Extract<HarnessEvent, { type: 'tool' }>
+): void {
+  const key = `tool:${event.parentId ? event.parentId + '/' : ''}${event.id ?? event.name}`
+  for (let i = list.length - 1; i >= from; i--) {
+    const card = list[i]
+    if (card?.kind !== 'tool' || card.key !== key) continue
+    // 部分网关每步都从 call_0 开始编号，保留上一轮已经完成的输出。
+    if (event.state === 'start' && card.state !== 'start' && event.id) break
+    card.state = event.state
+    if (event.detail !== undefined) card.detail = event.detail
+    if (event.steps?.length) card.steps = event.steps
+    if (event.args !== undefined) card.args = event.args
+    if (event.output !== undefined) card.output = event.output
+    return
+  }
+  const steps = event.steps?.length
+    ? event.steps
+    : extractMcpToolStepsFromArgs(event.name, event.args)
+  list.push({
+    kind: 'tool',
+    key,
+    name: event.name,
+    id: event.id,
+    parentId: event.parentId,
+    state: event.state,
+    detail: event.detail,
+    args: event.args,
+    output: event.output,
+    ...(steps.length ? { steps } : {})
+  })
+}

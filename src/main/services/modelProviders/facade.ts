@@ -463,7 +463,12 @@ class ModelProviderFacade {
       throw fail(PROVIDER_ERRORS.missingApiKey)
     }
     const adapter = getProviderAdapter(provider.providerKind)
-    await adapter.assertAuth(provider)
+    // Gemini 图片目录本身会校验凭据。原生网关可以只开放 /v1beta/models，不支持 OpenAI 的预检地址。
+    const checksImageCatalog =
+      modality === 'image' &&
+      (provider.providerKind === 'google' ||
+        (provider.providerKind === 'custom' && provider.apiStyle === 'gemini'))
+    if (!checksImageCatalog) await adapter.assertAuth(provider)
     return adapter.fetchCatalog(provider, modality)
   }
 

@@ -4,16 +4,20 @@ import { createEmptyModalityMap } from '../src/shared/modelProvider'
 
 const getMock = vi.fn()
 const postMock = vi.fn()
+const createMock = vi.fn()
 
 vi.mock('axios', () => ({
   default: {
-    create: () => ({
-      get: getMock,
-      post: postMock,
-      interceptors: {
-        request: { use: () => undefined }
+    create: (options: unknown) => {
+      createMock(options)
+      return {
+        get: getMock,
+        post: postMock,
+        interceptors: {
+          request: { use: () => undefined }
+        }
       }
-    }),
+    },
     isAxiosError: (err: unknown) =>
       Boolean(err && typeof err === 'object' && (err as { isAxiosError?: boolean }).isAxiosError)
   }
@@ -49,6 +53,7 @@ describe('googleAdapter', () => {
   beforeEach(() => {
     getMock.mockReset()
     postMock.mockReset()
+    createMock.mockReset()
     resetGoogleTextModelCooldownsForTest()
     vi.mocked(generateOpenAiCompatibleText).mockReset()
     vi.mocked(generateOpenAiCompatibleText).mockImplementation(
@@ -106,8 +111,117 @@ describe('googleAdapter', () => {
     expect(models.map((m) => m.id).sort()).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro'])
   })
 
-  it('returns static image and video catalogs with capabilities', async () => {
+  it('reads native image models across pages, deduplicates and ignores vision-only text models', async () => {
+    getMock
+      .mockResolvedValueOnce({
+        data: {
+          models: [
+            {
+              name: 'models/gemini-3.1-pro',
+              inputModalities: ['IMAGE'],
+              outputModalities: ['TEXT']
+            },
+            {
+              name: 'models/gemini-3.1-flash-image',
+              supportedGenerationMethods: ['generateContent']
+            },
+            { name: 'models/gemini-3-embedding', supportedGenerationMethods: ['embedContent'] },
+            { name: 'models/veo-3.1-generate-preview' }
+          ],
+          nextPageToken: 'next+/='
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          models: [
+            {
+              name: 'models/gemini-nano-banana-3',
+              supportedGenerationMethods: ['generateContent']
+            },
+            { name: 'models/gemini-nano-banana-2.1' },
+            { name: 'gemini-3.1-flash-image' },
+            { name: 'models/gemini-new-image-preview', displayName: 'New Image' },
+            { name: 'models/gemini-new-output', outputModalities: ['IMAGE'] },
+            { name: 'models/imagen-4.0-generate-001', supportedGenerationMethods: ['predict'] },
+            { name: 'models/gemini-example-image', supportedGenerationMethods: ['embedContent'] }
+          ],
+          nextPageToken: 'next+/='
+        }
+      })
+    const models = await googleAdapter.fetchCatalog(provider(), 'image')
+    expect(getMock).toHaveBeenCalledTimes(2)
+    expect(getMock).toHaveBeenLastCalledWith('/models', { params: { pageToken: 'next+/=' } })
+    const config = createMock.mock.calls[0][0]
+    expect(config.baseURL).toBe('https://generativelanguage.googleapis.com/v1beta')
+    expect(config.headers['x-goog-api-key']).toBe('ai-test')
+    expect(config.headers).not.toHaveProperty('Authorization')
+    expect(models.map((m) => m.id)).toEqual([
+      'gemini-3.1-flash-image',
+      'gemini-nano-banana-3',
+      'gemini-nano-banana-2.1',
+      'gemini-new-image-preview',
+      'gemini-new-output',
+      'imagen-4.0-generate-001'
+    ])
+    expect(models[0]?.name).toContain('Nano Banana 2')
+    expect(models[1]?.capabilities?.supported_parameters).toMatchObject({
+      resolution: { values: ['1K', '2K', '4K', '8K'] },
+      input_references: { max: 14 }
+    })
+    expect(models[2]?.capabilities?.supported_parameters).toMatchObject({
+      resolution: { values: ['1K', '2K', '4K'] }
+    })
+    expect(models[3]?.name).toBe('New Image')
+  })
+
+  it('keeps Gemini Nano Banana out of the chat picker, including metadata-only matches', async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        data: [
+          { id: 'gemini-nano-banana-3' },
+          { id: 'models/gemini-nano-banana-2.1' },
+          { id: 'gemini-future', architecture: { output_modalities: ['text', 'image'] } },
+          { id: 'gemini-3.1-flash' }
+        ]
+      }
+    })
+    const models = await googleAdapter.fetchCatalog(provider(), 'text')
+    expect(models.map((m) => m.id)).toEqual(['gemini-3.1-flash'])
+  })
+
+  it('falls back to a configured compatible catalog only when the native endpoint is unavailable', async () => {
+    getMock
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } })
+      .mockResolvedValueOnce({ data: { data: [{ id: 'nano-banana-3' }, { id: 'gemini-3-pro' }] } })
+    const models = await googleAdapter.fetchCatalog(
+      provider({
+        nativeBaseUrl: 'https://native.example/v1beta',
+        baseUrl: 'https://relay.example/v1'
+      }),
+      'image'
+    )
+    expect(createMock.mock.calls.map(([config]) => config.baseURL)).toEqual([
+      'https://native.example/v1beta',
+      'https://relay.example/v1'
+    ])
+    expect(models.map((m) => m.id)).toEqual(['nano-banana-3'])
+  })
+
+  it.each([401, 403, 429])('never hides HTTP %i behind a local image list', async (status) => {
+    getMock.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status, data: { error: { message: 'denied' } } }
+    })
+    await expect(googleAdapter.fetchCatalog(provider(), 'image')).rejects.toThrow('denied')
+    expect(getMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the built-in image catalog for endpoints without image rows and the static video catalog', async () => {
+    getMock.mockResolvedValue({ data: { models: [{ name: 'models/gemini-3.1-pro' }] } })
     const images = await googleAdapter.fetchCatalog(provider(), 'image')
+    expect(images.map((m) => m.id)).toEqual(
+      expect.arrayContaining(['gemini-nano-banana-3', 'gemini-nano-banana-2.1'])
+    )
     expect(images.map((m) => m.id)).toContain('gemini-2.5-flash-image')
     const image = images.find((m) => m.id === 'gemini-2.5-flash-image')
     expect(image?.capabilities?.supported_parameters).toBeTruthy()
@@ -118,6 +232,26 @@ describe('googleAdapter', () => {
     expect(video?.capabilities?.supported_resolutions).toContain('4K')
     expect(video?.capabilities?.supported_durations).toContain(8)
     expect(await googleAdapter.fetchCatalog(provider(), 'audio')).toEqual([])
+  })
+
+  it('passes Nano Banana 3 through the native image endpoint with 8K image size', async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        candidates: [
+          { content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'aGVsbG8=' } }] } }
+        ]
+      }
+    })
+    await googleAdapter.generateImage(provider(), 'models/gemini-nano-banana-3', {
+      prompt: 'a cat',
+      resolution: '8K'
+    })
+    expect(postMock).toHaveBeenCalledWith(
+      '/models/gemini-nano-banana-3:generateContent',
+      expect.objectContaining({
+        generationConfig: expect.objectContaining({ imageConfig: { imageSize: '8K' } })
+      })
+    )
   })
 
   it('delegates text generation to OpenAI compatible client and strips models/ prefix', async () => {

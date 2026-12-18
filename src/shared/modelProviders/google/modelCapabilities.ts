@@ -46,16 +46,21 @@ export function resolveGoogleModelCapabilities(
   modelId: string,
   modality?: 'image' | 'video'
 ): Record<string, unknown> | null {
-  const id = modelId.trim()
+  const id = normalizeGoogleModelId(modelId)
   const entry = data.models.find((m) => m.id === id)
   if (entry) return profileCapabilities(entry.profile)
 
   const mod = modality ?? (/video|veo/i.test(id) ? 'video' : 'image')
   if (mod === 'video') return profileCapabilities('video-veo31')
+  if (/^imagen-/i.test(id)) return profileCapabilities('image-imagen')
+  if (/^(?:gemini-)?nano-banana-3(?:-|$)/i.test(id)) return profileCapabilities('image-banana-3')
+  if (/^(?:gemini-)?nano-banana-2\.1(?:-|$)/i.test(id))
+    return profileCapabilities('image-banana-21')
+  if (/^gemini-.*-pro-image\b/i.test(id)) return profileCapabilities('image-gemini-pro')
   return profileCapabilities('image-gemini')
 }
 
-/** 静态目录：图片 / 视频为唯一来源（文本由远端 GET /models 拉取） */
+/** 设置页的初始目录。图片在拉取后优先采用服务端结果，视频使用内置目录。 */
 export function listGoogleCatalogModels(modality: ModelModality): CatalogModel[] {
   if (modality !== 'image' && modality !== 'video') return []
   return data.models
@@ -119,7 +124,11 @@ export function resolveGoogleNativeBaseUrl(rawBaseUrl?: string, rawNativeBaseUrl
 export function isOfficialGoogleBaseUrl(rawBaseUrl?: string): boolean {
   const trimmed = (rawBaseUrl ?? '').trim()
   if (!trimmed) return true
-  return /generativelanguage\.googleapis\.com/i.test(trimmed)
+  try {
+    return new URL(trimmed).hostname === 'generativelanguage.googleapis.com'
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -132,15 +141,29 @@ export function isGoogleNativeImageModelId(modelId: string): boolean {
   const id = normalizeGoogleModelId(modelId)
   if (!id) return false
   if (/^imagen-/i.test(id)) return false
-  return /^(?:gemini-|nano-banana)/i.test(id)
+  return /^(?:gemini-|nano-?banana)/i.test(id)
+}
+
+/** 目录需要区分图片输出和仅能读取图片的对话模型，不能仅按 gemini- 前缀判断。 */
+export function isGoogleImageModelId(modelId: string): boolean {
+  const id = normalizeGoogleModelId(modelId).replace(/^google\//i, '')
+  if (/embedding|understanding|caption|video|audio|live/i.test(id)) return false
+  return /^(?:gemini-(?:.*-)?image(?:-|$)|(?:gemini-)?nano-?banana(?:[-.\d]|$)|imagen-\d+(?:\.\d+)?-(?:fast-|ultra-)?generate(?:-|$))/i.test(
+    id
+  )
 }
 
 /**
- * 将节点清晰度（`1K` / `2K` / `4K`）规范化为 Gemini `imageConfig.imageSize` 枚举值；
+ * 将节点清晰度规范化为 Gemini `imageConfig.imageSize` 枚举值；
  * 非标准值（如 `auto` / `1024x1024`）返回 `undefined`，避免上游 schema 校验报错。
  */
-export function normalizeGoogleImageSize(resolution?: string): '1K' | '2K' | '4K' | undefined {
+export function normalizeGoogleImageSize(
+  resolution?: string,
+  modelId = ''
+): '1K' | '2K' | '4K' | '8K' | undefined {
   const upper = (resolution ?? '').trim().toUpperCase()
+  if (upper === '8K' && /^(?:gemini-)?nano-banana-3(?:-|$)/i.test(normalizeGoogleModelId(modelId)))
+    return upper
   if (upper === '1K' || upper === '2K' || upper === '4K') return upper
   return undefined
 }
@@ -226,7 +249,7 @@ export const GOOGLE_CHAT_FALLBACK_MODELS: readonly string[] = [
 /** 远端 GET /models 文本模型过滤：保留 gemini-* 对话模型，排除图片 / 视频 / 音频 / 向量 / WebSocket Live 模型 */
 export function isGoogleTextModelId(modelId: string): boolean {
   const id = normalizeGoogleModelId(modelId)
-  if (!/^gemini-/i.test(id)) return false
+  if (!/^gemini-/i.test(id) || isGoogleImageModelId(id)) return false
   if (
     /(image|veo|video|audio|tts|embedding|imagen|speech|aqa|live|transcribe|computer-use|robotics-er-.*-streaming)/i.test(
       id

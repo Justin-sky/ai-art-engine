@@ -45,8 +45,10 @@ export type ChatMsg =
       detail?: string
       /** 工具调用拆解出的可读操作步骤列表（如「新建节点 n1『1. 剧本』」「连线 n1 → n2」「删除节点 n3」），在对话流中直接展示 */
       steps?: string[]
-      /** 工具调用原始参数（JSON 字符串，仅 start 事件携带）：任务清单据此展示详细参数 */
+      /** 用于展示的工具参数（JSON 字符串，仅 start 事件携带） */
       args?: string
+      /** 已脱敏的工具结果，旧会话可能仅有参数与摘要。 */
+      output?: string
       /** 工具调用实例 ID（dsh callId）：同一工具多次调用可区分；旧数据可能缺失 */
       id?: string
       /** 子代理的工具调用：所属顶层 subagent 卡片的 callId（嵌套展示在该卡片下） */
@@ -155,6 +157,8 @@ export interface ChatSession {
   todos?: HarnessTodoItem[]
   /** 会话内持久化的多轮 Goal 状态 */
   goal?: HarnessGoalView | null
+  /** 仅为本会话的 Craft 任务启用，默认关闭，分叉或清空时不继承。 */
+  persistentMode?: boolean
   /** 是否在左侧栏中置顶该会话 */
   pinned?: boolean
 }
@@ -414,6 +418,70 @@ function withoutInvalidContextUsed(session: ChatSession): ChatSession {
   return session
 }
 
+export interface ReconcileStaleMessagesOptions {
+  /** 仅收敛该索引及之后的消息（默认 0，即整段会话历史） */
+  fromIndex?: number
+  /**
+   * 未检测到后续定稿回复（`assistant.final === true`）时，残留 `state: 'start'` 工具卡的收敛目标态。
+   * - 重启恢复 / 报错收口：默认 `'error'`（真实反映未正常完成）
+   * - 本轮正常 `done` 兜底：传 `'done'`
+   */
+  fallbackToolState?: 'done' | 'error'
+  /** 仍在主进程活跃执行中的工具卡 key（例如运行中的 `mcp:<id>`），命中时跳过收敛 */
+  activeToolKeys?: ReadonlySet<string>
+}
+
+/**
+ * 收敛遗留在会话消息中的未闭合瞬态卡片（如重启/中断后卡在「执行中」的工具卡、未决定的审批卡）。
+ * 若同一轮次内该工具卡之后已有 `final: true` 的助手定稿回复，则判定该轮已完成并收敛为 `'done'`；
+ * 否则按 `fallbackToolState`（默认 `'error'`）收敛。
+ */
+export function reconcileStaleSessionMessages(
+  messages: ChatMsg[],
+  opts?: ReconcileStaleMessagesOptions
+): { messages: ChatMsg[]; changed: boolean } {
+  const start = Math.max(0, Math.trunc(opts?.fromIndex ?? 0))
+  const fallbackToolState = opts?.fallbackToolState ?? 'error'
+  const activeToolKeys = opts?.activeToolKeys
+  let changed = false
+  let nextMessages: ChatMsg[] | null = null
+
+  const ensureCopy = (): ChatMsg[] => {
+    if (!nextMessages) nextMessages = [...messages]
+    return nextMessages
+  }
+
+  for (let i = start; i < messages.length; i++) {
+    const msg = messages[i]
+    if (!msg) continue
+    if (msg.kind === 'tool' && msg.state === 'start') {
+      if (activeToolKeys?.has(msg.key)) continue
+      let hasFinalAssistantInTurn = false
+      for (let j = i + 1; j < messages.length; j++) {
+        const later = messages[j]
+        if (!later) continue
+        if (later.kind === 'user') break
+        if (later.kind === 'assistant' && later.final) {
+          hasFinalAssistantInTurn = true
+          break
+        }
+      }
+      const nextState: 'done' | 'error' = hasFinalAssistantInTurn ? 'done' : fallbackToolState
+      ensureCopy()[i] = { ...msg, state: nextState }
+      changed = true
+    } else if (
+      msg.kind === 'approval' &&
+      !msg.expired &&
+      (msg.decision === null || msg.decision === undefined)
+    ) {
+      ensureCopy()[i] = { ...msg, expired: true }
+      changed = true
+    }
+  }
+
+  return { messages: nextMessages ?? messages, changed }
+}
+
 function writeSessions(sessions: ChatSession[], scope = ''): void {
   try {
     // 单会话消息过多时按需截断，避免 localStorage 超限
@@ -425,7 +493,18 @@ function writeSessions(sessions: ChatSession[], scope = ''): void {
           }
         : s
     )
-    localStorage.setItem(sessionsStorageKey(scope), JSON.stringify(trimmed))
+    const key = sessionsStorageKey(scope)
+    try {
+      localStorage.setItem(key, JSON.stringify(trimmed))
+    } catch {
+      // 大量文件和终端输出可能耗尽存储配额，优先持久化对话和工具调用记录。
+      localStorage.setItem(
+        key,
+        JSON.stringify(trimmed, function (name, value) {
+          return name === 'output' && this.kind === 'tool' ? undefined : value
+        })
+      )
+    }
   } catch {
     // 存储失败（如超出配额）不阻塞聊天：历史只是尽力而为
   }
@@ -1340,6 +1419,66 @@ export function useChatHistory() {
     return found
   }
 
+  /**
+   * 对账清理所有非运行中会话里遗留的 `state: 'start'` 工具卡与未决定审批卡（覆盖当前作用域与跨工程作用域）。
+   * 不修改 `updatedAt`，避免重启后打乱历史会话排序。
+   * 返回当前激活会话是否发生变更，供调用方同步内存中的消息列表。
+   */
+  function reconcileStaleRunningSessions(
+    activeRunningSessionIds: Iterable<string>,
+    opts?: Pick<ReconcileStaleMessagesOptions, 'fallbackToolState' | 'activeToolKeys'>
+  ): boolean {
+    const runningIds = new Set<string>()
+    for (const raw of activeRunningSessionIds) {
+      const id = String(raw ?? '').trim()
+      if (id) runningIds.add(id)
+    }
+
+    let activeChanged = false
+    let currentScopeChanged = false
+    const nextCurrent = sessions.value.map((session) => {
+      if (runningIds.has(session.id)) return session
+      const res = reconcileStaleSessionMessages(session.messages, opts)
+      if (!res.changed) return session
+      currentScopeChanged = true
+      if (session.id === activeId.value) activeChanged = true
+      return { ...session, messages: res.messages }
+    })
+    if (currentScopeChanged) {
+      sessions.value = nextCurrent
+      persist()
+    }
+
+    const otherScopes = new Set<string>()
+    const rawScopes = [workspaceScope.value, ...projects.value.map((p) => p.scope), '']
+    for (const item of rawScopes) {
+      const norm = (item ?? '').trim()
+      if (norm !== scope.value) otherScopes.add(norm)
+    }
+    let anyOtherChanged = false
+    for (const candScope of otherScopes) {
+      const list = readSessions(candScope)
+      if (!list.length) continue
+      let scopeChanged = false
+      const nextList = list.map((session) => {
+        if (runningIds.has(session.id)) return session
+        const res = reconcileStaleSessionMessages(session.messages, opts)
+        if (!res.changed) return session
+        scopeChanged = true
+        return { ...session, messages: res.messages }
+      })
+      if (scopeChanged) {
+        writeSessions(nextList, candScope)
+        anyOtherChanged = true
+      }
+    }
+    if (anyOtherChanged) {
+      bumpTree()
+    }
+
+    return activeChanged
+  }
+
   return {
     sessions,
     activeId,
@@ -1382,6 +1521,7 @@ export function useChatHistory() {
     getSessionById,
     getSessionScope,
     updateSessionById,
+    reconcileStaleRunningSessions,
     forkSession
   }
 }

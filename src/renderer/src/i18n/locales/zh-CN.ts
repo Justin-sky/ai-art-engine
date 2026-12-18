@@ -583,7 +583,7 @@ export default {
       emptyProviders:
         '尚未添加提供商。可添加 OpenRouter、OpenAI、DeepSeek、智谱、Kimi（月之暗面）、xAI（Grok）、Google（Gemini）、vLLM、Ollama、LM Studio、火山方舟、可灵、MiniMax、通义千问、魔塔、ComfyUI、MagicRouter、NewAPI 或自定义提供商（自选端点类型并填写 Base URL / API Key）；本地服务无需密钥，云端服务填写密钥后在各模态下勾选模型。',
       unifiedHint:
-        '同一提供商只需填写一次密钥 / Base URL；文本、图片、视频、声音分别拉取并勾选。火山方舟声音为手填已购 speaker_id；可灵 / MiniMax / 通义千问用 API Key；魔塔用访问令牌（文本/文生图）；OpenAI 官方仅支持文本与图片，需要可访问 api.openai.com 的网络环境与账号；DeepSeek 仅支持文本；智谱支持 GLM 文本与 CogView 图片；Kimi（月之暗面）仅支持文本；xAI（Grok）支持文本 / 图片 / 视频；Google（Gemini）仅支持文本；vLLM / Ollama / LM Studio 为本地 OpenAI 兼容服务，无需 API Key；ComfyUI 走 API 2（本机 8189 或云端 Base URL），图片 / 视频 / 声音，本机可空 Key；MagicRouter 为多供应商聚合（OpenAI 兼容），支持文本 / 图片 / 视频，需 mr- 开头 API Key。NewAPI 为自建 OpenAI 兼容中转网关：填自己的网关地址，模型按网关的端点元数据拆分到文本 / 图片页签。',
+        '同一提供商只需填写一次密钥 / Base URL；文本、图片、视频、声音分别拉取并勾选。火山方舟声音为手填已购 speaker_id；可灵 / MiniMax / 通义千问用 API Key；魔塔用访问令牌（文本/文生图）；OpenAI 官方仅支持文本与图片，需要可访问 api.openai.com 的网络环境与账号；DeepSeek 仅支持文本；智谱支持 GLM 文本与 CogView 图片；Kimi（月之暗面）仅支持文本；xAI（Grok）支持文本 / 图片 / 视频；Google（Gemini）支持文本 / 图片 / 视频；vLLM / Ollama / LM Studio 为本地 OpenAI 兼容服务，无需 API Key；ComfyUI 走 API 2（本机 8189 或云端 Base URL），图片 / 视频 / 声音，本机可空 Key；MagicRouter 为多供应商聚合（OpenAI 兼容），支持文本 / 图片 / 视频，需 mr- 开头 API Key。NewAPI 为自建 OpenAI 兼容中转网关：填自己的网关地址，模型按网关的端点元数据拆分到文本 / 图片页签。',
       enabled: '启用',
       remove: '移除',
       label: '显示名称',
@@ -595,7 +595,7 @@ export default {
         gemini: 'Gemini'
       },
       customApiStyleHint:
-        '当前端点类型：{style}。OpenAI 兼容覆盖多数中转站 / one-api / vLLM 等，能力与官方 OpenAI 相同：文本、图片、语音（POST /audio/speech），不含视频。Gemini 走 Google 官方 OpenAI 兼容层；Anthropic 使用 Messages API，仅文本。KodikRouter 填 https://api.kodikrouter.ru/v1，语音请求必须带 voice。',
+        '当前端点类型：{style}。OpenAI 兼容覆盖多数中转站 / one-api / vLLM 等，能力与官方 OpenAI 相同：文本、图片、语音（POST /audio/speech），不含视频。Gemini 可从指定网关拉取文本和图片模型；Anthropic 使用 Messages API，仅文本。KodikRouter 填 https://api.kodikrouter.ru/v1，语音请求必须带 voice。',
       customBaseUrlPlaceholder:
         '例如 https://api.openai.com/v1、https://api.kodikrouter.ru/v1、https://generativelanguage.googleapis.com/v1beta/openai 或 https://api.anthropic.com',
       nativeBaseUrl: 'ComfyUI 本体地址',
@@ -787,7 +787,7 @@ export default {
       googleModalityHint: {
         text: 'Google Gemini 对话（gemini-* 系列），走官方 OpenAI 兼容层，默认 Base URL 为 generativelanguage.googleapis.com/v1beta/openai，对应 /chat/completions；文本目录由 GET /models 拉取。',
         image:
-          'Nano Banana 系列文生图 / 图生图（gemini-2.5-flash-image、gemini-3-pro-image、gemini-3.1-flash-image 等），JSON body 调用 /images/generations，支持 aspect_ratio、resolution、n 与 response_format（返回 base64，落盘不受 URL 过期影响）；参考图走 image 字段（gemini-3-pro-image 最多 14 张）。',
+          '优先从当前端点拉取图片模型。若端点未提供图片目录，则显示内置列表。可搜索 Nano Banana 3（gemini-nano-banana-3）或 Nano Banana 2.1（gemini-nano-banana-2.1）。模型权限与额度以账号为准。',
         video:
           'Veo 3.1 视频生成（veo-3.1-generate / fast / lite）：异步提交 /videos 后轮询 GET /videos/{id}，OpenAI VideoJob 形态，status=completed 后取 video_url / output.url；支持 720p–4K、4–8 秒与首帧图生视频（image 字段）。'
       },
@@ -826,6 +826,8 @@ export default {
         video:
           'vLLM-Omni 视频生成（Wan T2V / I2V 等扩散模型）：异步任务走 /v1/videos，完成后下载成片；支持首帧图生视频与参考视频/音频；Ollama / LM Studio 不支持视频。'
       },
+      customGeminiImageHint:
+        '从当前 Gemini 网关拉取图片模型。若列表中没有所需模型，可在下方手动填写网关支持的模型 ID 并勾选。',
       customModalityHint: {
         text: '文本对话走 /chat/completions（OpenAI 兼容 / Gemini）或 /v1/messages（Anthropic）；多模态理解可在文本节点直接传图。OpenAI 兼容 / Gemini 还支持图片与语音，见对应页签。',
         image:
@@ -1331,6 +1333,25 @@ export default {
       taskListSummary: '已完成 {done}/{total}',
       subagentSteps: '子代理步骤 {done}/{total}',
       toolParams: '参数',
+      toolOutput: '输出',
+      toolChanges: '内容变更',
+      toolAction: { read: '读取', write: '写入', edit: '编辑', search: '搜索', bash: '运行' },
+      thinkingLevel: '推理强度',
+      thinkingLevels: {
+        auto: '自动',
+        off: '关闭',
+        minimal: '最低',
+        low: '低',
+        medium: '中',
+        high: '高',
+        xhigh: '极高'
+      },
+      thinkingUnavailable: '此模型不支持调节推理强度',
+      persistentMode: '持续模式',
+      persistentHint: '自动多轮执行，直到任务完成。返回工程时自动继续，可能消耗更多额度。',
+      persistentCraftOnly: '切换到 Craft 模式后可开启。',
+      persistentResumeFailed: '恢复持续任务失败',
+      persistentProgressRestored: '已从上次进度继续',
       model: '模型',
       noModel: '未配置文本模型',
       modeTitle: 'Agent 模式：Craft（执行）/ Ask（问答）/ Plan（先规划后执行）',
@@ -1585,6 +1606,8 @@ export default {
       goalRound: '第 {round} 轮',
       goalRoundMax: '第 {round}/{max} 轮',
       goalPhaseActive: '执行中',
+      goalPhaseWaiting: '待继续',
+      goalPhaseBlocked: '受阻',
       goalPhasePaused: '已暂停',
       goalPhaseCompleted: '已达成',
       goalPhaseEnded: '已结束',

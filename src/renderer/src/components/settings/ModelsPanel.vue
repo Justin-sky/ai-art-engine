@@ -132,7 +132,11 @@
         </label>
         <label v-if="isCustomProvider(provider)">
           {{ t('settings.models.customApiStyle') }}
-          <select v-model="provider.apiStyle" class="api-style-select">
+          <select
+            v-model="provider.apiStyle"
+            class="api-style-select"
+            @change="onConnectionChange(provider, true)"
+          >
             <option v-for="style in CUSTOM_API_STYLES" :key="style.value" :value="style.value">
               {{ t(`settings.models.customApiStyleOptions.${style.value}`) }}
             </option>
@@ -153,7 +157,7 @@
               isCustomProvider(provider) ? t('settings.models.customBaseUrlPlaceholder') : undefined
             "
             spellcheck="false"
-            @change="maybeAutoRefreshModels(provider, currentModality(provider), true)"
+            @change="onConnectionChange(provider)"
           />
         </label>
         <label v-if="provider.providerKind === 'comfyui'">
@@ -175,7 +179,7 @@
               :type="revealedKeys[provider.id] ? 'text' : 'password'"
               autocomplete="off"
               spellcheck="false"
-              @change="maybeAutoRefreshModels(provider, currentModality(provider), true)"
+              @change="onConnectionChange(provider)"
             />
             <button
               type="button"
@@ -501,6 +505,7 @@ import {
 import { useStudioI18n } from '../../composables/useStudioI18n'
 import { clearImageGenerateCapabilitiesCache } from '../../features/graph/model/imageGenerateCapabilities'
 import { clearVideoGenerateCapabilitiesCache } from '../../features/graph/model/videoGenerateCapabilities'
+import { createModelMatcher, usesGeminiImages } from './modelCatalogFilter'
 
 const props = defineProps<{
   models: AppSettings['models']
@@ -735,6 +740,26 @@ function isProviderCollapsed(providerId: string): boolean {
   return collapsedProviders[providerId] !== false
 }
 
+function onConnectionChange(provider: ModelProviderInstance, styleChanged = false): void {
+  const mod = currentModality(provider)
+  if (styleChanged || usesGeminiImages(provider)) {
+    // 在其他页签改密钥或地址时，旧连接的图片请求不能覆盖新目录。
+    const key = catalogKey(provider.id, 'image')
+    delete autoRefreshedKeys[key]
+    delete catalogErrors[key]
+    refreshSeqByKey[key] = (refreshSeqByKey[key] ?? 0) + 1
+    if (loadingKey.value === key) loadingKey.value = null
+    // 切换协议时先恢复已勾选项，即使新端点返回空列表也能显示。
+    if (styleChanged) {
+      delete catalogs[key]
+      if (mod === 'image') ensureProviderCatalog(provider, mod)
+    }
+  }
+  if (!styleChanged || (mod === 'image' && usesGeminiImages(provider))) {
+    maybeAutoRefreshModels(provider, mod, true)
+  }
+}
+
 function maybeAutoRefreshModels(
   provider: ModelProviderInstance,
   modality: ModelModality,
@@ -815,6 +840,9 @@ function resolveProviderModalityHintGroup(provider: ModelProviderInstance): stri
 
 function modalityHintText(provider: ModelProviderInstance): string {
   const mod = currentModality(provider)
+  if (mod === 'image' && isCustomProvider(provider) && usesGeminiImages(provider)) {
+    return t('settings.models.customGeminiImageHint')
+  }
   const group = resolveProviderModalityHintGroup(provider)
   if (group) {
     const specificKey = `settings.models.${group}.${mod}`
@@ -904,6 +932,7 @@ async function refreshModels(
 ): Promise<void> {
   const providerId = provider.id
   const key = catalogKey(providerId, modality)
+  const geminiImages = modality === 'image' && usesGeminiImages(provider)
   const seq = (refreshSeqByKey[key] = (refreshSeqByKey[key] ?? 0) + 1)
   loadingKey.value = key
   catalogErrors[key] = ''
@@ -927,10 +956,11 @@ async function refreshModels(
 
     const list = Array.isArray(listRaw) ? listRaw : []
     // 远端偶发空列表：保留上次成功结果，避免图片页签「第二次拉取为空」
-    if (!list.length && previous.length) {
+    if (!list.length && (previous.length || geminiImages)) {
+      if (geminiImages) delete autoRefreshedKeys[key]
       const sel = modalityConfig(latestBefore, modality)
-      catalogs[key] = sortCatalogWithSelectedFirst(previous, sel.selectedModelIds)
-      catalogErrors[key] = t('settings.models.emptyRemoteKeepPrevious')
+      catalogs[key] = sortCatalogWithSelectedFirst(catalogs[key] ?? previous, sel.selectedModelIds)
+      if (catalogs[key].length) catalogErrors[key] = t('settings.models.emptyRemoteKeepPrevious')
       return
     }
 
@@ -953,6 +983,7 @@ async function refreshModels(
     }
     // 拉取模型时将已选中的模型排序到前面；后续用户勾选/取消勾选时不重新排序，避免行跳动
     catalogs[key] = sortCatalogWithSelectedFirst(next, sel.selectedModelIds)
+    if (geminiImages) autoRefreshedKeys[key] = true
     // 把分辨率 / 时长 / supported_frame_images 等能力写入设置快照
     syncModalityCatalogEntries(sel, next)
     // 音频页签还要两样：
@@ -970,11 +1001,11 @@ async function refreshModels(
   } catch (e) {
     if (seq !== refreshSeqByKey[key]) return
     // 失败时保留上次列表，只展示错误
-    if (previous.length) catalogs[key] = previous
-    else catalogs[key] = []
+    if (geminiImages) delete autoRefreshedKeys[key]
+    catalogs[key] ??= previous
     catalogErrors[key] = e instanceof Error ? e.message : String(e)
   } finally {
-    if (seq === refreshSeqByKey[key]) loadingKey.value = null
+    if (seq === refreshSeqByKey[key] && loadingKey.value === key) loadingKey.value = null
   }
 }
 
@@ -1062,15 +1093,11 @@ function addManualModel(provider: ModelProviderInstance, modality: ModelModality
 
 function filteredCatalog(provider: ModelProviderInstance, modality: ModelModality): CatalogModel[] {
   const key = catalogKey(provider.id, modality)
-  const q = (filters[key] ?? '').trim().toLowerCase()
+  const matches = createModelMatcher(provider, modality, filters[key])
   const onlySelected = Boolean(onlySelectedFilter[key])
   const selectedSet = new Set(modalityConfig(provider, modality).selectedModelIds)
   const list = catalogs[key] ?? []
-  return list.filter((m) => {
-    if (onlySelected && !selectedSet.has(m.id)) return false
-    if (!q) return true
-    return m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)
-  })
+  return list.filter((m) => (!onlySelected || selectedSet.has(m.id)) && matches(m))
 }
 
 function toggleModel(

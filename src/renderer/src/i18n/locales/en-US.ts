@@ -593,7 +593,7 @@ export default {
       emptyProviders:
         'No providers yet. Add OpenRouter, OpenAI, DeepSeek, Zhipu, Kimi (Moonshot), xAI (Grok), Google (Gemini), vLLM, Ollama, LM Studio, Volcengine Ark, Kling, MiniMax, Tongyi Qianwen, ModelScope, ComfyUI, MagicRouter, NewAPI, or a custom provider (pick an endpoint type, then enter Base URL / API key). Local servers need no API key; cloud providers need credentials, then select models per modality.',
       unifiedHint:
-        'One credential set / Base URL per provider. Fetch text, image, video, and audio models. Ark Voice uses purchased speaker_ids; Kling, MiniMax, and Qianwen use an API Key; ModelScope uses an access token (text/image). OpenAI official supports text and image only and requires network access to api.openai.com. DeepSeek supports text only. Zhipu supports GLM text and CogView image. Kimi (Moonshot) supports text only. xAI (Grok) supports text, image, and video. Google (Gemini) supports text only. vLLM / Ollama / LM Studio are local OpenAI-compatible servers and need no API key. ComfyUI uses API v2 (local :8189 or a cloud Base URL) for image / video / audio; local can omit the key. MagicRouter is a multi-provider aggregator (OpenAI-compatible) for text / image / video, using an mr- API key. NewAPI is a self-hosted OpenAI-compatible relay: enter your own gateway address, and models are split into text and image by the gateway endpoint metadata.',
+        'One credential set / Base URL per provider. Fetch text, image, video, and audio models. Ark Voice uses purchased speaker_ids; Kling, MiniMax, and Qianwen use an API Key; ModelScope uses an access token (text/image). OpenAI official supports text and image only and requires network access to api.openai.com. DeepSeek supports text only. Zhipu supports GLM text and CogView image. Kimi (Moonshot) supports text only. xAI (Grok) supports text, image, and video. Google (Gemini) supports text, image, and video. vLLM / Ollama / LM Studio are local OpenAI-compatible servers and need no API key. ComfyUI uses API v2 (local :8189 or a cloud Base URL) for image / video / audio; local can omit the key. MagicRouter is a multi-provider aggregator (OpenAI-compatible) for text / image / video, using an mr- API key. NewAPI is a self-hosted OpenAI-compatible relay: enter your own gateway address, and models are split into text and image by the gateway endpoint metadata.',
       enabled: 'Enabled',
       remove: 'Remove',
       label: 'Display name',
@@ -605,7 +605,7 @@ export default {
         gemini: 'Gemini'
       },
       customApiStyleHint:
-        'Endpoint type: {style}. OpenAI compatible covers most relays / one-api / vLLM and matches the official OpenAI provider: text, image, and speech (POST /audio/speech), not video. Gemini uses Google’s OpenAI-compatible layer. Anthropic uses the Messages API and is text only. For KodikRouter use https://api.kodikrouter.ru/v1; speech requests must include voice.',
+        'Endpoint type: {style}. OpenAI compatible covers most relays / one-api / vLLM and matches the official OpenAI provider: text, image, and speech (POST /audio/speech), not video. Gemini can fetch text and image models from your gateway. Anthropic uses the Messages API and is text only. For KodikRouter use https://api.kodikrouter.ru/v1; speech requests must include voice.',
       customBaseUrlPlaceholder:
         'e.g. https://api.openai.com/v1, https://api.kodikrouter.ru/v1, https://generativelanguage.googleapis.com/v1beta/openai, or https://api.anthropic.com',
       nativeBaseUrl: 'ComfyUI native URL',
@@ -801,7 +801,7 @@ export default {
       googleModalityHint: {
         text: 'Google Gemini chat (gemini-* family) via the official OpenAI-compatible layer. Default Base URL is generativelanguage.googleapis.com/v1beta/openai via /chat/completions; the text catalog is fetched from GET /models.',
         image:
-          'Nano Banana family text-to-image / image editing (gemini-2.5-flash-image, gemini-3-pro-image, gemini-3.1-flash-image, etc.) via JSON /images/generations with aspect_ratio, resolution, n and response_format (base64 is returned, so saved assets are not affected by URL expiry). Reference images are passed in the image field (up to 14 on gemini-3-pro-image).',
+          'The app checks the provider’s image catalog first and uses the built-in list if the provider returns no image models. Search for Nano Banana 3 (gemini-nano-banana-3) or Nano Banana 2.1 (gemini-nano-banana-2.1). Access and quota depend on your account.',
         video:
           'Veo 3.1 video generation (veo-3.1-generate / fast / lite): submit asynchronously to /videos, poll GET /videos/{id} with OpenAI-style video jobs, then take video_url / output.url when status=completed; supports 720p-4K, 4-8 seconds, and first-frame image-to-video via the image field.'
       },
@@ -840,6 +840,8 @@ export default {
         video:
           'vLLM-Omni video generation (Wan T2V / I2V diffusion models): async jobs via /v1/videos, download the result when completed; supports first-frame image-to-video and reference video/audio. Ollama / LM Studio do not support video.'
       },
+      customGeminiImageHint:
+        'Fetch image models from your Gemini gateway. If a model is missing, enter an ID supported by the gateway below and select it.',
       customModalityHint: {
         text: 'Text chat goes through /chat/completions (OpenAI compatible / Gemini) or /v1/messages (Anthropic). Multimodal understanding works by passing images into a text node. OpenAI-compatible and Gemini endpoints also support image and speech — see those tabs.',
         image:
@@ -1358,6 +1360,26 @@ export default {
       taskListSummary: '{done}/{total} done',
       subagentSteps: 'Subagent steps {done}/{total}',
       toolParams: 'Params',
+      toolOutput: 'Output',
+      toolChanges: 'Changes',
+      toolAction: { read: 'Read', write: 'Write', edit: 'Edit', search: 'Search', bash: 'Run' },
+      thinkingLevel: 'Reasoning effort',
+      thinkingLevels: {
+        auto: 'Auto',
+        off: 'Off',
+        minimal: 'Minimal',
+        low: 'Low',
+        medium: 'Medium',
+        high: 'High',
+        xhigh: 'Extra high'
+      },
+      thinkingUnavailable: 'This model has no adjustable reasoning effort',
+      persistentMode: 'Persistent mode',
+      persistentHint:
+        'Keeps working in rounds until the task is done. Resumes when you return to the project. May use more quota.',
+      persistentCraftOnly: 'Switch to Craft to enable persistent mode.',
+      persistentResumeFailed: 'Could not resume the persistent task',
+      persistentProgressRestored: 'Resumed from the last saved step',
       model: 'Model',
       noModel: 'No text model configured',
       modeTitle: 'Agent mode: Craft (act) / Ask (chat) / Plan (plan first, then execute)',
@@ -1624,6 +1646,8 @@ export default {
       goalRound: 'Round {round}',
       goalRoundMax: 'Round {round}/{max}',
       goalPhaseActive: 'Active',
+      goalPhaseWaiting: 'Waiting',
+      goalPhaseBlocked: 'Blocked',
       goalPhasePaused: 'Paused',
       goalPhaseCompleted: 'Completed',
       goalPhaseEnded: 'Ended',

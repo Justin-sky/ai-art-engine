@@ -5,6 +5,8 @@ import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath } 
 import { Agent, type AgentEvent, type AgentMessage } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import { parseClaudeSkillMarkdown, parseGitHubSkillSourceUrl } from '@shared/claudeSkill'
+import { defErrSimple, formatBi } from '@shared/errors/appError'
+import { modalityConfig } from '@shared/modelProvider'
 import type { ApprovalAnswer, ApprovalRequestView } from '@shared/dshApproval'
 import {
   IpcChannels,
@@ -49,6 +51,7 @@ import {
 import { normalizeChatMode } from '@shared/mcpModeAccess'
 import { stripMcpToolPrefix, summarizeMcpToolOperation } from '@shared/mcpToolOperationSummary'
 import { sniffImageMimeFromBytes } from '@shared/media/imageMimeSniff'
+import { sanitizeToolCardText, stringifyToolCardArgs } from '@shared/piToolCard'
 import { PROJECT_MEMORY_INJECT_LIMIT, PROJECT_MEMORY_RELATIVE_PATH } from '@shared/projectMemory'
 import { broadcastToAllWindows } from '../broadcast'
 import {
@@ -125,6 +128,12 @@ import {
   stripRuntimeSystemMessages
 } from './piSessionStore'
 import { truncateShellOutput } from './piShellOutput'
+import { formatPiToolOutput } from './piToolOutput'
+import {
+  buildPersistentStartPrompt,
+  makePersistentGoal,
+  resolvePersistentResume
+} from './piPersistentMode'
 import { createPiWorkspaceTools } from './piWorkspaceTools'
 
 export { listStudioDomainSubagents }
@@ -164,6 +173,8 @@ interface SessionRunnerState {
   activeWaiter?: QueuedRunItem['waiter']
   turnSeq: number
   abortRequested: boolean
+  /** 仅在当前执行属于持续目标时设定，普通消息不应意外推进历史目标。 */
+  persistentRunId?: string
 }
 
 interface ScheduleTimerEntry {
@@ -181,6 +192,27 @@ let defaultSandboxMode: HarnessSandboxMode = 'workspace-write'
 const sessionRunners = new Map<string, SessionRunnerState>()
 const overflowQueue: QueuedRunItem[] = []
 const activeSchedules = new Map<string, ScheduleTimerEntry>()
+let quitting = false
+const staleGoal = defErrSimple(
+  'pi.goal.stale',
+  '目标已变更或正在执行，请检查当前进度。',
+  'The goal has changed or is already running. Check its current progress.'
+)
+const unavailableModel = defErrSimple(
+  'pi.goal.unavailableModel',
+  '之前使用的模型已不可用，请检查模型和服务商配置后继续。',
+  'The previous model is unavailable. Check your model and provider settings before resuming.'
+)
+const waitingForUser = defErrSimple(
+  'pi.goal.waiting',
+  '上次执行中有待确认的问题或权限请求，请确认后继续。',
+  'A question or permission request was pending. Review it before continuing.'
+)
+const checkpointFailure = defErrSimple(
+  'pi.goal.checkpointFailed',
+  '无法保存持续任务进度，已暂停。请检查磁盘空间与目录权限。',
+  'Progress could not be saved. Task paused. Check disk space and directory permissions.'
+)
 const latestMcpToolExecution = new Map<string, { detail: string; steps: string[]; at: number }>()
 
 function emitHarnessEvent(
@@ -198,12 +230,14 @@ function emitHarnessEvent(
 
 const askUserBroker = new PiAskUserBroker({
   emitQuestion: (question: AskUserQuestion) => {
+    saveWaitingGoal(question.sessionId)
     broadcastToAllWindows(IpcChannels.MCP_ASK_USER, question)
   }
 })
 
 const approvalBroker = new PiApprovalBroker({
   emitApproval: (view: ApprovalRequestView) => {
+    saveWaitingGoal(view.sessionId)
     broadcastToAllWindows(IpcChannels.MCP_APPROVAL_REQUEST, view)
   }
 })
@@ -327,6 +361,66 @@ function countRunningSessions(): number {
     if (runner.running) count += 1
   }
   return count
+}
+
+/** UI 控制和执行器都以主进程的最新目标为准。重启后第一次访问时从原子快照加载。 */
+function readSessionGoal(runner: SessionRunnerState): HarnessGoalView | null {
+  if (!runner.running && !runner.goal && runner.sessionId !== '__default__') {
+    runner.goal = loadPiSession(dshHome(), runner.sessionId)?.goal ?? null
+  }
+  return runner.goal
+}
+
+function publishGoal(runner: SessionRunnerState, goal: HarnessGoalView | null): void {
+  runner.goal = goal
+  emitHarnessEvent(
+    runner.sessionId === '__default__' ? undefined : runner.sessionId,
+    runner.runId || undefined,
+    { type: 'goal', goal }
+  )
+}
+
+/** 在工具仍在执行时，只更新最近一个完整轮次的目标，不能落盘未配对的 toolCall。 */
+function saveGoalState(runner: SessionRunnerState, goal: HarnessGoalView | null): void {
+  if (runner.sessionId === '__default__' || sessionRunners.get(runner.sessionId) !== runner) return
+  const prev = loadPiSession(dshHome(), runner.sessionId)
+  if (!prev && !goal?.persistent) return
+  savePiSession(dshHome(), {
+    sessionId: runner.sessionId,
+    cwd: goal?.resumeOptions?.workspace ?? prev?.cwd ?? runner.workspace,
+    goal,
+    messages: prev?.messages ?? []
+  })
+}
+
+function markGoalBlocked(goal: HarnessGoalView, code: string, message: string): HarnessGoalView {
+  return { ...goal, phase: 'blocked', activation: 'paused', blockedReason: { code, message } }
+}
+
+function saveWaitingGoal(sessionId?: string): void {
+  const runner = sessionId && sessionRunners.get(sessionId)
+  if (
+    !runner ||
+    !runner.persistentRunId ||
+    !runner.goal?.persistent ||
+    runner.goal.phase !== 'active'
+  )
+    return
+  // 正在运行的 broker 等待本次回答。若进程中断，不能自动同意或重放过期请求。
+  try {
+    saveGoalState(runner, markGoalBlocked(runner.goal, 'waiting', formatBi(waitingForUser)))
+  } catch {
+    stopForCheckpointFailure(runner)
+  }
+}
+
+function stopForCheckpointFailure(runner: SessionRunnerState): void {
+  if (!runner.goal?.persistent || runner.goal.phase !== 'active') return
+  const message = formatBi(checkpointFailure)
+  publishGoal(runner, markGoalBlocked(runner.goal, 'checkpoint', message))
+  emitHarnessEvent(runner.sessionId, runner.runId, { type: 'status', text: message, tone: 'error' })
+  runner.abortRequested = true
+  runner.agent?.abort()
 }
 
 function syncGlobalActiveHarnessRun(): void {
@@ -751,7 +845,7 @@ function buildNativeCoordinationTools(opts: {
     name: 'goal_manage',
     label: '多轮目标管理 (Autonomous Goal)',
     description:
-      'Start, update, pause, or complete a multi-round autonomous objective. Active goals automatically continue across turns until marked complete or maxRounds is reached.',
+      'Start, update, pause, or complete a multi-round objective. Persistent tasks already have an objective. Update its progress, then call complete with a final user-facing summary once verified. Never start or resume a new objective in persistent mode.',
     parameters: {
       type: 'object',
       properties: {
@@ -770,6 +864,22 @@ function buildNativeCoordinationTools(opts: {
       const action = String(params.action ?? 'update')
       const maxRounds = Math.min(24, Math.max(1, Math.trunc(Number(params.maxRounds ?? 8) || 8)))
 
+      if (
+        (runner.persistentRunId &&
+          (runner.goal?.phase !== 'active' || !['update', 'complete', 'pause'].includes(action))) ||
+        (!runner.persistentRunId && runner.goal?.persistent && action !== 'start')
+      ) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'The user controls this persistent task. Only update, pause or complete the active goal.'
+            }
+          ],
+          details: null,
+          isError: true
+        }
+      }
       if (action === 'clear') {
         runner.goal = null
       } else if (action === 'start') {
@@ -785,7 +895,12 @@ function buildNativeCoordinationTools(opts: {
         }
       } else if (runner.goal) {
         if (action === 'pause') {
-          runner.goal = { ...runner.goal, phase: 'paused', activation: 'paused' }
+          runner.goal = {
+            ...runner.goal,
+            phase: 'paused',
+            activation: 'paused',
+            ...(typeof params.summary === 'string' ? { summary: params.summary } : {})
+          }
         } else if (action === 'resume') {
           runner.goal = { ...runner.goal, phase: 'active', activation: 'armed' }
         } else if (action === 'complete') {
@@ -798,7 +913,7 @@ function buildNativeCoordinationTools(opts: {
         } else {
           runner.goal = {
             ...runner.goal,
-            ...(typeof params.objective === 'string' && params.objective
+            ...(!runner.goal.persistent && typeof params.objective === 'string' && params.objective
               ? { objective: params.objective }
               : {}),
             ...(typeof params.summary === 'string' ? { summary: params.summary } : {})
@@ -806,10 +921,18 @@ function buildNativeCoordinationTools(opts: {
         }
       }
 
-      emitHarnessEvent(publicSessionId, runner.runId, { type: 'goal', goal: runner.goal })
+      publishGoal(runner, runner.goal)
+      if (runner.persistentRunId && runner.goal?.phase !== 'active')
+        saveGoalState(runner, runner.goal)
+      const { resumeOptions: _savedOptions, ...publicGoal } = runner.goal ?? {}
       return {
-        content: [{ type: 'text', text: JSON.stringify({ ok: true, goal: runner.goal }) }],
-        details: { goal: runner.goal }
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ ok: true, goal: runner.goal ? publicGoal : null })
+          }
+        ],
+        details: { goal: runner.goal ? publicGoal : null }
       }
     }
   }
@@ -1045,6 +1168,7 @@ function buildNativeCoordinationTools(opts: {
           initialState: {
             systemPrompt: subSystemPrompt,
             model: resolvedModel.model,
+            thinkingLevel: resolvedModel.thinkingLevel,
             tools: subLazy.buildActiveTools()
           },
           streamFn: piMultiApiStreamFn,
@@ -1060,7 +1184,8 @@ function buildNativeCoordinationTools(opts: {
           prepareNextTurnWithContext: (turn) => ({
             context: {
               messages: compactPiContextMessages(turn.context.messages, {
-                contextWindow: resolvedModel.model.contextWindow,
+                contextWindow:
+                  childAgentRef?.state.model.contextWindow ?? resolvedModel.model.contextWindow,
                 force: subFinishController.consumeForceCompactFlag()
               }),
               tools: subLazy.buildActiveTools()
@@ -1081,10 +1206,10 @@ function buildNativeCoordinationTools(opts: {
             emitHarnessEvent(publicSessionId, runner.runId, {
               type: 'tool',
               id: ev.toolCallId,
-              parentId: anchorCallId,
+              parentId: view.anchorCallId,
               name: ev.toolName,
               state: 'start',
-              args: JSON.stringify(ev.args ?? {})
+              args: stringifyToolCardArgs(ev.args)
             })
           } else if (ev.type === 'tool_execution_end') {
             view.activeTool = undefined
@@ -1093,9 +1218,10 @@ function buildNativeCoordinationTools(opts: {
             emitHarnessEvent(publicSessionId, runner.runId, {
               type: 'tool',
               id: ev.toolCallId,
-              parentId: anchorCallId,
+              parentId: view.anchorCallId,
               name: ev.toolName,
-              state: ev.isError ? 'error' : 'done'
+              state: ev.isError ? 'error' : 'done',
+              output: formatPiToolOutput(stripMcpToolPrefix(ev.toolName), ev.result)
             })
           }
         })
@@ -1103,6 +1229,12 @@ function buildNativeCoordinationTools(opts: {
         existing = { view, agent: childAgent }
         runner.subagents.set(subId, existing)
       } else {
+        // 续用子会话时保留历史，但跟随本轮主会话的模型、密钥和推理强度。
+        if (!existing.agent.state.isStreaming) {
+          existing.agent.state.model = resolvedModel.model
+          existing.agent.state.thinkingLevel = resolvedModel.thinkingLevel
+          existing.agent.getApiKey = () => resolvedModel.apiKey
+        }
         existing.view.status = 'running'
         existing.view.anchorCallId = anchorCallId
         existing.view.updatedAt = Date.now()
@@ -1184,11 +1316,13 @@ function broadcastSchedules(sessionId?: string, runId?: string): void {
 }
 
 async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunItem): Promise<void> {
-  const { input, waiter } = item
-  const rawTask = String(input.task ?? '').trim()
+  const { waiter } = item
+  let input = item.input
+  let rawTask = String(input.task ?? '').trim()
   const publicSessionId = input.sessionId?.trim() || undefined
   const runId = String(++runCounter)
 
+  const savedGoal = readSessionGoal(runner)
   runner.running = true
   runner.runId = runId
   runner.abortRequested = false
@@ -1202,13 +1336,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   const workspace = resolveWorkspace(input.workspace)
   runner.workspace = workspace
 
-  const mode = normalizeChatMode(input.mode) ?? 'craft'
-  const sandboxMode = input.sandboxMode
-    ? normalizeSandboxMode(input.sandboxMode)
-    : runner.sandboxMode
-  runner.mode = mode
-  runner.sandboxMode = sandboxMode
-
   const settleWaiter = (res: HarnessJobWaitResult): void => {
     const w = runner.activeWaiter
     runner.activeWaiter = undefined
@@ -1220,6 +1347,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
 
   const cleanupAndPump = (): void => {
     runner.running = false
+    runner.persistentRunId = undefined
     runner.agent = null
     runner.governance = null
     runner.activeSkill = null
@@ -1229,6 +1357,51 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     abortActiveMcpCanvasRuns('会话已结束', publicSessionId, { skipDetached: true })
     pumpQueues()
   }
+
+  const rejectStart = (message: string): void => {
+    emitHarnessEvent(publicSessionId, runId, { type: 'error', message })
+    settleWaiter({ ok: false, error: message })
+    cleanupAndPump()
+  }
+  const slashResume = savedGoal?.persistent && /^\/goal\s+resume$/i.test(rawTask)
+  const replyToBlocker =
+    savedGoal?.persistent &&
+    savedGoal.phase === 'blocked' &&
+    input.persistentMode &&
+    input.mode === 'craft' &&
+    !rawTask.startsWith('/')
+  let resuming: HarnessGoalView | undefined
+  if (input.persistentResume || slashResume || replyToBlocker) {
+    if (waiter || !publicSessionId || (input.mode && input.mode !== 'craft')) {
+      rejectStart(formatBi(staleGoal))
+      return
+    }
+    const result = resolvePersistentResume(
+      savedGoal,
+      {
+        ...input,
+        task: slashResume ? '' : rawTask,
+        persistentGoalId:
+          input.persistentGoalId ?? (slashResume || replyToBlocker ? savedGoal?.id : undefined),
+        persistentResume: input.persistentResume ?? 'manual'
+      },
+      workspace
+    )
+    if (!result.ok) {
+      if (savedGoal?.persistent) publishGoal(runner, savedGoal)
+      rejectStart(result.message)
+      return
+    }
+    resuming = result.goal
+    input = result.input
+    rawTask = input.task
+  }
+  const mode = normalizeChatMode(input.mode) ?? 'craft'
+  const sandboxMode = input.sandboxMode
+    ? normalizeSandboxMode(input.sandboxMode)
+    : runner.sandboxMode
+  runner.mode = mode
+  runner.sandboxMode = sandboxMode
 
   // 1) 原生斜杠指令：/export
   if (/^\/export(?=$|\s)/i.test(rawTask)) {
@@ -1391,15 +1564,64 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   const resolvedModel = resolvePiModelFromProviders(providers, {
     providerId: input.providerId,
     modelId: preferredModelId,
+    thinkingLevel: input.thinkingLevel,
     hasTools: mode !== 'ask'
   })
 
+  if (
+    resuming &&
+    (!resolvedModel ||
+      resolvedModel.provider.id !== input.providerId ||
+      !modalityConfig(resolvedModel.provider, 'text').selectedModelIds?.includes(input.model ?? ''))
+  ) {
+    const message = formatBi(unavailableModel)
+    publishGoal(runner, markGoalBlocked(resuming, 'model', message))
+    try {
+      saveGoalState(runner, runner.goal)
+    } catch {
+      rejectStart(formatBi(checkpointFailure))
+      return
+    }
+    rejectStart(message)
+    return
+  }
   if (!resolvedModel) {
     const errMsg = '未配置可用文本模型或密钥，请先在「设置 → 模型接入」中启用并填写 API Key。'
     emitHarnessEvent(publicSessionId, runId, { type: 'error', message: errMsg })
     settleWaiter({ ok: false, error: errMsg })
     cleanupAndPump()
     return
+  }
+
+  const usePersistentMode =
+    publicSessionId &&
+    !waiter &&
+    mode === 'craft' &&
+    input.persistentMode &&
+    !/^\/\S/.test(rawTask) &&
+    !skillPreprocessed.activeSkill
+  if (resuming || usePersistentMode) {
+    const goal =
+      resuming ??
+      makePersistentGoal(
+        {
+          ...input,
+          sandboxMode,
+          providerId: resolvedModel.provider.id,
+          model: preferredModelId || resolvedModel.model.id
+        },
+        workspace,
+        rawTask
+      )
+    runner.persistentRunId = runId
+    publishGoal(runner, goal)
+    try {
+      saveGoalState(runner, goal)
+    } catch {
+      stopForCheckpointFailure(runner)
+      rejectStart(formatBi(checkpointFailure))
+      return
+    }
   }
 
   registerHarnessRunAccess(runId, mode)
@@ -1414,15 +1636,18 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
 
   let enrichedTask = skillPreprocessed.taskText
-  try {
-    enrichedTask = await preprocessOnlineSkillAndArticleIntent({
-      taskText: skillPreprocessed.taskText,
-      mode,
-      workspaceRoot: workspace,
-      sessionId: publicSessionId
-    })
-  } catch {
-    enrichedTask = skillPreprocessed.taskText
+  if (!resuming) {
+    try {
+      enrichedTask = await preprocessOnlineSkillAndArticleIntent({
+        taskText: skillPreprocessed.taskText,
+        mode,
+        workspaceRoot: workspace,
+        sessionId: publicSessionId
+      })
+    } catch {
+      enrichedTask = skillPreprocessed.taskText
+    }
+    if (usePersistentMode) enrichedTask = buildPersistentStartPrompt(enrichedTask)
   }
 
   if (runner.abortRequested) {
@@ -1459,7 +1684,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     getAgent: () => agentRef,
     getMode: () => governance.getAccessView().mode ?? mode,
     getTodos: () => runner.todos,
-    getGoal: () => runner.goal,
+    getGoal: () => (runner.goal?.persistent && !runner.persistentRunId ? null : runner.goal),
     setGoal: (next) => {
       runner.goal = next
     },
@@ -1547,6 +1772,13 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   if (mode !== 'ask') {
     await lazyManager.prewarmForPrompt(skillPreprocessed.taskText)
   }
+  if (runner.abortRequested) {
+    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
+    emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
+    settleWaiter({ ok: false, error: '已中止' })
+    cleanupAndPump()
+    return
+  }
 
   const systemPrompt = buildPiSystemPrompt({
     mode,
@@ -1566,6 +1798,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     initialState: {
       systemPrompt,
       model: resolvedModel.model,
+      thinkingLevel: resolvedModel.thinkingLevel,
       tools: lazyManager.buildActiveTools(),
       messages: priorMessages
     },
@@ -1575,6 +1808,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     onPayload: (payload, model) =>
       enforceOpenAiToolsLimitPayload(payload, OPENAI_HARD_MAX_TOOLS, MIN_SAFE_OUTPUT_TOKENS, model),
     beforeToolCall: async (ctx, sig) => {
+      if (runner.persistentRunId && runner.goal?.phase !== 'active') {
+        return { block: true, reason: 'This persistent task is no longer running.' }
+      }
       // Claude Skill PreToolUse Hook
       if (runner.activeSkill?.hooks) {
         runSkillLifecycleHooks(runner.activeSkill, 'PreToolUse', {
@@ -1598,12 +1834,47 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   })
   agentRef = agent
   runner.agent = agent
+  const checkpoint = (): void => {
+    if (!persistenceSessionId || sessionRunners.get(runner.sessionId) !== runner) return
+    savePiSession(dshHome(), {
+      sessionId: persistenceSessionId,
+      cwd: workspace,
+      loadedToolsets: lazyManager.getLoadedToolsetIds(),
+      todos: runner.todos,
+      goal: runner.goal,
+      messages: agent.state.messages
+    })
+  }
 
   let accumulatedText = ''
-  const toolArgsByCallId = new Map<string, Record<string, unknown>>()
+  let savedInitialPrompt = false
+  const activeToolsByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
+  const flushUnclosedTools = (terminalState: 'done' | 'error'): void => {
+    for (const [callId, entry] of activeToolsByCallId) {
+      emitHarnessEvent(publicSessionId, runId, {
+        type: 'tool',
+        id: callId,
+        name: entry.name,
+        state: terminalState
+      })
+    }
+    activeToolsByCallId.clear()
+  }
 
   agent.subscribe((ev: AgentEvent) => {
     switch (ev.type) {
+      case 'message_end': {
+        // 首次模型请求也可能被中断。此处保存完整指令及附件，不只依赖状态条的短目标。
+        if (runner.persistentRunId && !savedInitialPrompt && ev.message.role === 'user') {
+          savedInitialPrompt = true
+          try {
+            checkpoint()
+          } catch {
+            stopForCheckpointFailure(runner)
+          }
+        }
+        break
+      }
       case 'message_update': {
         const sub = ev.assistantMessageEvent
         if (sub.type === 'text_delta' && sub.delta) {
@@ -1625,7 +1896,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           finishTurnController.markBlockingInteraction()
         }
         const argsObj = prepareLooseToolArguments(ev.args)
-        toolArgsByCallId.set(ev.toolCallId, argsObj)
+        activeToolsByCallId.set(ev.toolCallId, { name: ev.toolName, args: argsObj })
         const bareName = stripMcpToolPrefix(ev.toolName)
         const preSummary = summarizeMcpToolOperation(bareName, argsObj, undefined)
         emitHarnessEvent(publicSessionId, runId, {
@@ -1633,15 +1904,15 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           id: ev.toolCallId,
           name: ev.toolName,
           state: 'start',
-          ...(preSummary.detail ? { detail: preSummary.detail } : {}),
-          ...(preSummary.steps.length ? { steps: preSummary.steps } : {}),
-          args: JSON.stringify(argsObj)
+          ...(preSummary.detail ? { detail: sanitizeToolCardText(preSummary.detail) } : {}),
+          ...(preSummary.steps.length ? { steps: preSummary.steps.map(sanitizeToolCardText) } : {}),
+          args: stringifyToolCardArgs(argsObj)
         })
         break
       }
       case 'tool_execution_end': {
-        const argsObj = toolArgsByCallId.get(ev.toolCallId) ?? {}
-        toolArgsByCallId.delete(ev.toolCallId)
+        const argsObj = activeToolsByCallId.get(ev.toolCallId)?.args ?? {}
+        activeToolsByCallId.delete(ev.toolCallId)
         const bareName = stripMcpToolPrefix(ev.toolName)
         const settledKey = `${publicSessionId || ''}::${bareName}`
         const mcpRecord =
@@ -1651,11 +1922,11 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           argsObj,
           ev.result?.details ?? undefined
         )
-        const errorText = ev.result?.content?.[0]?.text
+        const output = formatPiToolOutput(bareName, ev.result)
         const detail = ev.isError
-          ? (bareName === 'bash' && errorText
-              ? truncateShellOutput(errorText, 240)
-              : errorText?.slice(0, 240)) || fallbackSummary.detail
+          ? (bareName === 'bash' && output
+              ? truncateShellOutput(output, 240)
+              : output?.slice(0, 240)) || fallbackSummary.detail
           : mcpRecord?.detail || fallbackSummary.detail
         const steps =
           mcpRecord && Date.now() - mcpRecord.at < 15_000 && mcpRecord.steps.length > 0
@@ -1667,8 +1938,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           id: ev.toolCallId,
           name: ev.toolName,
           state: ev.isError ? 'error' : 'done',
-          ...(detail ? { detail } : {}),
-          ...(steps.length ? { steps } : {})
+          output,
+          ...(detail ? { detail: sanitizeToolCardText(detail) } : {}),
+          ...(steps.length ? { steps: steps.map(sanitizeToolCardText) } : {})
         })
 
         if (runner.activeSkill?.hooks && !ev.isError) {
@@ -1681,6 +1953,18 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         break
       }
       case 'turn_end': {
+        if (
+          runner.persistentRunId &&
+          !quitting &&
+          ev.message.role === 'assistant' &&
+          ev.message.stopReason !== 'aborted'
+        ) {
+          try {
+            checkpoint()
+          } catch {
+            stopForCheckpointFailure(runner)
+          }
+        }
         if (ev.message.role === 'assistant') {
           const used =
             (ev.message.usage?.input ?? 0) +
@@ -1699,11 +1983,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     }
   })
 
-  const attachedImages = extractPromptReferencedImages(
-    rawTask,
-    workspace,
-    resolvedModel.model.input.includes('image')
-  )
+  const attachedImages = resuming
+    ? []
+    : extractPromptReferencedImages(rawTask, workspace, resolvedModel.model.input.includes('image'))
 
   try {
     await runPiAgentWithSelfHealing({
@@ -1711,6 +1993,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       prompt: finalPromptText,
       images: attachedImages.length > 0 ? attachedImages : undefined,
       isAborted: () => runner.abortRequested,
+      canRetry: () =>
+        !runner.persistentRunId ||
+        (runner.goal?.phase === 'active' && runner.goal.activation === 'armed'),
       onStatus: (text, tone) => {
         emitHarnessEvent(publicSessionId, runId, { type: 'status', text, tone })
       }
@@ -1719,18 +2004,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     if (runner.activeSkill?.hooks) {
       runSkillLifecycleHooks(runner.activeSkill, 'Stop', {
         workspaceRoot: workspace
-      })
-    }
-
-    // 持久化无锁落盘（stripRuntimeSystemMessages 已自动剔除任何残余空壳报错帧）
-    if (persistenceSessionId) {
-      savePiSession(dshHome(), {
-        sessionId: persistenceSessionId,
-        cwd: workspace,
-        loadedToolsets: lazyManager.getLoadedToolsetIds(),
-        todos: runner.todos,
-        goal: runner.goal,
-        messages: agent.state.messages
       })
     }
 
@@ -1744,7 +2017,27 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         ? '模型连续达到单次输出 Token 上限且未生成正文结果（可能因思维链或上下文过长）。请发送 /compact 压缩历史上下文，或发送“继续”接着执行。'
         : undefined)
 
+    if (runner.persistentRunId && runner.goal?.persistent && !runner.abortRequested) {
+      const summary = runner.goal.summary?.trim()
+      if (runner.goal.phase === 'completed' && summary && !accumulatedText.includes(summary)) {
+        const text = (accumulatedText ? '\n\n' : '') + summary
+        accumulatedText += text
+        emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
+      }
+      if (runner.goal.phase === 'active') {
+        publishGoal(
+          runner,
+          errMessage
+            ? markGoalBlocked(runner.goal, 'error', sanitizeToolCardText(errMessage).slice(0, 240))
+            : { ...runner.goal, phase: 'paused', activation: 'paused' }
+        )
+      }
+    }
+    // 中断可能发生在一批工具执行过程中，此时沿用上一个完整轮次的成对消息。
+    if (!runner.persistentRunId || !runner.abortRequested) checkpoint()
+
     if (errMessage && !runner.abortRequested) {
+      flushUnclosedTools('error')
       const formattedErr = isPiQuotaError(errMessage)
         ? `${errMessage}（模型账户余额或配额不足，请充值或在「设置 → 模型接入」中切换服务商）`
         : errMessage
@@ -1757,6 +2050,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       emitHarnessEvent(publicSessionId, runId, { type: 'error', message: formattedErr })
       settleWaiter({ ok: false, error: formattedErr, finalText: accumulatedText })
     } else {
+      flushUnclosedTools('done')
       emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
       emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
       emitHarnessEvent(publicSessionId, runId, { type: 'final', text: accumulatedText })
@@ -1765,6 +2059,18 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err)
     if (!runner.abortRequested) {
+      if (runner.persistentRunId && runner.goal?.phase === 'active') {
+        publishGoal(
+          runner,
+          markGoalBlocked(runner.goal, 'error', sanitizeToolCardText(rawMsg).slice(0, 240))
+        )
+        try {
+          saveGoalState(runner, runner.goal)
+        } catch {
+          /* 不遮蔽最初的执行错误 */
+        }
+      }
+      flushUnclosedTools('error')
       emitHarnessEvent(publicSessionId, runId, {
         type: 'tool',
         name: 'pi-agent',
@@ -1773,6 +2079,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       })
       emitHarnessEvent(publicSessionId, runId, { type: 'error', message: rawMsg })
     } else {
+      flushUnclosedTools('done')
       emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
       emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
     }
@@ -1783,6 +2090,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
 }
 
 function pumpQueues(): void {
+  if (quitting) return
   // 1) 先推进已有会话队列中处于空闲态的会话
   for (const runner of sessionRunners.values()) {
     if (runner.running || runner.queue.length === 0) continue
@@ -1846,11 +2154,25 @@ export async function prewarmHarness(): Promise<{ ok: boolean; message?: string 
 
 export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRunResult> {
   const task = String(input?.task ?? '').trim()
-  if (!task) return { started: false, message: '任务内容为空' }
+  if (!task && !input?.persistentResume) return { started: false, message: '任务内容为空' }
 
   const key = input.sessionId?.trim() || '__default__'
   const runner = getOrCreateRunner(key)
   const item: QueuedRunItem = { input }
+  // 重复挂载的面板、第二个窗口或重复点击都不能排队执行同一个恢复请求。
+  if (input.persistentResume) {
+    if (
+      runner.running ||
+      runner.queue.length ||
+      overflowQueue.some((entry) => entry.input.sessionId === key)
+    ) {
+      return { started: false, message: formatBi(staleGoal) }
+    }
+    const goal = readSessionGoal(runner)
+    if (!goal?.persistent || goal.id !== input.persistentGoalId) {
+      return { started: false, message: formatBi(staleGoal) }
+    }
+  }
 
   if (runner.running) {
     runner.queue.push(item)
@@ -1900,11 +2222,30 @@ export async function runHarnessJobWait(input: HarnessJobWaitInput): Promise<Har
   })
 }
 
+function interruptPersistentRun(runner: SessionRunnerState): void {
+  const goal = runner.goal
+  if (quitting || !runner.persistentRunId || !goal?.persistent || goal.phase !== 'active') return
+  publishGoal(runner, { ...goal, phase: 'paused', activation: 'paused' })
+  try {
+    saveGoalState(runner, runner.goal)
+  } catch {
+    emitHarnessEvent(runner.sessionId, runner.runId, {
+      type: 'status',
+      text: formatBi(checkpointFailure),
+      tone: 'error'
+    })
+  }
+}
+
 export function abortHarnessTask(sessionId?: string): void {
   const cleanId = sessionId?.trim()
   if (cleanId) {
+    for (let i = overflowQueue.length - 1; i >= 0; i--) {
+      if (overflowQueue[i].input.sessionId?.trim() === cleanId) overflowQueue.splice(i, 1)
+    }
     const runner = sessionRunners.get(cleanId)
     if (runner) {
+      interruptPersistentRun(runner)
       runner.abortRequested = true
       runner.queue.length = 0
       askUserBroker.cancelSession(cleanId)
@@ -1922,6 +2263,7 @@ export function abortHarnessTask(sessionId?: string): void {
   askUserBroker.cancelSession()
   approvalBroker.cancelSession()
   for (const runner of sessionRunners.values()) {
+    interruptPersistentRun(runner)
     runner.abortRequested = true
     runner.queue.length = 0
     for (const sub of runner.subagents.values()) {
@@ -1993,6 +2335,14 @@ export function setHarnessSandboxMode(input: SetHarnessSandboxModeInput): { ok: 
 
   const applyToRunner = (runner: SessionRunnerState): void => {
     runner.sandboxMode = nextMode
+    if (runner.persistentRunId && runner.goal?.resumeOptions && nextMode === 'workspace-write') {
+      runner.goal.resumeOptions.sandboxMode = nextMode
+      try {
+        saveGoalState(runner, runner.goal)
+      } catch {
+        stopForCheckpointFailure(runner)
+      }
+    }
     runner.governance?.setSandboxMode(nextMode)
     if (input?.steerLiveTurn && runner.running && runner.agent) {
       runner.agent.steer({
@@ -2074,7 +2424,12 @@ export async function exportHarnessSession(
 export async function rewindHarnessSession(
   input: RewindHarnessSessionInput
 ): Promise<RewindHarnessSessionResult> {
-  return rewindPiSession(dshHome(), input)
+  const result = rewindPiSession(dshHome(), input)
+  if (result.ok && result.sessionId) {
+    const runner = sessionRunners.get(result.sessionId)
+    if (runner && !runner.running && runner.goal?.persistent) publishGoal(runner, null)
+  }
+  return result
 }
 
 export async function searchHarnessSessions(
@@ -2085,10 +2440,27 @@ export async function searchHarnessSessions(
 
 export async function controlHarnessGoal(
   input: ControlHarnessGoalInput
-): Promise<{ ok: boolean; goal: HarnessGoalView | null }> {
+): Promise<{ ok: boolean; goal: HarnessGoalView | null; error?: string }> {
   const sid = input?.sessionId?.trim() || '__default__'
   const runner = getOrCreateRunner(sid)
-  const pubSid = sid === '__default__' ? undefined : sid
+  const previous = readSessionGoal(runner)
+  if (input.action === 'status') return { ok: true, goal: previous }
+  if (input.goalId && previous?.id !== input.goalId) {
+    return { ok: false, goal: previous, error: formatBi(staleGoal) }
+  }
+  if (previous?.persistent && input.action === 'resume') {
+    const result = await runHarnessTask({
+      sessionId: sid,
+      task: '',
+      mode: 'craft',
+      workspace: runner.workspace,
+      sandboxMode: runner.sandboxMode,
+      persistentMode: true,
+      persistentResume: 'manual',
+      persistentGoalId: previous.id
+    })
+    return { ok: result.started, goal: runner.goal, error: result.message }
+  }
 
   if (input.action === 'clear') {
     runner.goal = null
@@ -2114,21 +2486,19 @@ export async function controlHarnessGoal(
     }
   }
 
-  if (pubSid) {
-    const existing = loadPiSession(dshHome(), pubSid)
-    if (existing) {
-      savePiSession(dshHome(), {
-        sessionId: pubSid,
-        cwd: existing.cwd,
-        loadedToolsets: existing.loadedToolsets,
-        todos: existing.todos,
-        goal: runner.goal,
-        messages: existing.messages
-      })
-    }
+  publishGoal(runner, runner.goal)
+  if (
+    previous?.persistent &&
+    (runner.persistentRunId ||
+      overflowQueue.some((item) => item.input.sessionId === sid && item.input.persistentResume))
+  ) {
+    abortHarnessTask(sid)
   }
-
-  emitHarnessEvent(pubSid, runner.runId || undefined, { type: 'goal', goal: runner.goal })
+  try {
+    saveGoalState(runner, runner.goal)
+  } catch {
+    return { ok: false, goal: runner.goal, error: formatBi(checkpointFailure) }
+  }
   return { ok: true, goal: runner.goal }
 }
 
@@ -2640,6 +3010,7 @@ setCanvasTaskSettledHook((report) => {
 })
 
 app.on('will-quit', () => {
+  quitting = true
   abortHarnessTask()
   for (const entry of activeSchedules.values()) {
     if (entry.recurring) {

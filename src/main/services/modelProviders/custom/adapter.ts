@@ -15,10 +15,22 @@ import type {
 } from '@shared/modelProvider'
 import { resolveCustomApiStyle } from '@shared/modelProvider'
 import { isCustomTextModelId } from '@shared/modelProviders/custom/modelCapabilities'
+import {
+  isGoogleImageModelId,
+  isGoogleNativeImageModelId,
+  isOfficialGoogleBaseUrl,
+  normalizeGoogleModelId
+} from '@shared/modelProviders/google/modelCapabilities'
 import { isKodikRouterBaseUrl } from '@shared/modelProviders/kodikrouter'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
+import {
+  fetchGoogleImageCatalog,
+  googleAdapter,
+  isGoogleImageCatalogRow,
+  readGoogleModelRows
+} from '../google/adapter'
 import { createProviderHttpClient, formatAuthError, isAuthFailure, readHttpError } from '../http'
 import {
   generateOpenAiCompatibleImage,
@@ -31,7 +43,7 @@ import { assertAnthropicAuth, generateAnthropicText, listAnthropicModels } from 
 // 一个 kind（custom）承载多种端点类型，由实例级 apiStyle 决定走哪套协议：
 //   - openai   ：OpenAI 兼容。文本 /chat/completions，图片 /images/generations，
 //                语音 /audio/speech。与官方 OpenAI 提供商同一组能力，不含视频。
-//   - gemini   ：Gemini 的 OpenAI 兼容层，请求形状与 openai 相同
+//   - gemini   ：兼容层支持拉取图片模型，官方或指定原生端点的 Gemini 生图走 Google 适配器
 //   - anthropic：Anthropic Messages API（/v1/messages），仅文本
 // 视频 / 3D 明确不支持。KodikRouter 只在语音上多一条：网关强制 body.voice。
 
@@ -54,6 +66,12 @@ const E_CUSTOM_IMAGE_ONLY_CATALOG = defErr<{ count: number }>(
     `端点返回的 ${count} 个模型都是图片生成模型（中转网关会把图片渠道一并列在 /models 里），文本页签没有可用模型。图片模型请在「图片」页签手动填写 id 并勾选。`,
   ({ count }) =>
     `All ${count} models returned by the endpoint are image-generation models (relays list image channels in /models too), so there is no text model to show. Add image models by hand on the Image tab instead.`
+)
+
+const E_GEMINI_IMAGE_ONLY_CATALOG = defErrSimple(
+  'provider.custom.gemini-image-only-catalog',
+  '端点只返回了图片生成模型。请在「图片」页签拉取模型列表或手动填写模型 id。',
+  'The endpoint returned only image models. Fetch the catalog or enter model IDs on the Image tab.'
 )
 
 const FEATURE_LABELS: Record<'image' | 'video' | 'audio' | 'model3d', { zh: string; en: string }> =
@@ -101,8 +119,16 @@ async function assertOpenAiCompatAuth(provider: ModelProviderInstance): Promise<
   }
 }
 
+async function readOpenAiCompatRows(client: ReturnType<typeof createProviderHttpClient>) {
+  const { data } = await client.get<{
+    data?: Array<{ id?: string; name?: string }>
+    models?: Array<{ id?: string; name?: string }>
+  }>('/models')
+  return Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : []
+}
+
 /**
- * OpenAI 兼容（openai / gemini）：GET /models 全量返回，再按 id 剔除图片生成模型。
+ * OpenAI 兼容（openai / gemini）：读取 GET /models，剔除图片生成模型。
  *
  * 中转网关（NewAPI / one-api 等）会把图片渠道一并列进 /models（实测某网关只返回
  * `gpt-image-*`），这些模型出现在「文本」页签里是误导：勾了拿去对话只会 503 或
@@ -118,23 +144,24 @@ async function listOpenAiCompatModels(
   const isGeminiStyle = resolveCustomApiStyle(provider) === 'gemini'
   const client = createProviderHttpClient(provider)
   try {
-    const { data } = await client.get<{
-      data?: Array<{ id?: string; name?: string }>
-      models?: Array<{ id?: string; name?: string }>
-    }>('/models')
-    const rawList = Array.isArray(data?.data)
-      ? data.data
-      : Array.isArray(data?.models)
-        ? data.models
-        : []
-    const ids = rawList
-      .map((m) => String(m?.id ?? m?.name ?? '').trim())
-      .map((id) => (isGeminiStyle ? id.replace(/^models\//i, '') : id))
-      .filter(Boolean)
-    const rows = ids
-      .filter(isCustomTextModelId)
-      .map((id) => ({ id, name: id, modality: 'text' as const }))
-    return { rows, catalogCount: ids.length }
+    const rawList = isGeminiStyle
+      ? await readGoogleModelRows(client)
+      : await readOpenAiCompatRows(client)
+    const rows: CatalogModel[] = []
+    const seen = isGeminiStyle ? new Set<string>() : undefined
+    let catalogCount = 0
+    for (const model of rawList) {
+      const id = isGeminiStyle
+        ? normalizeGoogleModelId(String(model?.id || model?.name || ''))
+        : String(model?.id ?? model?.name ?? '').trim()
+      if (!id || seen?.has(id)) continue
+      seen?.add(id)
+      catalogCount++
+      if (!isCustomTextModelId(id)) continue
+      if (isGeminiStyle && isGoogleImageCatalogRow(id, model)) continue
+      rows.push({ id, name: id, modality: 'text' })
+    }
+    return { rows, catalogCount }
   } catch (err) {
     const status = axios.isAxiosError(err) ? err.response?.status : undefined
     // 网关不提供 /models（如某些纯 chat 代理）时回退空目录（用户可手填模型 id）
@@ -156,11 +183,14 @@ export const customAdapter: ModelProviderAdapter = {
   },
 
   async fetchCatalog(provider, modality) {
-    // 图片、语音都不从 GET /models 自动识别：官方 OpenAI 的这个接口只给 id，
-    // 不标明是出图还是朗读。图片与语音模型 id 由用户在对应页签手填。
-    if (modality === 'image' || modality === 'audio') return []
-    if (modality !== 'text') return []
     const style = resolveCustomApiStyle(provider)
+    // 自定义 Gemini 只列出端点实际返回的图片模型，不附加 Google 内置目录。
+    if (style === 'gemini' && modality === 'image') {
+      requireBaseUrl(provider)
+      if (!provider.apiKey.trim()) throw fail(PROVIDER_ERRORS.missingApiKey)
+      return fetchGoogleImageCatalog(provider, false)
+    }
+    if (modality !== 'text') return []
     const { rows, catalogCount } =
       style === 'anthropic'
         ? { rows: await listAnthropicModels(provider), catalogCount: -1 }
@@ -168,7 +198,10 @@ export const customAdapter: ModelProviderAdapter = {
     // 目录为空但连接正常：给出可操作提示（手填模型 id）
     if (!rows.length && provider.apiKey.trim()) {
       // 目录非空但全是图片模型：不是「地址 / 密钥不对」，重试也不会变，文案要说清楚
-      if (catalogCount > 0) throw fail(E_CUSTOM_IMAGE_ONLY_CATALOG, { count: catalogCount })
+      if (catalogCount > 0) {
+        if (style === 'gemini') throw fail(E_GEMINI_IMAGE_ONLY_CATALOG)
+        throw fail(E_CUSTOM_IMAGE_ONLY_CATALOG, { count: catalogCount })
+      }
       throw fail(E_CUSTOM_EMPTY_CATALOG)
     }
     return rows
@@ -189,9 +222,18 @@ export const customAdapter: ModelProviderAdapter = {
     modelId: string,
     input: GenerateImageInput
   ): Promise<GenerateImageResult> {
-    if (resolveCustomApiStyle(provider) === 'anthropic') return notSupported('image')
+    const style = resolveCustomApiStyle(provider)
+    if (style === 'anthropic') return notSupported('image')
     requireBaseUrl(provider)
     if (!provider.apiKey.trim()) throw fail(PROVIDER_ERRORS.missingApiKey)
+    if (
+      style === 'gemini' &&
+      isGoogleImageModelId(modelId) &&
+      isGoogleNativeImageModelId(modelId) &&
+      (isOfficialGoogleBaseUrl(provider.baseUrl) || provider.nativeBaseUrl?.trim())
+    ) {
+      return googleAdapter.generateImage(provider, modelId, input)
+    }
     return generateOpenAiCompatibleImage(provider, modelId, input)
   },
 

@@ -30,6 +30,10 @@ import type {
   SessionSkill
 } from '@shared/ipc'
 import { modalityConfig, providerModelDisplayName } from '@shared/modelProvider'
+import { getPiThinkingLevels } from '@shared/piThinking'
+import { sanitizeToolCardText, sanitizeToolCardValue } from '@shared/piToolCard'
+import { type ChatModelChoice, useModelThinking } from '../features/chat/modelThinking'
+import { applyChatToolEvent } from '../features/chat/toolEvent'
 import { detectChatSkillInstallOrSearchIntent } from '@shared/claudeSkill'
 import {
   isAssistantReportingSandboxBlock,
@@ -43,6 +47,7 @@ import {
   formatTimeOfDay24h,
   isUntitledDraftSession,
   normalizeTimeOfDay,
+  reconcileStaleSessionMessages,
   resolveProjectChatScope,
   useChatHistory,
   type ChatAutomationFrequency,
@@ -56,6 +61,7 @@ import { getChatAssetFingerprint } from '../features/media/chatAssetFingerprint'
 import { copyTextToClipboard } from '../utils/copyText'
 import { useProjectStore } from '../stores/project'
 import { useWorkspaceStore } from '../stores/workspace'
+import { useMcpActivitiesStore } from '../stores/mcpActivities'
 import {
   canAcceptChatDropTransfer,
   classifyDroppedExternalMediaFile,
@@ -105,6 +111,9 @@ import ChatChangesCard from './ChatChangesCard.vue'
 import ChatOneSentenceGameCard from './ChatOneSentenceGameCard.vue'
 import ChatAssetPicker from './ChatAssetPicker.vue'
 import ChatCopyIcon from './ChatCopyIcon.vue'
+import ChatModelPicker from './ChatModelPicker.vue'
+import ChatGoalBar from './ChatGoalBar.vue'
+import ChatToolOutput from './ChatToolOutput.vue'
 import {
   completeWishShrineSession,
   reconcileWishShrineRunningSessions,
@@ -222,8 +231,10 @@ const {
   commitContextUsed,
   commitTodos,
   commitGoal,
+  getSessionById,
   getSessionScope,
   updateSessionById,
+  reconcileStaleRunningSessions,
   forkSession
 } = useChatHistory()
 
@@ -315,6 +326,17 @@ const todoDoneCount = computed(
 
 /** 当前会话的自主目标状态（由 dsh goal 工具或 /goal 指令实时推送） */
 const sessionGoal = ref<HarnessGoalView | null>(null)
+const persistentMode = computed(() => activeSession.value?.persistentMode === true)
+
+function setPersistentMode(enabled: boolean): void {
+  if (running.value || mode.value !== 'craft' || !activeId.value) return
+  updateSessionById(activeId.value, (session) => {
+    session.persistentMode = enabled
+  })
+  if (!enabled && sessionGoal.value?.persistent && sessionGoal.value.phase === 'active') {
+    void onControlGoal('pause')
+  }
+}
 const goalDismissed = ref(false)
 
 /** 当前会话的定时提醒列表（由 dsh schedule 插件实时推送） */
@@ -371,6 +393,35 @@ interface MentionAsset {
 const referenced = ref<MentionAsset[]>([])
 const project = useProjectStore()
 const workspaceStore = useWorkspaceStore()
+const mcpActivities = useMcpActivitiesStore()
+
+/** 当前仍在主进程活跃执行中的 MCP 活动卡片 key，避免误收敛独立长耗时生成卡 */
+function getActiveMcpToolKeys(): ReadonlySet<string> {
+  const keys = new Set<string>()
+  for (const act of mcpActivities.activities) {
+    if (act.status === 'running' && act.id) {
+      keys.add(`mcp:${act.id}`)
+    }
+  }
+  return keys
+}
+
+/** 收敛当前打开会话消息列表中残余的「执行中」工具卡与未决定审批卡 */
+function settleActiveMessages(
+  fromIndex = 0,
+  fallbackToolState: 'done' | 'error' = 'error'
+): boolean {
+  const res = reconcileStaleSessionMessages(messages.value, {
+    fromIndex,
+    fallbackToolState,
+    activeToolKeys: getActiveMcpToolKeys()
+  })
+  if (!res.changed) return false
+  messages.value = res.messages
+  commitMessages([...messages.value])
+  scheduleHistoryPersist()
+  return true
+}
 const assetDragOver = ref(false)
 let historyTimer: number | null = null
 
@@ -422,6 +473,22 @@ function loadActiveMessages(): void {
   sessionGoal.value = activeSession.value?.goal ?? null
   goalDismissed.value = false
   const rt = getSessionRuntime(activeId.value)
+  if (
+    Array.isArray(status.value?.runningSessionIds) &&
+    !rt.running &&
+    !rt.preparingTask &&
+    !isSessionRunningInMain(activeId.value)
+  ) {
+    const res = reconcileStaleSessionMessages(messages.value, {
+      fallbackToolState: 'error',
+      activeToolKeys: getActiveMcpToolKeys()
+    })
+    if (res.changed) {
+      messages.value = res.messages
+      commitMessages([...messages.value])
+      scheduleHistoryPersist()
+    }
+  }
   if (rt.unreadDone) {
     rt.unreadDone = false
     rt.justFinished = true
@@ -2381,7 +2448,7 @@ function toolArgs(tm: ChatMsg & { kind: 'tool' }): ToolArgEntry[] {
   const raw = tm.args?.trim()
   if (!raw) return []
   try {
-    const parsed = JSON.parse(raw) as unknown
+    const parsed = JSON.parse(raw, sanitizeToolCardValue) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return [{ key: 'args', value: formatToolArgValue(parsed) }]
     }
@@ -2390,7 +2457,7 @@ function toolArgs(tm: ChatMsg & { kind: 'tool' }): ToolArgEntry[] {
       value: formatToolArgValue(value)
     }))
   } catch {
-    return [{ key: 'args', value: formatToolArgValue(raw) }]
+    return [{ key: 'args', value: formatToolArgValue(sanitizeToolCardText(raw)) }]
   }
 }
 
@@ -2405,8 +2472,8 @@ function toolShortCode(tm: ChatMsg & { kind: 'tool' }): string {
 }
 
 function toolSteps(tm: ChatMsg & { kind: 'tool' }): string[] {
-  if (Array.isArray(tm.steps) && tm.steps.length > 0) return tm.steps
-  return extractMcpToolStepsFromArgs(tm.name, tm.args)
+  const steps = tm.steps?.length ? tm.steps : extractMcpToolStepsFromArgs(tm.name, tm.args)
+  return steps.map(sanitizeToolCardText)
 }
 
 function stepKind(step: string): McpStepKind {
@@ -2469,6 +2536,8 @@ function enqueueSend(
   sourceIndex: number | null = null,
   targetSessionId: string = activeId.value
 ): void {
+  // 从检查点恢复不带新消息。主进程已在执行时不能将空白任务排到下一轮。
+  if (!text.trim()) return
   const queue = targetSessionId ? getSessionRuntime(targetSessionId).sendQueue : sendQueue.value
   queue.push({
     id: ++queueSeq,
@@ -2490,11 +2559,9 @@ function clearSendQueue(): void {
 }
 
 /** 一个可选的文本模型（来自任一已启用且带密钥的 provider 的 text 模态） */
-interface ModelOption {
+interface ModelOption extends ChatModelChoice {
   providerId: string
   id: string
-  label: string
-  providerLabel: string
   /** 模型上下文窗口大小（token 数）；缺省时不显示上下文用量指示 */
   contextLength?: number
 }
@@ -2529,6 +2596,8 @@ async function loadModels(): Promise<void> {
         options.push({
           providerId: p.id,
           id,
+          key: modelKey(p.id, id),
+          levels: getPiThinkingLevels(id, catalog[id]?.capabilities, p.providerKind),
           // 目录只返回 id 的 provider（如 DeepSeek）用内置展示名兜底
           label: catalog[id]?.name?.trim() || providerModelDisplayName(p.providerKind, id),
           providerLabel: p.label || p.providerKind,
@@ -2577,10 +2646,7 @@ const currentModel = computed<ModelOption | undefined>(() => {
 /** 模型选择下拉的开合状态 */
 const modelOpen = ref(false)
 const modelDropdownRef = ref<HTMLElement | null>(null)
-function selectModel(key: string): void {
-  selectedKey.value = key
-  modelOpen.value = false
-}
+const { level: thinkingLevel, selectLevel } = useModelThinking(currentModel)
 /** 会话选择下拉的开合状态 */
 const sessionOpen = ref(false)
 const sessionDropdownRef = ref<HTMLElement | null>(null)
@@ -2936,6 +3002,9 @@ async function refreshStatus(): Promise<void> {
           rt.running = false
         }
       }
+      if (preparingTask && activeId.value && !preparingIds.includes(activeId.value)) {
+        preparingIds.push(activeId.value)
+      }
       reconcileWishShrineRunningSessions([...runningSet], preparingIds)
       const keepWeatherKeys = new Set(
         [...runningSet, ...preparingIds].map((sid) => weatherSourceForSession(sid))
@@ -2946,6 +3015,20 @@ async function refreshStatus(): Promise<void> {
           notifyWeatherTaskComplete(key)
         }
       }
+      // 重启/切工程/主进程空闲对账：收敛所有非运行中会话遗留的「执行中」工具卡与未决定审批卡
+      const keepRunningIds = new Set<string>([...runningSet, ...preparingIds])
+      const activeToolKeys = getActiveMcpToolKeys()
+      if (activeId.value && !keepRunningIds.has(activeId.value)) {
+        if (settleActiveMessages(0, 'error')) {
+          getSessionRuntime(activeId.value).waitingInput = hasUnansweredPromptOrApproval(
+            messages.value
+          )
+        }
+      }
+      reconcileStaleRunningSessions(keepRunningIds, {
+        fallbackToolState: 'error',
+        activeToolKeys
+      })
     }
     const activeRt = getSessionRuntime(activeId.value)
     if (
@@ -3014,40 +3097,8 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
           preferLightning: /graph_|canvas_|node_|cook|gen|split|render/i.test(event.name)
         })
       }
-      const key = event.parentId
-        ? `tool:${event.parentId}/${event.id ?? event.name}`
-        : `tool:${event.id ?? event.name}`
       updateSessionById(targetSid, (session) => {
-        const list = session.messages
-        let prev: (ChatMsg & { kind: 'tool' }) | undefined
-        for (let i = list.length - 1; i >= rt.sessionStart; i--) {
-          const m = list[i]
-          if (m?.kind === 'tool' && m.key === key) {
-            prev = m
-            break
-          }
-        }
-        if (prev) {
-          prev.state = event.state
-          if (event.detail !== undefined) prev.detail = event.detail
-          if (event.steps?.length) prev.steps = event.steps
-          if (event.args !== undefined) prev.args = event.args
-        } else {
-          const fallbackSteps = event.steps?.length
-            ? event.steps
-            : extractMcpToolStepsFromArgs(event.name, event.args)
-          list.push({
-            kind: 'tool',
-            key,
-            name: event.name,
-            ...(event.id ? { id: event.id } : {}),
-            ...(event.parentId ? { parentId: event.parentId } : {}),
-            state: event.state,
-            ...(event.detail !== undefined ? { detail: event.detail } : {}),
-            ...(fallbackSteps.length ? { steps: fallbackSteps } : {}),
-            ...(event.args !== undefined ? { args: event.args } : {})
-          })
-        }
+        applyChatToolEvent(session.messages, rt.sessionStart, event)
       })
       if (event.name === 'skill') markSkillLoaded(event.detail)
       if (event.state === 'done' && /skill_(install|uninstall)$/i.test(event.name)) {
@@ -3165,6 +3216,14 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
       }
       rt.unreadDone = true
       updateSessionById(targetSid, (session) => {
+        const reconciled = reconcileStaleSessionMessages(session.messages, {
+          fromIndex: rt.sessionStart,
+          fallbackToolState: 'done',
+          activeToolKeys: getActiveMcpToolKeys()
+        })
+        if (reconciled.changed) {
+          session.messages = reconciled.messages
+        }
         for (const msg of session.messages) {
           if (msg.kind === 'approval' && (msg.decision === null || msg.decision === undefined)) {
             msg.expired = true
@@ -3187,6 +3246,14 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
       rt.unreadDone = true
       const errMsg = (event.message ?? '').trim()
       updateSessionById(targetSid, (session) => {
+        const reconciled = reconcileStaleSessionMessages(session.messages, {
+          fromIndex: rt.sessionStart,
+          fallbackToolState: 'error',
+          activeToolKeys: getActiveMcpToolKeys()
+        })
+        if (reconciled.changed) {
+          session.messages = reconciled.messages
+        }
         for (const msg of session.messages) {
           if (msg.kind === 'approval' && (msg.decision === null || msg.decision === undefined)) {
             msg.expired = true
@@ -3250,36 +3317,8 @@ function onHarnessEvent(event: HarnessEvent): void {
           preferLightning: /graph_|canvas_|node_|cook|gen|split|render/i.test(event.name)
         })
       }
-      // pi-agent 等 harness 工具卡：同一会话内按 key 去重（优先 callId 实例，无则按名字回退），
-      // 状态变更时原地更新，不要保留一张"执行中"的同时再新增一张"完成"
-      // 子代理的 callId 只在它自己的会话内唯一，挂上父卡片 id 才能与主代理的卡片区分
-      const key = event.parentId
-        ? `tool:${event.parentId}/${event.id ?? event.name}`
-        : `tool:${event.id ?? event.name}`
-      const prev = findToolByKey(key)
-      if (prev) {
-        prev.state = event.state
-        // 摘要在 done 事件里可能缺省，仅在携带时覆盖，避免清掉 start 已记的详情
-        if (event.detail !== undefined) prev.detail = event.detail
-        if (event.steps?.length) prev.steps = event.steps
-        // 详细参数只在 start 事件下发，保留不覆盖
-        if (event.args !== undefined) prev.args = event.args
-      } else {
-        const fallbackSteps = event.steps?.length
-          ? event.steps
-          : extractMcpToolStepsFromArgs(event.name, event.args)
-        messages.value.push({
-          kind: 'tool',
-          key,
-          name: event.name,
-          ...(event.id ? { id: event.id } : {}),
-          ...(event.parentId ? { parentId: event.parentId } : {}),
-          state: event.state,
-          ...(event.detail !== undefined ? { detail: event.detail } : {}),
-          ...(fallbackSteps.length ? { steps: fallbackSteps } : {}),
-          ...(event.args !== undefined ? { args: event.args } : {})
-        })
-      }
+      applyChatToolEvent(messages.value, sessionStart, event)
+      if (event.state !== 'start') scheduleHistoryPersist()
       // 技能命中依据：skill 工具调用时在技能调试视图中标记「已加载」
       if (event.name === 'skill') markSkillLoaded(event.detail)
       if (event.state === 'done' && /skill_(install|uninstall)$/i.test(event.name)) {
@@ -3310,6 +3349,10 @@ function onHarnessEvent(event: HarnessEvent): void {
       sessionGoal.value = event.goal
       if (event.goal?.phase === 'active') {
         goalDismissed.value = false
+      }
+      if (event.goal?.persistent) {
+        commitGoal(event.goal)
+        persistHistory()
       }
       scheduleHistoryPersist()
       break
@@ -3395,7 +3438,8 @@ function onHarnessEvent(event: HarnessEvent): void {
       }
       void refreshStatus()
       checkRecentAssistantSandboxBlock()
-      // 本轮结束：未决定的审批请求已随主进程丢弃，卡片标记失效（未放行）
+      // 本轮结束：未决定的审批请求已随主进程丢弃，卡片标记失效（未放行）；兜底收敛本轮残余「执行中」工具卡
+      settleActiveMessages(sessionStart, 'done')
       expirePendingApprovals()
       rt.waitingInput = hasUnansweredPromptOrApproval(messages.value)
       // 运行结束：采集本轮 git 变更（有改动才追加预览卡）
@@ -3417,6 +3461,7 @@ function onHarnessEvent(event: HarnessEvent): void {
         endSessionCanvasEffects(targetSid || activeId.value, 'error')
       }
       void refreshStatus()
+      settleActiveMessages(sessionStart, 'error')
       expirePendingApprovals()
       rt.waitingInput = hasUnansweredPromptOrApproval(messages.value)
       const errMsg = (event.message ?? '').trim()
@@ -3438,27 +3483,68 @@ function onHarnessEvent(event: HarnessEvent): void {
   }
 }
 
-/** 控制当前会话的自主目标状态（暂停 / 恢复 / 结束） */
-async function onControlGoal(action: 'pause' | 'resume' | 'complete'): Promise<void> {
-  if (typeof window.studio?.controlHarnessGoal === 'function') {
-    await window.studio
-      .controlHarnessGoal({
-        action,
-        ...(activeId.value ? { sessionId: activeId.value } : {})
-      })
-      .catch(() => undefined)
-  }
-  if (sessionGoal.value) {
-    if (action === 'pause') {
-      sessionGoal.value = { ...sessionGoal.value, activation: 'paused' }
-    } else if (action === 'resume') {
-      sessionGoal.value = { ...sessionGoal.value, phase: 'active', activation: 'armed' }
-    } else if (action === 'complete') {
-      sessionGoal.value = { ...sessionGoal.value, phase: 'completed', activation: 'paused' }
+/** 控制动作绑定到当前目标 ID，切换会话后不会把返回值写入另一条对话。 */
+async function onControlGoal(action: 'pause' | 'resume' | 'complete' | 'end'): Promise<void> {
+  const sid = activeId.value
+  const goal = sessionGoal.value
+  if (!goal || !sid) return
+  if (goal.persistent && action === 'resume' && goal.id) {
+    if (mode.value !== 'craft') {
+      pushStatus(t('studio.chat.persistentCraftOnly'), 'warn')
+      return
     }
-    scheduleHistoryPersist()
+    if (running.value) return
+    setPersistentMode(true)
+    await runTask('', { sessionId: sid, resume: { id: goal.id, reason: 'manual' } })
+    return
+  }
+  try {
+    const result = await window.studio.controlHarnessGoal({
+      sessionId: sid,
+      goalId: goal.id,
+      action
+    })
+    if (!result.ok) throw new Error(result.error || t('studio.chat.persistentResumeFailed'))
+    if (activeId.value !== sid || sessionGoal.value?.id !== goal.id) return
+    sessionGoal.value = result.goal ?? null
+    commitGoal(sessionGoal.value)
+    persistHistory()
+  } catch (error) {
+    if (activeId.value === sid)
+      pushStatus(error instanceof Error ? error.message : String(error), 'error')
   }
 }
+
+/** 只在打开原工程后核对显式启用了持续模式的会话。主进程保存的目标状态优先于 UI 的历史副本。 */
+let subscribed = false
+let restoreGeneration = 0
+async function restorePersistentGoals(): Promise<void> {
+  const generation = ++restoreGeneration
+  if (!subscribed || !ready.value) return
+  const scope = activeChatScope.value
+  const candidates = sessions.value.filter((session) => session.persistentMode)
+  for (const { id } of candidates) {
+    if (generation !== restoreGeneration || activeChatScope.value !== scope) return
+    const rt = getSessionRuntime(id)
+    if (rt.running || rt.preparingTask || isSessionRunningInMain(id)) continue
+    try {
+      const result = await window.studio.controlHarnessGoal({ sessionId: id, action: 'status' })
+      if (generation !== restoreGeneration || activeChatScope.value !== scope) return
+      if (!result.ok || rt.running || rt.preparingTask || !getSessionById(id)?.persistentMode)
+        continue
+      const goal = result.goal
+      if (!goal?.persistent || !goal.id) continue
+      if (activeId.value === id) sessionGoal.value = goal
+      commitGoal(goal, id)
+      persistHistory()
+      if (goal.phase !== 'active' || goal.activation !== 'armed' || mode.value !== 'craft') continue
+      await runTask('', { sessionId: id, resume: { id: goal.id, reason: 'auto' } })
+    } catch {
+      if (activeId.value === id) pushStatus(t('studio.chat.persistentResumeFailed'), 'warn')
+    }
+  }
+}
+watch([activeChatScope, ready], () => void restorePersistentGoals(), { flush: 'post' })
 
 /** 取消会话定时提醒 */
 async function onCancelSchedule(scheduleId: string): Promise<void> {
@@ -3704,6 +3790,13 @@ function onRunAutomationItemNow(item: ChatAutomationItem): void {
 }
 
 function checkDueAutomations(): void {
+  // 启动时 MCP 可能晚于聊天面板就绪。仅在待恢复的工程中重新检查。
+  if (
+    !ready.value &&
+    sessions.value.some((s) => s.persistentMode && s.goal?.persistent && s.goal.phase === 'active')
+  ) {
+    void refreshStatus()
+  }
   if (running.value) return
   const now = Date.now()
   const due = chatAutomations.value.find((item) => item.enabled && now >= item.nextRunAt)
@@ -3760,6 +3853,10 @@ async function onRewindAtMessage(msgIndex: number, fork: boolean): Promise<void>
     pushStatus(t('studio.chat.forkSuccess'), 'waiting')
   } else {
     messages.value = slicedMessages
+    if (sessionGoal.value?.persistent) {
+      sessionGoal.value = null
+      commitGoal(null)
+    }
     commitMessages([...messages.value])
     persistHistory()
     pushStatus(t('studio.chat.rewindSuccess'), 'waiting')
@@ -4988,7 +5085,11 @@ async function preprocessChatOnlineSkillIntent(
  */
 async function runTask(
   text: string,
-  options: { sourceIndex?: number; sessionId?: string } = {}
+  options: {
+    sourceIndex?: number
+    sessionId?: string
+    resume?: { id: string; reason: 'manual' | 'auto' }
+  } = {}
 ): Promise<void> {
   const targetSessionId = (options.sessionId ?? activeSession.value?.id ?? activeId.value).trim()
   const rt = getSessionRuntime(targetSessionId)
@@ -5036,6 +5137,20 @@ async function runTask(
       return
     }
     const task = text
+    if (options.resume) {
+      const session = getSessionById(targetSessionId)
+      if (
+        mode.value !== 'craft' ||
+        !session?.persistentMode ||
+        session.goal?.id !== options.resume.id ||
+        getSessionScope(targetSessionId) !== activeChatScope.value
+      ) {
+        rt.running = false
+        return
+      }
+      rt.mode = 'craft'
+      rt.workspace = workspace.value
+    }
     const slashSkillMatch = /^\/([a-zA-Z0-9._-]+)(?:\s|$)/.exec(task.trim())
     if (slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
     rt.pendingReasoning = ''
@@ -5049,7 +5164,10 @@ async function runTask(
       roundStartAt = rt.roundStartAt
       sessionStart = messages.value.length
       rt.sessionStart = sessionStart
-      messages.value.push({ kind: 'user', text: task })
+      if (options.resume) {
+        const last = messages.value.at(-1)
+        if (last?.kind === 'assistant') last.final = true
+      } else messages.value.push({ kind: 'user', text: task })
       scrollToBottom()
       // 发送即落盘，避免依赖防抖窗口导致会话丢失
       commitMessages([...messages.value], targetSessionId)
@@ -5071,11 +5189,18 @@ async function runTask(
       }
       updateSessionById(targetSessionId, (session) => {
         rt.sessionStart = session.messages.length
-        session.messages.push({ kind: 'user', text: task })
+        if (options.resume) {
+          const last = session.messages.at(-1)
+          if (last?.kind === 'assistant') last.final = true
+        } else session.messages.push({ kind: 'user', text: task })
       })
     }
-    beginSessionCanvasEffects(targetSessionId, task)
-    taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
+    beginSessionCanvasEffects(
+      targetSessionId,
+      task || getSessionById(targetSessionId)?.goal?.objective
+    )
+    if (!options.resume)
+      taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
   } finally {
     if (rt.clientAbortSeq === myAbortSeq) {
       rt.preparingTask = false
@@ -5103,7 +5228,7 @@ async function runTask(
       ? 'workspace-write'
       : 'danger-full-access'
   resolvingCanvasContextSessionId = targetSessionId
-  const canvasContext = buildActiveCanvasContext()
+  const canvasContext = options.resume ? undefined : buildActiveCanvasContext()
   resolvingCanvasContextSessionId = ''
   let result: { started: boolean; message?: string }
   try {
@@ -5112,6 +5237,13 @@ async function runTask(
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
       model: modelId.trim() || undefined,
+      ...(effectiveMode === 'craft' && getSessionById(targetSessionId)?.persistentMode
+        ? { persistentMode: true }
+        : {}),
+      ...(options.resume
+        ? { persistentResume: options.resume.reason, persistentGoalId: options.resume.id }
+        : {}),
+      ...(thinkingLevel.value !== 'auto' ? { thinkingLevel: thinkingLevel.value } : {}),
       ...(providerId ? { providerId } : {}),
       ...(effectiveWorkspace ? { workspace: effectiveWorkspace } : {}),
       // 当前会话的 agent 模式：main 进程按槽位隔离 craft/ask/plan 的权限与 system-prompt
@@ -5148,7 +5280,7 @@ async function runTask(
       return
     }
     const failMsg = result.message ?? 'failed to start'
-    pushStatus(failMsg, 'error')
+    if (isForeground()) pushStatus(failMsg, 'error')
     if (isForeground()) {
       appendStatusNotice(failMsg)
     }
@@ -5159,6 +5291,8 @@ async function runTask(
   }
   if (rt.running) {
     markSessionStartedInStatus(targetSessionId)
+    if (options.resume && isForeground())
+      pushStatus(t('studio.chat.persistentProgressRestored'), 'waiting')
   }
 }
 
@@ -5623,6 +5757,8 @@ onMounted(async () => {
   document.addEventListener('keydown', onModeOutside)
   document.addEventListener('contextmenu', onDocumentContextMenu)
   await loadModels()
+  subscribed = true
+  void restorePersistentGoals()
   automationTimer = window.setInterval(checkDueAutomations, 15_000)
   // 闲时预热常驻 dsh：就绪后首条消息跳过 Cordis/MCP 冷启动
   if (typeof window.studio?.prewarmHarness === 'function') {
@@ -5635,6 +5771,8 @@ onActivated(() => {
 })
 
 onBeforeUnmount(() => {
+  subscribed = false
+  restoreGeneration++
   stopEvent?.()
   stopActivity?.()
   stopAskUser?.()
@@ -6524,64 +6662,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 自主目标状态条（dsh goal 工具或 /goal 激活时呈现，支持暂停 / 恢复 / 结束） -->
-      <div
+      <ChatGoalBar
         v-if="sessionGoal && !goalDismissed"
         class="harness-goal-bar"
-        :class="[sessionGoal.phase, sessionGoal.activation]"
-      >
-        <div class="goal-bar-main">
-          <span class="goal-badge">
-            {{
-              sessionGoal.phase === 'completed'
-                ? t('studio.chat.goalCompleted')
-                : sessionGoal.activation === 'paused'
-                  ? t('studio.chat.goalPaused')
-                  : t('studio.chat.goalActive')
-            }}
-          </span>
-          <span class="goal-objective" :title="sessionGoal.objective">
-            {{ sessionGoal.objective }}
-          </span>
-          <span v-if="(sessionGoal.roundsSinceUser ?? 0) > 0" class="goal-rounds">
-            {{ t('studio.chat.goalRound', { round: sessionGoal.roundsSinceUser ?? 0 }) }}
-          </span>
-        </div>
-        <div class="goal-bar-actions">
-          <button
-            v-if="sessionGoal.phase === 'active' && sessionGoal.activation === 'armed'"
-            type="button"
-            class="goal-btn"
-            @click="onControlGoal('pause')"
-          >
-            {{ t('studio.chat.goalPause') }}
-          </button>
-          <button
-            v-if="sessionGoal.phase === 'active' && sessionGoal.activation === 'paused'"
-            type="button"
-            class="goal-btn primary"
-            @click="onControlGoal('resume')"
-          >
-            {{ t('studio.chat.goalResume') }}
-          </button>
-          <button
-            v-if="sessionGoal.phase === 'active'"
-            type="button"
-            class="goal-btn"
-            @click="onControlGoal('complete')"
-          >
-            {{ t('studio.chat.goalComplete') }}
-          </button>
-          <button
-            v-if="sessionGoal.phase === 'completed'"
-            type="button"
-            class="goal-btn icon"
-            @click="goalDismissed = true"
-          >
-            ×
-          </button>
-        </div>
-      </div>
+        :goal="sessionGoal"
+        :running="running"
+        @control="onControlGoal"
+        @dismiss="goalDismissed = true"
+      />
 
       <!-- Todo 进度看板（dsh todo_write 工具实时驱动，可折叠） -->
       <div v-if="sessionTodos.length" class="harness-todo-board">
@@ -6904,19 +6992,19 @@ onBeforeUnmount(() => {
                   <div class="bubble-text" v-chat-img v-html="renderInlineChatRefs(msg.text)" />
                 </div>
               </div>
-              <!-- 任务清单：跟随任务消息内嵌展示（agent 风格），默认展开以直接呈现 MCP 操作 -->
-              <details v-if="taskToolsAt(i).length" class="task-list-card" open>
+              <!-- 具体输出按时间顺序展示，任务清单按需展开查看参数和子代理。 -->
+              <details v-if="taskToolsAt(i).length" class="task-list-card">
                 <summary class="task-list-title">
                   {{ t('studio.chat.taskList') }}
                   <span class="task-list-summary">{{ taskToolsSummary(i) }}</span>
                 </summary>
                 <ul class="task-list">
                   <li
-                    v-for="tm in taskToolsAt(i)"
-                    :key="tm.key"
+                    v-for="(tm, taskIndex) in taskToolsAt(i)"
+                    :key="`${taskIndex}:${tm.key}`"
                     class="task-item"
                     :class="tm.state"
-                    :title="tm.detail"
+                    :title="tm.detail && sanitizeToolCardText(tm.detail)"
                   >
                     <span class="task-dot" />
                     <span class="task-name">{{ toolDisplayName(tm) }}</span>
@@ -6950,7 +7038,9 @@ onBeforeUnmount(() => {
                       :open="tm.state === 'start'"
                     >
                       <summary class="task-params-summary">
-                        {{ tm.detail || t('studio.chat.toolParams') }}
+                        {{
+                          tm.detail ? sanitizeToolCardText(tm.detail) : t('studio.chat.toolParams')
+                        }}
                       </summary>
                       <div v-if="toolArgs(tm).length" class="task-param-list">
                         <span
@@ -6963,8 +7053,12 @@ onBeforeUnmount(() => {
                           <span class="task-param-value">{{ p.value }}</span>
                         </span>
                       </div>
-                      <div v-else-if="tm.detail" class="task-detail" :title="tm.detail">
-                        {{ tm.detail }}
+                      <div
+                        v-else-if="tm.detail"
+                        class="task-detail"
+                        :title="sanitizeToolCardText(tm.detail)"
+                      >
+                        {{ sanitizeToolCardText(tm.detail) }}
                       </div>
                     </details>
                     <!-- 旧会话数据无独立资产卡时回退到卡内预览；新数据一律走对话末尾的独立预览卡 -->
@@ -6988,15 +7082,11 @@ onBeforeUnmount(() => {
                       </summary>
                       <ul class="subagent-tool-list">
                         <li
-                          v-for="ct in subagentToolsOf(i, tm)"
-                          :key="ct.key"
+                          v-for="(ct, childIndex) in subagentToolsOf(i, tm)"
+                          :key="`${childIndex}:${ct.key}`"
                           class="subagent-tool"
-                          :class="ct.state"
-                          :title="ct.detail"
                         >
-                          <span class="task-dot" />
-                          <span class="task-name">{{ ct.name }}</span>
-                          <span v-if="ct.detail" class="subagent-tool-detail">{{ ct.detail }}</span>
+                          <ChatToolOutput :tool="ct" />
                         </li>
                       </ul>
                     </details>
@@ -7375,23 +7465,7 @@ onBeforeUnmount(() => {
               v-else-if="msg.kind === 'tool' && isInlineStreamTool(msg)"
               class="msg-row tool-stream-row"
             >
-              <div class="tool-stream-card" :class="msg.state">
-                <div class="tool-stream-head">
-                  <span class="task-dot" />
-                  <span class="tool-stream-title">{{ toolDisplayName(msg) }}</span>
-                  <span v-if="toolShortCode(msg)" class="task-code-badge">{{
-                    toolShortCode(msg)
-                  }}</span>
-                  <span class="tool-stream-state">
-                    {{
-                      msg.state === 'start'
-                        ? t('studio.chat.toolRunning')
-                        : msg.state === 'done'
-                          ? t('studio.chat.toolDone')
-                          : t('studio.chat.toolFailed')
-                    }}
-                  </span>
-                </div>
+              <ChatToolOutput :tool="msg">
                 <ul v-if="toolSteps(msg).length" class="tool-stream-steps">
                   <li
                     v-for="(step, sIdx) in toolSteps(msg)"
@@ -7403,10 +7477,7 @@ onBeforeUnmount(() => {
                     <span class="tool-step-text">{{ step }}</span>
                   </li>
                 </ul>
-                <div v-else-if="msg.detail" class="tool-stream-detail">
-                  {{ msg.detail }}
-                </div>
-              </div>
+              </ChatToolOutput>
             </div>
           </template>
           <div v-if="running" class="msg-status running">
@@ -8211,69 +8282,20 @@ onBeforeUnmount(() => {
               <path d="M3 13 H13" />
             </svg>
           </button>
-          <div class="model-select-wrap">
-            <span class="model-label">{{ t('studio.chat.model') }}</span>
-            <div
-              ref="modelDropdownRef"
-              class="model-dropdown"
-              :class="{ open: modelOpen }"
-              :title="currentModel ? `${currentModel.providerLabel} · ${currentModel.label}` : ''"
-            >
-              <button
-                type="button"
-                class="model-trigger"
-                :disabled="running || !modelOptions.length"
-                @click.stop="modelOpen = !modelOpen"
-                @focus="loadModels"
-              >
-                <span class="model-trigger-label">
-                  {{
-                    currentModel
-                      ? `${currentModel.providerLabel} · ${currentModel.label}`
-                      : t('studio.chat.noModel')
-                  }}
-                </span>
-                <svg
-                  class="model-chevron"
-                  :class="{ rotated: modelOpen }"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
-              <ul v-show="modelOpen" class="model-menu">
-                <li v-for="m in modelOptions" :key="modelKey(m.providerId, m.id)">
-                  <button
-                    type="button"
-                    class="model-item"
-                    :class="{ active: selectedKey === modelKey(m.providerId, m.id) }"
-                    @click.stop="selectModel(modelKey(m.providerId, m.id))"
-                  >
-                    <span class="model-item-label">{{ m.providerLabel }} · {{ m.label }}</span>
-                    <svg
-                      v-if="selectedKey === modelKey(m.providerId, m.id)"
-                      class="model-check"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2.5"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M20 6 9 17l-5-5" />
-                    </svg>
-                  </button>
-                </li>
-              </ul>
-            </div>
-            <span v-if="!modelOptions.length" class="model-empty">{{
-              t('studio.chat.noModel')
-            }}</span>
+          <div ref="modelDropdownRef" class="model-select-wrap">
+            <ChatModelPicker
+              v-model:open="modelOpen"
+              :options="modelOptions"
+              :current="currentModel"
+              :level="thinkingLevel"
+              :persistent="persistentMode"
+              :can-persist="mode === 'craft'"
+              :disabled="running"
+              @persistent="setPersistentMode"
+              @refresh="loadModels"
+              @select="selectedKey = $event"
+              @effort="selectLevel"
+            />
           </div>
           <button
             v-if="running"
@@ -9917,42 +9939,6 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
 }
 
-.subagent-tool .task-dot {
-  width: 6px;
-  height: 6px;
-}
-
-.subagent-tool.start .task-dot {
-  background: var(--accent);
-  animation: task-pulse 1.2s ease-in-out infinite;
-}
-
-.subagent-tool.done .task-dot {
-  background: var(--success);
-}
-
-.subagent-tool.error .task-dot {
-  background: var(--danger);
-}
-
-.subagent-tool .task-name {
-  flex: 0 0 auto;
-}
-
-.subagent-tool-detail {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.8;
-}
-
-/* 任务清单内的资产预览更紧凑 */
-.task-list .chat-asset-preview .chat-asset-media {
-  max-height: 180px;
-}
-
 .task-code-badge {
   flex-shrink: 0;
   padding: 1px 5px;
@@ -10028,59 +10014,8 @@ onBeforeUnmount(() => {
   justify-content: flex-start;
 }
 
-.tool-stream-card {
-  width: 100%;
-  min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elevated);
-  font-size: 12px;
-}
-
-.tool-stream-card.start .task-dot {
-  background: var(--accent);
-  animation: task-pulse 1.2s ease-in-out infinite;
-}
-
-.tool-stream-card.done .task-dot {
-  background: var(--success);
-}
-
-.tool-stream-card.error .task-dot {
-  background: var(--danger);
-}
-
-.tool-stream-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.tool-stream-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tool-stream-state {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.tool-stream-detail {
-  margin-top: 4px;
-  padding-left: 14px;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--text-muted);
-  word-break: break-word;
+.tool-stream-row + .tool-stream-row {
+  margin-top: -5px;
 }
 
 .chat-messages-wrap {
@@ -11746,6 +11681,7 @@ onBeforeUnmount(() => {
 }
 
 .chat-actions {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -11754,138 +11690,10 @@ onBeforeUnmount(() => {
 }
 
 .model-select-wrap {
-  flex: 1 1 120px;
-  min-width: 110px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  flex: 1 1 128px;
+  min-width: 114px;
   font-size: 12px;
   color: var(--text-muted);
-}
-
-.model-select-wrap .model-label {
-  flex: none;
-}
-
-.model-dropdown {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-}
-
-.model-trigger {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding: 3px 6px;
-  background: var(--bg-input);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.model-trigger:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.model-trigger-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.model-chevron {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  color: var(--text-muted);
-  transition: transform 0.18s ease;
-}
-
-.model-chevron.rotated {
-  transform: rotate(180deg);
-}
-
-.model-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  left: 0;
-  z-index: 30;
-  min-width: 200px;
-  max-height: 280px;
-  overflow-y: auto;
-  margin: 0;
-  padding: 4px;
-  list-style: none;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-}
-
-.model-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 9px;
-  background: transparent;
-  color: var(--text-muted);
-  border: none;
-  border-radius: 7px;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.3;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background 0.12s ease,
-    color 0.12s ease;
-}
-
-.model-item:hover {
-  background: var(--bg-elevated);
-  color: var(--text);
-}
-
-.model-item.active {
-  background: var(--bg-elevated);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.model-item-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.model-check {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  color: var(--accent);
-}
-
-.model-select-wrap .model-empty {
-  flex: none;
-  font-size: 11px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .btn {
@@ -11987,86 +11795,6 @@ onBeforeUnmount(() => {
   to {
     transform: rotate(360deg);
   }
-}
-
-/* 自主目标状态条（Goal Bar） */
-.harness-goal-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-panel));
-  font-size: 12px;
-}
-
-.harness-goal-bar.completed {
-  background: color-mix(in srgb, var(--success) 10%, var(--bg-panel));
-}
-
-.harness-goal-bar.paused {
-  background: color-mix(in srgb, var(--warning, #eab308) 10%, var(--bg-panel));
-}
-
-.goal-bar-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.goal-badge {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--accent-25);
-  color: var(--accent-fg);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.goal-objective {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-}
-
-.goal-rounds {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.goal-bar-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-
-.goal-btn {
-  padding: 2px 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-input);
-  color: var(--text);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.goal-btn:hover {
-  border-color: var(--accent);
-}
-
-.goal-btn.primary {
-  border-color: var(--accent);
-  background: var(--accent-20);
-  color: var(--accent-fg);
 }
 
 /* Todo 进度看板 */

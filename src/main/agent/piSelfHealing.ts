@@ -1,5 +1,7 @@
-import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core'
+import { createHash } from 'node:crypto'
+import type { Agent, AgentMessage, AgentTurnDecision } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, ImageContent, ToolResultMessage } from '@earendil-works/pi-ai'
+import { defErrSimple, formatBi } from '@shared/errors/appError'
 import type { ChatMode, HarnessGoalView, HarnessTodoItem } from '@shared/ipc'
 import {
   doesOpenAiModelSupportReasoningNone,
@@ -12,6 +14,7 @@ import {
   isPiTransientUpstreamError,
   isPiUnsupportedImageError
 } from './piModelResolver'
+import { buildPersistentContinuationPrompt, isActivePersistentGoal } from './piPersistentMode'
 import { compactPiContextMessages } from './piSessionStore'
 
 export const DEFAULT_MAX_LENGTH_CONTINUATIONS = 5
@@ -43,6 +46,80 @@ function looksLikeExplicitUserQuestionOrHardBlocker(text: string): boolean {
   )
 }
 
+const persistentBlocks = {
+  input: defErrSimple(
+    'pi.goal.input',
+    '需要你的补充或确认，回复后可继续。',
+    'Reply with the requested information or confirmation to resume.'
+  ),
+  permission: defErrSimple(
+    'pi.goal.permission',
+    '操作未获批准，请确认权限后继续。',
+    'The action was not approved. Check permissions before resuming.'
+  ),
+  stalled: defErrSimple(
+    'pi.goal.stalled',
+    '连续多轮未取得新进展，请检查后继续。',
+    'No new progress over several turns. Review the task before resuming.'
+  ),
+  length: defErrSimple(
+    'pi.goal.length',
+    '输出连续被截断，请压缩上下文或调整任务后继续。',
+    'Repeated output truncation. Compact the context or adjust the task before resuming.'
+  )
+}
+
+function unresolvedInteraction(results: ToolResultMessage[], marked: boolean) {
+  for (const result of results) {
+    if (result.toolName === 'ask_user' || result.toolName === 'ask_user_question') {
+      const details = result.details
+      if (
+        result.isError ||
+        (details &&
+          typeof details === 'object' &&
+          (('cancelled' in details && details.cancelled) ||
+            ('answer' in details && details.answer === null) ||
+            ('answered' in details && details.answered === false)))
+      ) {
+        return 'input'
+      }
+    }
+    if (
+      result.isError &&
+      result.content.some(
+        (part) =>
+          part.type === 'text' &&
+          /用户已拒绝本次权限请求|权限审批已取消|approval (?:denied|rejected|cancelled)/i.test(
+            part.text
+          )
+      )
+    ) {
+      return 'permission'
+    }
+  }
+  // ask_user 在工具启动时就会标记交互，得到有效回答后应让 SDK 正常消费工具结果。
+  if (marked && !results.some((result) => !result.isError)) return 'permission'
+  return undefined
+}
+
+/** 忽略每次请求生成的新调用 ID 和时间戳，识别反复执行相同操作但结果不变的情况。 */
+function toolProgressKey(
+  message: AssistantMessage,
+  results: ToolResultMessage[]
+): string | undefined {
+  const hash = createHash('sha256')
+  let hasProgress = false
+  for (const result of results) {
+    if (result.isError || result.toolName === 'goal_manage') continue
+    const call = message.content.find((b) => b.type === 'toolCall' && b.id === result.toolCallId)
+    hash.update(result.toolName)
+    if (call?.type === 'toolCall') hash.update(JSON.stringify(call.arguments))
+    for (const block of result.content) hash.update(block.type === 'text' ? block.text : block.data)
+    hasProgress = true
+  }
+  return hasProgress ? hash.digest('hex') : undefined
+}
+
 export interface PiFinishTurnControllerOptions {
   getAgent: () => Agent | null
   getMode: () => ChatMode
@@ -63,7 +140,7 @@ export interface PiFinishTurnController {
   finishTurn: (turn: {
     message: AssistantMessage
     toolResults: ToolResultMessage[]
-  }) => { action: 'continue' } | undefined
+  }) => AgentTurnDecision | undefined
 }
 
 /**
@@ -85,6 +162,28 @@ export function createPiFinishTurnController(
   let todosActivated = Boolean(opts.initialTodosActivated)
   let blockedInCurrentTurn = false
   let forceCompactNextTurn = false
+  let stalledTurns = 0
+  const recentProgress: string[] = []
+  let trackingPersistent = opts.getGoal?.()?.persistent === true
+
+  function blockGoal(
+    goal: HarnessGoalView,
+    reason: keyof typeof persistentBlocks
+  ): AgentTurnDecision {
+    const entry = persistentBlocks[reason]
+    const blocked: HarnessGoalView = {
+      ...goal,
+      phase: 'blocked',
+      activation: 'paused',
+      blockedReason: { code: entry.code, message: formatBi(entry) }
+    }
+    opts.setGoal?.(blocked)
+    opts.onGoalUpdated?.(blocked)
+    stalledTurns = 0
+    lengthContinuationCount = 0
+    recentProgress.length = 0
+    return { action: 'end' }
+  }
 
   return {
     markTodosActivated() {
@@ -103,6 +202,73 @@ export function createPiFinishTurnController(
       const agent = opts.getAgent()
       const hadBlockedInteraction = blockedInCurrentTurn
       blockedInCurrentTurn = false
+      const goal = opts.getGoal?.() ?? null
+      const persistent = isActivePersistentGoal(goal)
+      // SDK 默认在有工具结果时继续。必须明确结束本轮才能阻止暂停或完成后再次发起模型请求。
+      if ((trackingPersistent || goal?.persistent) && !persistent) return { action: 'end' }
+      if (persistent) {
+        trackingPersistent = true
+        const { message, toolResults } = turn
+        // 错误和中止是 SDK 的硬退出。外层自愈器自行判断是否可重试，不在这里排入续跑消息。
+        if (
+          !agent ||
+          agent.signal?.aborted ||
+          message.stopReason === 'error' ||
+          message.stopReason === 'aborted'
+        ) {
+          return { action: 'end' }
+        }
+        if (agent.hasQueuedMessages()) {
+          stalledTurns = 0
+          return undefined
+        }
+        if (message.stopReason === 'length') {
+          if (lengthContinuationCount >= maxLengthContinuations) return blockGoal(goal, 'length')
+          // 被截断的工具调用由 SDK 转成失败结果并自动续轮，也须计入连续截断次数。
+          if (toolResults.length) {
+            lengthContinuationCount += 1
+            if ((message.usage?.output ?? 0) <= 64) forceCompactNextTurn = true
+            return undefined
+          }
+        } else {
+          lengthContinuationCount = 0
+          const blocker = unresolvedInteraction(toolResults, hadBlockedInteraction)
+          if (blocker) return blockGoal(goal, blocker)
+          if (!toolResults.length) {
+            const text = extractAssistantPlainText(message)
+            if (
+              looksLikeExplicitUserQuestionOrHardBlocker(text) ||
+              /请(?:提供|确认|授权)|无法继续|需要你(?:提供|授权)|(?:please (?:provide|confirm)|cannot (?:continue|proceed)|need your (?:approval|confirmation)|missing api key)/i.test(
+                text.slice(-260)
+              )
+            ) {
+              return blockGoal(goal, 'input')
+            }
+          }
+          const key = toolResults.length ? toolProgressKey(message, toolResults) : undefined
+          if (key && !recentProgress.includes(key)) {
+            recentProgress.push(key)
+            if (recentProgress.length > 4) recentProgress.shift()
+            stalledTurns = 0
+          } else if (++stalledTurns >= 3) {
+            return blockGoal(goal, 'stalled')
+          }
+          if (toolResults.length) return undefined
+          const next = {
+            ...goal,
+            round: (goal.round ?? 1) + 1,
+            roundsSinceUser: (goal.roundsSinceUser ?? 0) + 1
+          }
+          opts.setGoal?.(next)
+          opts.onGoalUpdated?.(next)
+          agent.steer({
+            role: 'user',
+            content: buildPersistentContinuationPrompt(next),
+            timestamp: Date.now()
+          })
+          return { action: 'continue' }
+        }
+      }
 
       if (turn.toolResults.length > 0) {
         consecutiveNoToolTodoNudges = 0
@@ -128,10 +294,10 @@ export function createPiFinishTurnController(
       }
 
       // 2) 多轮自主 Goal 推进
-      const goal = opts.getGoal?.() ?? null
       if (
         agent &&
         goal &&
+        !goal.persistent &&
         goal.phase === 'active' &&
         goal.activation === 'armed' &&
         turn.toolResults.length === 0 &&
@@ -257,17 +423,18 @@ async function abortableDelay(
 ): Promise<void> {
   if (ms <= 0 || isAborted() || signal?.aborted) return
   await new Promise<void>((resolve) => {
-    const onAbort = (): void => {
+    const finish = (): void => {
       clearTimeout(timer)
+      clearInterval(check)
+      signal?.removeEventListener('abort', finish)
       resolve()
     }
-    const timer = setTimeout(() => {
-      if (signal) signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    if (signal) {
-      signal.addEventListener('abort', onAbort, { once: true })
-    }
+    const timer = setTimeout(finish, ms)
+    // Agent 在退避期间没有活跃的 AbortSignal，用户仍可暂停或结束目标。
+    const check = setInterval(() => {
+      if (isAborted()) finish()
+    }, 250)
+    signal?.addEventListener('abort', finish, { once: true })
   })
 }
 
@@ -276,6 +443,7 @@ export interface RunPiAgentWithSelfHealingOptions {
   prompt: string
   images?: ImageContent[]
   isAborted?: () => boolean
+  canRetry?: () => boolean
   signal?: AbortSignal
   onStatus?: (text: string, tone: 'waiting' | 'warn' | 'error') => void
   maxOverflowCompactions?: number
@@ -308,7 +476,8 @@ export async function runPiAgentWithSelfHealing(
   opts: RunPiAgentWithSelfHealingOptions
 ): Promise<void> {
   const { agent, prompt, images, signal, onStatus } = opts
-  const isAborted = opts.isAborted ?? (() => Boolean(signal?.aborted))
+  const stopRetrying = (): boolean =>
+    Boolean(signal?.aborted || opts.isAborted?.() || opts.canRetry?.() === false)
   const maxOverflowCompactions = opts.maxOverflowCompactions ?? DEFAULT_MAX_OVERFLOW_COMPACTIONS
   const maxTransientRetries = opts.maxTransientRetries ?? DEFAULT_MAX_TRANSIENT_RETRIES
   const retryDelays = opts.retryDelaysMs ?? [1_500, 3_000, 6_000, 10_000]
@@ -322,7 +491,7 @@ export async function runPiAgentWithSelfHealing(
   let switchedOpenAiResponsesProtocol = false
   let downgradedFromResponsesEndpoint = false
 
-  while (!isAborted() && !signal?.aborted) {
+  while (!stopRetrying()) {
     const currentMessages = agent.state.messages
     const last = currentMessages[currentMessages.length - 1]
     if (!last || last.role !== 'assistant' || last.stopReason !== 'error') {
@@ -381,9 +550,10 @@ export async function runPiAgentWithSelfHealing(
     ) {
       switchedOpenAiResponsesProtocol = true
       const withoutFailed = popTrailingFailedAssistantMessages(currentMessages)
-      const nextThinkingMap = inferOpenAiThinkingLevelMap(agent.state.model.id, {
-        preferFastOff: false
-      })
+      const nextThinkingMap =
+        agent.state.thinkingLevel !== 'off'
+          ? agent.state.model.thinkingLevelMap
+          : inferOpenAiThinkingLevelMap(agent.state.model.id, { preferFastOff: false })
       agent.state.messages = ensureContinuableTranscriptTail(withoutFailed)
       agent.state.model = {
         ...agent.state.model,
@@ -412,6 +582,8 @@ export async function runPiAgentWithSelfHealing(
       const fallbackId = resolveOpenAiChatToolsFallbackModelId(agent.state.model.id)
       const fallbackThinkingMap = inferOpenAiThinkingLevelMap(fallbackId, { preferFastOff: true })
       agent.state.messages = ensureContinuableTranscriptTail(withoutFailed)
+      const hadThinking = agent.state.thinkingLevel !== 'off'
+      agent.state.thinkingLevel = 'off'
       agent.state.model = {
         ...agent.state.model,
         id: fallbackId,
@@ -419,7 +591,7 @@ export async function runPiAgentWithSelfHealing(
         ...(fallbackThinkingMap ? { thinkingLevelMap: fallbackThinkingMap } : {})
       } as typeof agent.state.model
       onStatus?.(
-        `当前中转网关未开放 /v1/responses 端点，已自动回退至工具兼容模型 ${fallbackId} 继续执行…`,
+        `当前中转网关未开放 /v1/responses 端点，${hadThinking ? '本次已关闭推理并' : '已'}自动回退至工具兼容模型 ${fallbackId} 继续执行…`,
         'warn'
       )
       await agent.continue()
@@ -444,8 +616,8 @@ export async function runPiAgentWithSelfHealing(
         `模型服务瞬时波动（${briefReason}），正在进行第 ${transientAttempts}/${maxTransientRetries} 次自动恢复…`,
         'warn'
       )
-      await abortableDelay(delayMs, isAborted, signal)
-      if (isAborted() || signal?.aborted) break
+      await abortableDelay(delayMs, stopRetrying, signal)
+      if (stopRetrying()) break
       await agent.continue()
       continue
     }

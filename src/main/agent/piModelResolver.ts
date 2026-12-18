@@ -34,6 +34,7 @@ import {
   doesOpenAiModelSupportReasoningNone,
   normalizeOpenAiTextModelId
 } from '@shared/modelProviders/openai/modelCapabilities'
+import { getPiThinkingLevels, type PiThinkingLevel } from '@shared/piThinking'
 import { withGeminiToolSignatures } from './piGeminiThoughtSignature'
 
 /** OpenAI 兼容网关对单次请求 tools 数组长度的硬上限 */
@@ -52,6 +53,7 @@ export type RuntimeToolResult = AgentToolResult<unknown>
 
 export interface ResolvedPiChatModel {
   model: Model<Api>
+  thinkingLevel: AgentState['thinkingLevel']
   apiKey: string
   provider: ModelProviderInstance
 }
@@ -313,6 +315,7 @@ export function resolvePiModelFromProviders(
     providerId?: string
     modelId?: string
     hasTools?: boolean
+    thinkingLevel?: PiThinkingLevel
   }
 ): ResolvedPiChatModel | null {
   const hasTools = opts?.hasTools !== false
@@ -346,6 +349,23 @@ export function resolvePiModelFromProviders(
       /\/anthropic\/?$/i.test(rawBaseUrl)
 
     const rawCapabilities = textCfg.catalog?.[rawModelId]?.capabilities
+    // 在最终选中的模型上重新校验（技能可以覆盖模型，旧会话也可能带着过期选项）。
+    const requested = opts?.thinkingLevel
+    const explicitLevel =
+      requested &&
+      requested !== 'auto' &&
+      getPiThinkingLevels(rawModelId, rawCapabilities, p.providerKind).includes(requested)
+        ? requested
+        : undefined
+    // Pi 默认和显式关闭时均不传 reasoning。后者需用映射表明确告诉接口关闭推理。
+    const thinkingLevel = explicitLevel ?? 'off'
+    const thinkingEnabled = thinkingLevel !== 'off'
+    const isDeepSeek = p.providerKind === 'deepseek' || /\bdeepseek-(?:v4|flash)/i.test(rawModelId)
+    // SDK 只会发送映射表中声明的 xhigh；DeepSeek 原生接口把最高档称为 max。
+    const effort = isDeepSeek && thinkingLevel === 'xhigh' ? 'max' : thinkingLevel
+    const explicitMap: ThinkingLevelMap | undefined = explicitLevel
+      ? { [explicitLevel]: thinkingEnabled ? effort : 'none' }
+      : undefined
 
     if (isAnthropicProtocol) {
       const baseUrl = normalizeAnthropicBaseUrl(rawBaseUrl)
@@ -361,24 +381,29 @@ export function resolvePiModelFromProviders(
         provider: p.providerKind === 'anthropic' ? 'anthropic' : p.id || 'anthropic',
         baseUrl,
         input: inferChatModelInputModalities(rawModelId, p, rawCapabilities),
-        reasoning: inferChatModelReasoning(rawModelId, rawCapabilities),
+        reasoning: !!explicitLevel || inferChatModelReasoning(rawModelId, rawCapabilities),
+        thinkingLevelMap: explicitMap,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow,
         maxTokens,
-        ...(isOfficialAnthropic
-          ? {}
-          : {
-              compat: {
+        compat: {
+          // 新 Claude 和 DeepSeek Anthropic 兼容接口使用 output_config.effort。
+          forceAdaptiveThinking:
+            thinkingEnabled &&
+            (isDeepSeek || /claude-(?:\w+-5|(?:opus|sonnet)-4[.-][6-9])\b/i.test(rawModelId)),
+          ...(isOfficialAnthropic
+            ? {}
+            : {
                 // 第三方 Anthropic 兼容代理常不支持 eager_input_streaming / 1h cache / 会话中段工具变更块
                 supportsEagerToolInputStreaming: false,
                 supportsLongCacheRetention: false,
                 supportsMidConvoSystemMessages: false,
                 supportsMidConvoToolChanges: false,
                 allowEmptySignature: true
-              }
-            })
+              })
+        }
       }
-      return { model, apiKey, provider: p }
+      return { model, thinkingLevel, apiKey, provider: p }
     }
 
     const isGoogle =
@@ -395,16 +420,18 @@ export function resolvePiModelFromProviders(
     const resolvedModelId = isGoogle
       ? resolveGoogleChatModelId(rawModelId)
       : isOfficialOpenAi || isOpenAiGpt5PlusFamily
-        ? normalizeOpenAiTextModelId(rawModelId, { hasTools })
+        ? normalizeOpenAiTextModelId(rawModelId, { hasTools: hasTools && !thinkingEnabled })
         : rawModelId
     const capabilities = rawCapabilities ?? textCfg.catalog?.[resolvedModelId]?.capabilities
     const baseUrl = normalizeOpenAiBaseUrl(p, rawBaseUrl)
     const contextWindow = resolveChatModelContextWindow(resolvedModelId, p, capabilities)
     const maxTokens = resolveChatModelMaxTokens(resolvedModelId, contextWindow, capabilities)
-    const thinkingLevelMap =
+    const defaultMap =
       !isGoogle && !isOpenRouter
         ? inferOpenAiThinkingLevelMap(resolvedModelId, { preferFastOff: hasTools })
         : undefined
+    const thinkingLevelMap = explicitMap ? { ...defaultMap, ...explicitMap } : defaultMap
+    const reasoning = !!explicitLevel || inferChatModelReasoning(resolvedModelId, capabilities)
     const providerTag = isOfficialOpenAi
       ? 'openai'
       : p.providerKind === 'openrouter'
@@ -413,13 +440,13 @@ export function resolvePiModelFromProviders(
           ? 'deepseek'
           : p.id || p.providerKind
 
-    // 初代 gpt-5 / gpt-5-mini / gpt-5-nano 在 /v1/chat/completions 下不支持 reasoning_effort='none'，
-    // 官方 OpenAI 端点带工具时直接启用 /v1/responses（openai-responses）
+    // 官方 GPT 显式推理或无法关闭推理时，通过 Responses 同时使用工具和指定强度。
     if (
       isOfficialOpenAi &&
-      hasTools &&
-      !doesOpenAiModelSupportReasoningNone(resolvedModelId) &&
-      /^gpt-(?:[5-9]|\d{2,})\b/i.test(resolvedModelId)
+      ((hasTools &&
+        isOpenAiGpt5PlusFamily &&
+        (thinkingEnabled || !doesOpenAiModelSupportReasoningNone(resolvedModelId))) ||
+        (thinkingEnabled && /-pro\b/i.test(resolvedModelId)))
     ) {
       const responsesModel: Model<'openai-responses'> = {
         id: resolvedModelId,
@@ -428,13 +455,13 @@ export function resolvePiModelFromProviders(
         provider: providerTag,
         baseUrl,
         input: inferChatModelInputModalities(resolvedModelId, p, capabilities),
-        reasoning: inferChatModelReasoning(resolvedModelId, capabilities),
+        reasoning,
         ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow,
         maxTokens
       }
-      return { model: responsesModel, apiKey, provider: p }
+      return { model: responsesModel, thinkingLevel, apiKey, provider: p }
     }
 
     const model: Model<'openai-completions'> = {
@@ -444,7 +471,7 @@ export function resolvePiModelFromProviders(
       provider: providerTag,
       baseUrl,
       input: inferChatModelInputModalities(resolvedModelId, p, capabilities),
-      reasoning: inferChatModelReasoning(resolvedModelId, capabilities),
+      reasoning,
       ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow,
@@ -452,12 +479,15 @@ export function resolvePiModelFromProviders(
       compat: {
         // 禁用第三方网关常拒绝的 store / developer role 字段，并强制每次请求只发送当前激活工具集
         supportsStore: false,
+        ...(explicitLevel && isDeepSeek && !isOpenRouter
+          ? { thinkingFormat: 'deepseek' as const }
+          : {}),
         supportsDeveloperRole: isOfficialOpenAi ? undefined : false,
         supportsMidConvoSystemMessages: false,
         supportsMidConvoToolAdditions: false
       }
     }
-    return { model, apiKey, provider: p }
+    return { model, thinkingLevel, apiKey, provider: p }
   }
 
   const enabledPool = providers.filter(
@@ -756,7 +786,7 @@ export const piMultiApiStreamFn: StreamFn = (model, context, options) => {
  * 2) 若 `pi-ai` 的 `clampMaxTokensToContext` 因估算偏高将 `max_completion_tokens` / `max_tokens` / `max_output_tokens` 扼杀至 `< 4096`（如 `1`），
  *    自动抬升至 `MIN_SAFE_OUTPUT_TOKENS`（4096），杜绝只生成 1 个思维链 Token 就因 `finish_reason="length"` 静默退出的问题；
  * 3) OpenAI `/v1/chat/completions` 在携带 `tools` 时，GPT-5.1+/GPT-6 模型（如 `gpt-6.1-terra`）默认开启思维链会直接触发 400
- *    `Function tools with reasoning_effort are not supported ... set reasoning_effort to 'none'`，此处统一归一化并强制注入 `reasoning_effort: 'none'`。
+ *    未指定推理强度时归一化并注入 `reasoning_effort: 'none'`，显式强度交由协议切换逻辑处理。
  */
 export function enforceOpenAiToolsLimitPayload(
   payload: unknown,
@@ -809,7 +839,11 @@ export function enforceOpenAiToolsLimitPayload(
       /\bopenrouter\.ai\b/i.test(String(model?.baseUrl ?? '')) ||
       (typeof record.reasoning === 'object' && record.reasoning !== null)
 
-    if (!isResponsesPayload && !isOpenRouterPayload) {
+    if (
+      !isResponsesPayload &&
+      !isOpenRouterPayload &&
+      (!record.reasoning_effort || record.reasoning_effort === 'none')
+    ) {
       const rawPayloadModel = String(record.model ?? model?.id ?? '').trim()
       if (/^(?:openai\/)?gpt-(?:[5-9]|\d{2,})(?:[-.]|$)/i.test(rawPayloadModel)) {
         const normalizedModel = normalizeOpenAiTextModelId(rawPayloadModel, { hasTools: true })

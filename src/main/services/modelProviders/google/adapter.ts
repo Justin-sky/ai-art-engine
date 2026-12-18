@@ -15,6 +15,7 @@ import {
 } from '@shared/modelProvider'
 import {
   GOOGLE_CHAT_FALLBACK_MODELS,
+  isGoogleImageModelId,
   isGoogleNativeImageModelId,
   isGoogleTextModelId,
   isOfficialGoogleBaseUrl,
@@ -24,6 +25,7 @@ import {
   normalizeGoogleVeoAspectRatio,
   normalizeGoogleVeoResolution,
   resolveGoogleChatModelId,
+  resolveGoogleModelCapabilities,
   resolveGoogleNativeBaseUrl,
   resolveGoogleOpenAiBaseUrl,
   snapGoogleVeoDuration
@@ -119,6 +121,7 @@ interface GenerateContentResponseShape {
 
 function createGoogleNativeHttpClient(provider: ModelProviderInstance, timeoutMs = 120_000) {
   const key = provider.apiKey.trim()
+  const baseURL = resolveGoogleNativeBaseUrl(provider.baseUrl, provider.nativeBaseUrl)
   const headers: Record<string, string> = {
     'Content-Type': 'application/json'
   }
@@ -127,12 +130,12 @@ function createGoogleNativeHttpClient(provider: ModelProviderInstance, timeoutMs
     // 官方 generativelanguage.googleapis.com 原生 /v1beta 端点只认 x-goog-api-key；
     // 若同时携带 Authorization: Bearer AIza... 会被当成非法 OAuth2 token 并报 401。
     // 非官方中转网关则可能依赖 Bearer，因此仅在自定义域名下附带 Authorization。
-    if (!isOfficialGoogleBaseUrl(provider.baseUrl)) {
+    if (!isOfficialGoogleBaseUrl(baseURL)) {
       headers.Authorization = `Bearer ${key}`
     }
   }
   return axios.create({
-    baseURL: resolveGoogleNativeBaseUrl(provider.baseUrl, provider.nativeBaseUrl),
+    baseURL,
     timeout: timeoutMs,
     headers
   })
@@ -183,7 +186,7 @@ function buildGenerateContentImageBody(
   inlineParts: GeminiInlineDataPart[],
   options: {
     aspectRatio?: string
-    imageSize?: '1K' | '2K' | '4K'
+    imageSize?: ReturnType<typeof normalizeGoogleImageSize>
     includeImageConfig?: boolean
   }
 ): Record<string, unknown> {
@@ -441,48 +444,135 @@ async function generateGoogleTextWithFallback(
   throw lastError
 }
 
-interface GoogleModelListRow {
+export interface GoogleModelListRow {
   id?: string
   name?: string
+  displayName?: string
   supportedGenerationMethods?: string[]
+  supportedActions?: string[]
+  outputModalities?: string[]
+  output_modalities?: string[]
+  architecture?: { output_modalities?: string[] }
+}
+
+interface GoogleModelPage {
+  data?: GoogleModelListRow[]
+  models?: GoogleModelListRow[]
+  nextPageToken?: string
+  next_page_token?: string
+}
+
+/** 原生 ListModels 默认只给一页。兼容网关常用 data[].id，不一定有分页。 */
+export async function readGoogleModelRows(
+  client: ReturnType<typeof createProviderHttpClient>
+): Promise<GoogleModelListRow[]> {
+  const result: GoogleModelListRow[] = []
+  const tokens = new Set<string>()
+  let pageToken = ''
+  do {
+    const { data }: { data: GoogleModelPage } = pageToken
+      ? await client.get<GoogleModelPage>('/models', { params: { pageToken } })
+      : await client.get<GoogleModelPage>('/models')
+    const rows = Array.isArray(data?.models)
+      ? data.models
+      : Array.isArray(data?.data)
+        ? data.data
+        : []
+    for (const row of rows) if (row && typeof row === 'object') result.push(row)
+    const next = data?.nextPageToken ?? data?.next_page_token
+    if (typeof next !== 'string' || !next || tokens.has(next)) break
+    tokens.add(next)
+    pageToken = next
+  } while (tokens.size < 100)
+  return result
+}
+
+export function isGoogleImageCatalogRow(id: string, row: GoogleModelListRow): boolean {
+  const outputs =
+    row.outputModalities ?? row.output_modalities ?? row.architecture?.output_modalities
+  return (
+    isGoogleImageModelId(id) ||
+    (/^(?:google\/)?gemini-/i.test(id) &&
+      Array.isArray(outputs) &&
+      outputs.some((value) => /^image$/i.test(value)))
+  )
+}
+
+async function readGoogleCatalog(
+  client: ReturnType<typeof createProviderHttpClient>,
+  modality: 'image' | 'text'
+): Promise<CatalogModel[]> {
+  const models = new Map<string, CatalogModel>()
+  const builtin = new Map(listGoogleCatalogModels(modality).map((m) => [m.id, m]))
+  for (const row of await readGoogleModelRows(client)) {
+    const id = normalizeGoogleModelId(String(row?.id || row?.name || ''))
+    if (!id || models.has(id)) continue
+    const methods = row.supportedGenerationMethods ?? row.supportedActions
+    const method = /^imagen-/i.test(id) ? 'predict' : 'generateContent'
+    if (Array.isArray(methods) && methods.length && !methods.includes(method)) continue
+    const image = isGoogleImageCatalogRow(id, row)
+    if (modality === 'text') {
+      if (!image && isGoogleTextModelId(id)) models.set(id, { id, name: id, modality })
+    } else if (image) {
+      const known = builtin.get(id)
+      const name = row.displayName || (row.id && row.name) || id
+      models.set(
+        id,
+        known ?? {
+          id,
+          name,
+          modality,
+          capabilities: resolveGoogleModelCapabilities(id, 'image') ?? undefined
+        }
+      )
+    }
+  }
+  return [...models.values()]
 }
 
 async function fetchTextCatalog(provider: ModelProviderInstance): Promise<CatalogModel[]> {
-  const client = createProviderHttpClient(withGoogleOpenAiBase(provider))
   try {
-    const { data } = await client.get<{
-      data?: GoogleModelListRow[]
-      models?: GoogleModelListRow[]
-    }>('/models')
-    const rawList = Array.isArray(data?.data)
-      ? data.data
-      : Array.isArray(data?.models)
-        ? data.models
-        : []
-    const seen = new Set<string>()
-    const result: CatalogModel[] = []
-    for (const m of rawList) {
-      if (
-        Array.isArray(m?.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.length > 0 &&
-        !m.supportedGenerationMethods.includes('generateContent')
-      ) {
-        continue
-      }
-      const rawId = String(m?.id ?? m?.name ?? '').trim()
-      if (!rawId || !isGoogleTextModelId(rawId)) continue
-      const id = normalizeGoogleModelId(rawId)
-      if (!id || seen.has(id)) continue
-      seen.add(id)
-      result.push({ id, name: id, modality: 'text' as const })
-    }
-    return result
+    return await readGoogleCatalog(createProviderHttpClient(withGoogleOpenAiBase(provider)), 'text')
   } catch (err) {
     throw fail(PROVIDER_ERRORS.actionFailed, {
       action: 'listModels',
       detail: await readHttpError(err)
     })
   }
+}
+
+/** 优先使用实际提供图片生成服务的目录。只有缺少目录或没有生图条目时才尝试其他来源。 */
+export async function fetchGoogleImageCatalog(
+  provider: ModelProviderInstance,
+  includeBuiltin = true
+): Promise<CatalogModel[]> {
+  if (!provider.apiKey.trim()) throw fail(PROVIDER_ERRORS.missingApiKey)
+  const native = resolveGoogleNativeBaseUrl(provider.baseUrl, provider.nativeBaseUrl)
+  const compat = withGoogleOpenAiBase(provider)
+  const preferNative =
+    Boolean(provider.nativeBaseUrl?.trim()) ||
+    isOfficialGoogleBaseUrl(native) ||
+    /\/v1beta(?:\/openai)?\/*$/i.test(provider.baseUrl?.trim() ?? '')
+  const endpoints = preferNative ? [native, compat.baseUrl] : [compat.baseUrl, native]
+  for (const baseUrl of new Set(endpoints)) {
+    const client =
+      baseUrl === native && (preferNative || native !== compat.baseUrl)
+        ? createGoogleNativeHttpClient(provider, 20_000)
+        : createProviderHttpClient(compat, 20_000)
+    try {
+      const models = await readGoogleCatalog(client, 'image')
+      if (models.length) return models
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined
+      if (status === 404 || status === 405 || status === 501) continue
+      const raw = await readHttpError(err)
+      const detail = formatAuthError(raw, provider)
+      if (isAuthFailure(status, raw))
+        throw fail(PROVIDER_ERRORS.invalidApiKeyListModels, { detail })
+      throw fail(PROVIDER_ERRORS.actionFailed, { action: 'listModels', detail })
+    }
+  }
+  return includeBuiltin ? listGoogleCatalogModels('image') : []
 }
 
 function extractVideoDownloadUrl(data: Record<string, unknown>): string | undefined {
@@ -583,9 +673,8 @@ export const googleAdapter: ModelProviderAdapter = {
   },
 
   async fetchCatalog(provider, modality) {
-    if (modality === 'image' || modality === 'video') {
-      return listGoogleCatalogModels(modality)
-    }
+    if (modality === 'image') return fetchGoogleImageCatalog(provider)
+    if (modality === 'video') return listGoogleCatalogModels(modality)
     if (modality !== 'text') return []
     return fetchTextCatalog(provider)
   },
@@ -617,7 +706,7 @@ export const googleAdapter: ModelProviderAdapter = {
         }
 
         const aspectRatio = input.aspectRatio?.trim() || undefined
-        const imageSize = normalizeGoogleImageSize(input.resolution)
+        const imageSize = normalizeGoogleImageSize(input.resolution, normalizedModelId)
         const nativeClient = createGoogleNativeHttpClient(provider, LONG_GENERATE_TIMEOUT_MS)
         const endpoint = `/models/${normalizedModelId}:generateContent`
 

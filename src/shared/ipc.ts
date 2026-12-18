@@ -2,6 +2,7 @@ import type { AppSettings, AssetFolder, AssetInfo, AssetType, ProjectConfig } fr
 import type { ApprovalAnswer, ApprovalRequestView } from './dshApproval'
 import type { ExternalMcpServer } from './externalMcp'
 import type { GitFileDiffInput, GitFileDiffResult, GitStatusResult } from './git'
+import type { PiThinkingLevel } from './piThinking'
 import type { ProjectOutputFile } from './outputScan'
 import type { SkillMarketManifest } from './skillMarket'
 import type { ScriptNodeSummary } from './graph/scriptNode'
@@ -1113,6 +1114,14 @@ export interface HarnessRunInput {
   sessionId?: string
   /** 可选：dsh 使用的模型 id（默认取 provider 的默认文本模型） */
   model?: string
+  /** 当前对话轮次的推理强度，省略时沿用原来的模型默认设置。 */
+  thinkingLevel?: PiThinkingLevel
+  /** 仅在 Craft 对话中按本会话的显式选择创建或继续持续目标。 */
+  persistentMode?: boolean
+  /** 恢复已保存的目标，不将原始任务作为新请求重复执行。 */
+  persistentResume?: 'auto' | 'manual'
+  /** 仅恢复用户当前看到的目标，避免过期的面板唤醒新目标。 */
+  persistentGoalId?: string
   /** 可选：所选模型所属的 provider 实例 id（默认 DeepSeek 或首个可用文本 provider） */
   providerId?: string
   /**
@@ -1472,6 +1481,11 @@ export interface HarnessTodoItem {
 }
 
 export interface HarnessGoalView {
+  persistent?: boolean
+  resumeOptions?: Pick<
+    HarnessRunInput,
+    'model' | 'providerId' | 'thinkingLevel' | 'workspace' | 'sandboxMode'
+  >
   id?: string
   goalId?: string
   revision?: number
@@ -1574,7 +1588,8 @@ export interface SearchHarnessSessionsResult {
 
 export interface ControlHarnessGoalInput {
   sessionId?: string
-  action: 'pause' | 'resume' | 'complete' | 'end' | 'clear'
+  action: 'status' | 'pause' | 'resume' | 'complete' | 'end' | 'clear'
+  goalId?: string
   objective?: string
   summary?: string
 }
@@ -1710,8 +1725,10 @@ export type HarnessEventCore =
       detail?: string
       /** 工具调用拆解出的可读操作步骤列表（如「新建节点 n1『1. 剧本』」「连线 n1 → n2」「删除节点 n3」） */
       steps?: string[]
-      /** 工具调用原始参数（JSON 字符串，仅 start 事件携带）：任务清单据此展示详细参数 */
+      /** 供任务清单展示的工具参数（脱敏后的 JSON 字符串，仅 start 事件携带） */
       args?: string
+      /** 工具结束时回传的可见文本，已脱敏、限长，不含图片数据 */
+      output?: string
     }
   | { type: 'reasoning'; text: string }
   | { type: 'final'; text: string }

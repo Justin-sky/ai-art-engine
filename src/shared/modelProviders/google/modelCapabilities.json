@@ -51,6 +51,18 @@
       "profile": "image-gemini-lite"
     },
     {
+      "id": "gemini-nano-banana-3",
+      "name": "Gemini Nano Banana 3",
+      "modality": "image",
+      "profile": "image-banana-3"
+    },
+    {
+      "id": "gemini-nano-banana-2.1",
+      "name": "Gemini Nano Banana 2.1",
+      "modality": "image",
+      "profile": "image-banana-21"
+    },
+    {
       "id": "veo-3.1-generate-preview",
       "name": "Veo 3.1 Generate Preview",
       "modality": "video",
@@ -88,6 +100,74 @@
     }
   ],
   "profiles": {
+    "image-banana-3": {
+      "modality": "image",
+      "label": "Nano Banana 3",
+      "capabilities": {
+        "supported_parameters": {
+          "aspect_ratio": {
+            "values": [
+              "1:1",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "3:2",
+              "2:3",
+              "4:5",
+              "5:4",
+              "21:9",
+              "1:4",
+              "4:1",
+              "1:8",
+              "8:1"
+            ]
+          },
+          "resolution": { "values": ["1K", "2K", "4K", "8K"] },
+          "n": { "min": 1, "max": 1 },
+          "input_references": { "max": 14 }
+        }
+      }
+    },
+    "image-banana-21": {
+      "modality": "image",
+      "label": "Nano Banana 2.1",
+      "capabilities": {
+        "supported_parameters": {
+          "aspect_ratio": {
+            "values": [
+              "1:1",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "3:2",
+              "2:3",
+              "4:5",
+              "5:4",
+              "21:9",
+              "1:4",
+              "4:1",
+              "1:8",
+              "8:1"
+            ]
+          },
+          "resolution": { "values": ["1K", "2K", "4K"] },
+          "n": { "min": 1, "max": 1 },
+          "input_references": { "max": 14 }
+        }
+      }
+    },
+    "image-imagen": {
+      "modality": "image",
+      "label": "Imagen",
+      "capabilities": {
+        "supported_parameters": {
+          "n": { "min": 1, "max": 4 },
+          "input_references": { "max": 0 }
+        }
+      }
+    },
     "image-gemini": {
       "modality": "image",
       "label": "Nano Banana",
