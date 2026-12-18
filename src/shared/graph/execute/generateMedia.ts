@@ -68,6 +68,7 @@ import {
 } from './mediaInputs'
 import { fail } from '@shared/errors/appError'
 import { SHARED_ERRORS } from '../../errors/catalog'
+import { composeH3InstructionPrompt, isH3VideoModelName, type H3PromptMode } from '../film/h3Prompt'
 
 export async function executeVoiceGenerateNode(
   ctx: NodeExecuteContext
@@ -539,7 +540,7 @@ export async function executeVideoGenerateNode(
   userPrompt = appendStyleImagesReferencePrompt(userPrompt, styleImages, {
     locale: ctx.locale
   })
-  const prompt = system.trim() ? `${system.trim()}\n\n${userPrompt}` : userPrompt
+  let prompt = system.trim() ? `${system.trim()}\n\n${userPrompt}` : userPrompt
 
   const portReferences = await collectMediaInputReferences(ctx, selected)
   const styleUrls = await resolveStyleReferenceUrls(ctx, styleImages)
@@ -621,6 +622,53 @@ export async function executeVideoGenerateNode(
   const apiRefs = useFirstFrame?.trim()
     ? limitedRefs.filter((ref) => ref.kind !== 'image_url')
     : limitedRefs
+
+  /**
+   * MiniMax-H3 不接受「散文式导演指令」：它按 T2VA / I2VA / FL2VA / Ref2VA 四种严格骨架消费
+   * 提示词，台词必须以 <d>[Language] 原文</d> 逐字落在各自时间点，否则生成的语音与口型会和
+   * 台词漂移。这里把指令重建成伪镜头，再走与影视镜头相同的 H3 合成器（LLM 改写 → 校验 →
+   * 一次修复 → 确定性兜底）。
+   */
+  const videoModelName = node.params.generateModel?.trim() || ''
+  if (isH3VideoModelName(videoModelName)) {
+    const videoRefs = apiRefs.filter((ref) => ref.kind === 'video_url')
+    const h3Mode: H3PromptMode = useLastFrame
+      ? 'fl2va'
+      : videoRefs.length > 0
+        ? 'ref2va'
+        : useFirstFrame
+          ? 'i2va'
+          : 't2va'
+    try {
+      const composed = await composeH3InstructionPrompt({
+        shotInput: {
+          instruction,
+          incomingText,
+          durationSec: genParams.duration,
+          style: undefined
+        },
+        mode: h3Mode,
+        ...(ctx.generateText ? { generateText: ctx.generateText } : {}),
+        checkAbort: () => {
+          if (ctx.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        }
+      })
+      prompt = composed.prompt
+      if (composed.source === 'fallback') {
+        ctx.log?.(
+          `H3 提示词按规范兜底生成（${composed.issues.join('; ').slice(0, 200)}）`, // cjk-ok
+          'warn'
+        )
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err
+      // 合成器自身只会在极端情况下抛错；退回散文式提示词，不让节点整条失败
+      ctx.log?.(
+        `H3 提示词合成失败，退回通用提示词：${err instanceof Error ? err.message : String(err)}`, // cjk-ok
+        'warn'
+      )
+    }
+  }
 
   const result = await ctx.generateVideo({
     prompt,

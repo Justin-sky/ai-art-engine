@@ -2007,6 +2007,7 @@ export const useGraphTaskStore = defineStore('graphTasks', () => {
               hostAssetId: input.hostAssetId ?? taskHostAssetId(task.target),
               hostAssetName: input.hostAssetName ?? task.title
             }),
+          renderBlenderPreviz: (input) => window.studio.renderBlenderPreviz(input),
           resolveBeatCatalogJson: () => {
             if (task.target.kind !== 'asset') return null
             const beatId = task.target.assetId

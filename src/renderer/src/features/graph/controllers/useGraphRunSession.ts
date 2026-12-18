@@ -1716,6 +1716,7 @@ export function useGraphRunSession(options: GraphRunSessionOptions) {
             hostAssetId: input.hostAssetId ?? options.resolveHostAssetId?.(),
             hostAssetName: input.hostAssetName ?? options.resolveHostAssetName?.()
           }),
+        renderBlenderPreviz: (input) => window.studio.renderBlenderPreviz(input),
         onNodePatch: (nodeId, patch) => {
           if (isRunStale(run)) return
           options.onNodePatch?.(nodeId, patch)

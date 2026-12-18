@@ -1178,7 +1178,7 @@ function writeSubtitleSnapshotPngFile(
 
 /**
  * 逐词卡拉 OK 胶囊字幕展开为独立 `-loop 1 -i <png>` 画中画输入的上限；
- * 超出上限的字幕自动回退给 `buildFilterGraph` 原生 `drawtext` 卡拉 OK 引擎（写入 `-filter_complex_script`），
+ * 超出上限的字幕自动回退给 `buildFilterGraph` 原生 `drawtext` 卡拉 OK 引擎（写入 `-/filter_complex` 选项文件），
  * 防止长视频产生成百上千个 `-i` 输入导致 FFmpeg 内存暴涨或 Windows 命令行超长。
  */
 export const MAX_SUBTITLE_KARAOKE_OVERLAY_SNAPSHOTS = 32

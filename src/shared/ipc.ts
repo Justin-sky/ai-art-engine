@@ -377,6 +377,8 @@ export const IpcChannels = {
   MCP_BLENDER_RESTART: 'mcp:blender-restart',
   /** MCP：UI 直接调用一个 Blender 工具（限于 BLENDER_TOOLS 内已登记工具） */
   MCP_BLENDER_RUN_TOOL: 'mcp:blender-run-tool',
+  /** Blender：3D 白模预演渲染（建白模场景 → 逐镜渲染 MP4/PNG） */
+  BLENDER_PREVIZ_RENDER: 'blender-previz:render',
   /** MCP：主进程推送旁路生成活动（生成中 / 完成 / 失败，任务列表与执行日志可见） */
   MCP_ACTIVITY_UPDATED: 'mcp:activity-updated',
   /** MCP：主进程清空旁路生成活动（工程关闭时） */
@@ -1042,6 +1044,33 @@ export interface RunBlenderMcpToolInput {
    * UI 侧生成姿势场景默认 30s，`get_object_info` 等快路径可显式传短值。
    */
   timeoutMs?: number
+}
+
+/** Blender：3D 白模预演渲染入参 */
+export interface BlenderPrevizRenderInput {
+  /** 3D 舞台状态（与 Three.js 那条路径同一份数据） */
+  stage: import('./domain').DirectorStageState
+  /** 分镜表（决定镜头顺序与构图标签；缺省按机位生成） */
+  shots?: unknown[]
+  /** 只渲指定镜头（单镜重跑用） */
+  onlyShotIds?: string[]
+}
+
+/** Blender：3D 白模预演渲染结果（工程相对路径） */
+export interface BlenderPrevizRenderResult {
+  shots: Array<{
+    shotId: string
+    cameraId: string
+    cameraName: string
+    label: string
+    videoPath?: string
+    keyframePath?: string
+  }>
+  engine: 'blender'
+  /** Blender 版本（addon 回报，缺省不填） */
+  blenderVersion?: string
+  /** 作业目录（工程相对路径，便于用户回看） */
+  jobDir?: string
 }
 
 /** Harness：DeepSeek Harness (dsh) 接入状态（Chat 面板顶部状态条展示） */
@@ -2479,6 +2508,9 @@ export interface StudioApi {
    * UI 侧典型用途：3D 导演台 AI 姿势生成把渲染层拼好的 Python 脚本送进 Blender 跑，再读 stdout 拿回 bone 旋转。
    */
   runBlenderMcpTool: (input: RunBlenderMcpToolInput) => Promise<McpToolCallOutcome>
+
+  /** Blender：3D 白模预演渲染（建白模场景 → 逐镜渲染 MP4/PNG，落 Cache/BlenderPreviz） */
+  renderBlenderPreviz: (input: BlenderPrevizRenderInput) => Promise<BlenderPrevizRenderResult>
 
   /** MCP：订阅旁路生成活动更新（生成中 / 完成 / 失败） */
   onMcpActivityUpdated: (callback: (activity: McpActivity) => void) => () => void

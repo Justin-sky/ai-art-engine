@@ -7015,6 +7015,10 @@ export default {
         continuityHint:
           'Previous same-scene shot ({id}) keyframe is injected as a reference for lighting and spatial axis continuity',
         previzVideoRefToggle: "Reference 3D white-box previz video ({'@'}2) when generating video",
+        previzEngineLabel: 'White-box previz renderer',
+        previzEngineAuto: 'Auto (prefer Blender)',
+        previzEngineBlender: 'Blender (real lighting)',
+        previzEngineThree: 'Built-in renderer (no Blender)',
         qc: 'Keyframe vision QC (auto retake on failure)',
         maxRetries: 'Max retakes',
         renderCacheHint:

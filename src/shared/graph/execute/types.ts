@@ -1350,6 +1350,25 @@ export interface NodeExecuteContext {
     result: import('../../blenderDshJob').BlenderJobResult
   }>
   /**
+   * 3D 白模预演：交给本机 Blender 渲染（与 Three.js 那条路径同一份输入）。
+   * 缺省 / Blender 不可用时，film.ts 自动回退 renderDirectorStagePreviz。
+   */
+  renderBlenderPreviz?: (input: {
+    stage: DirectorStageState
+    shots?: Array<{ id: string; durationSec: number }>
+    onlyShotIds?: string[]
+  }) => Promise<{
+    shots: Array<{
+      shotId: string
+      cameraId: string
+      cameraName: string
+      label: string
+      videoPath?: string
+      keyframePath?: string
+    }>
+    engine: 'blender'
+  }>
+  /**
    * 可玩 HTML：主进程 npm + node build.mjs 构建并内联单文件。
    * 游戏生成已改由 AI 对话面板驱动（MCP gameplay_*），这里只保留旧 `asset.gamePlay`
    * 节点（兼容层）cook 既有工程所需的能力。
@@ -1644,6 +1663,7 @@ export interface GraphRunOptions {
   removeImageSolidBackground?: NodeExecuteContext['removeImageSolidBackground']
   composeTimelineVideo?: NodeExecuteContext['composeTimelineVideo']
   renderDirectorStagePreviz?: NodeExecuteContext['renderDirectorStagePreviz']
+  renderBlenderPreviz?: NodeExecuteContext['renderBlenderPreviz']
   /** 世界元素四类图片组口：params 为空时从 element 子图 soft 收集（选取/快照用） */
   resolveWorldElementOutputs?: (node: GraphNode) => WorldElementGenResult[]
   resolveBeatCatalogJson?: NodeExecuteContext['resolveBeatCatalogJson']

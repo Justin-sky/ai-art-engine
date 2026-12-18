@@ -235,6 +235,11 @@ const SEMANTIC_KEY_ALIASES: Record<string, string> = {
   参考3D白模视频: 'filmRenderPrevizVideoRef',
   '3d白模视频参考': 'filmRenderPrevizVideoRef',
   '3D白模视频参考': 'filmRenderPrevizVideoRef',
+  previzEngine: 'filmRenderPrevizEngine',
+  previz_engine: 'filmRenderPrevizEngine',
+  白模引擎: 'filmRenderPrevizEngine', // cjk-ok
+  预演引擎: 'filmRenderPrevizEngine', // cjk-ok
+  白模预演引擎: 'filmRenderPrevizEngine', // cjk-ok
   manjuGenre: 'filmGenre',
   shortDramaGenre: 'filmGenre',
   漫剧题材: 'filmGenre', // cjk-ok

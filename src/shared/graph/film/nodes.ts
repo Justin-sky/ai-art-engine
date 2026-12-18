@@ -165,6 +165,7 @@ export const FILM_NODE_TYPES: NodeTypeDefinition[] = [
       filmShotRange: '',
       filmRenderContinuity: true,
       filmRenderPrevizVideoRef: true,
+      filmRenderPrevizEngine: 'auto',
       filmRenderAudio: true,
       filmUseSharedCast: true,
       filmRenderQc: false,

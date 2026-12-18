@@ -410,6 +410,17 @@
             {{ t('graph.inspector.film.previzVideoRefToggle') }}
           </label>
           <label class="check">
+            <span class="check-label">{{ t('graph.inspector.film.previzEngineLabel') }}</span>
+            <select
+              :value="params.filmRenderPrevizEngine ?? 'auto'"
+              @change="patchString('filmRenderPrevizEngine', $event)"
+            >
+              <option value="auto">{{ t('graph.inspector.film.previzEngineAuto') }}</option>
+              <option value="blender">{{ t('graph.inspector.film.previzEngineBlender') }}</option>
+              <option value="three">{{ t('graph.inspector.film.previzEngineThree') }}</option>
+            </select>
+          </label>
+          <label class="check">
             <input
               type="checkbox"
               :checked="params.filmRenderAudio !== false"
@@ -1898,8 +1909,11 @@ import { computed, inject, ref, watch } from 'vue'
 import {
   FILM_TTS_VOICE_PRESETS,
   buildDefaultVideoBeatsForShot,
+  buildH3FallbackPrompt,
+  buildH3PromptSpec,
   composeFilmShotImagePrompt,
   composeFilmShotVideoPrompt,
+  isH3VideoModelName,
   deriveFilmCast,
   deriveManjuPublishPack,
   filmBaseEntityName,
@@ -3260,6 +3274,29 @@ const composedSelectedImagePrompt = computed(() => {
   )
 })
 
+/**
+ * MiniMax-H3 shots use the H3 I2VA / Ref2VA script skeleton instead of the generic video
+ * prompt. The preview renders the deterministic H3 fallback (the same skeleton the executor
+ * falls back to); a configured text model rewrites it in the same structure at run time.
+ */
+function composeH3PreviewVideoPrompt(
+  shot: FilmShot,
+  opts: {
+    prevShot?: FilmShot | null
+    previzVideoSpec?: string
+    hasPrevizVideoRef: boolean
+    storyboard?: FilmStoryboard | null
+  }
+): string | null {
+  if (!isH3VideoModelName(String(params.value.filmVideoModel || ''))) return null
+  const mode = opts.hasPrevizVideoRef ? 'ref2va' : 'i2va'
+  return buildH3FallbackPrompt(shot, buildH3PromptSpec(shot, mode), {
+    ...(opts.storyboard ? { storyboard: opts.storyboard } : {}),
+    ...(opts.prevShot ? { prevShot: opts.prevShot } : {}),
+    ...(opts.previzVideoSpec ? { previzVideoSpec: opts.previzVideoSpec } : {})
+  })
+}
+
 const composedSelectedVideoPrompt = computed(() => {
   const doc = effectiveStoryboard.value
   const shot = selectedShot.value
@@ -3268,6 +3305,13 @@ const composedSelectedVideoPrompt = computed(() => {
   const { previzVideoSpec } = shotPrevizSpecs(shot)
   const hasPrevizVideoRef =
     params.value.filmRenderPrevizVideoRef !== false && Boolean(shotRawPrevizVideo(shot))
+  const h3Preview = composeH3PreviewVideoPrompt(shot, {
+    prevShot,
+    previzVideoSpec,
+    hasPrevizVideoRef,
+    storyboard: doc ?? undefined
+  })
+  if (h3Preview) return h3Preview
   return composeFilmShotVideoPrompt(shot, String(locale.value), {
     ...(prevShot ? { prevShot } : {}),
     ...(previzVideoSpec ? { previzVideoSpec } : {}),
@@ -3350,6 +3394,13 @@ function composeRenderFinalVideoPrompt(shot: FilmShot): string {
   const { previzVideoSpec } = shotPrevizSpecs(shot)
   const hasPrevizVideoRef =
     params.value.filmRenderPrevizVideoRef !== false && Boolean(shotRawPrevizVideo(shot))
+  const h3Preview = composeH3PreviewVideoPrompt(shot, {
+    prevShot,
+    previzVideoSpec,
+    hasPrevizVideoRef,
+    storyboard: doc ?? undefined
+  })
+  if (h3Preview) return h3Preview
   return composeFilmShotVideoPrompt(shot, String(locale.value), {
     ...(prevShot ? { prevShot } : {}),
     ...(previzVideoSpec ? { previzVideoSpec } : {}),
