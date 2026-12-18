@@ -800,7 +800,7 @@ describe('Next-Level Enhancements (1~6): Multi-Line Karaoke SVG, Spring-Settle W
     expect(sv3.startSec).toBeCloseTo(2.0, 1)
   })
 
-  it('7. prevents Windows spawn ENAMETOOLONG by offloading -filter_complex to -filter_complex_script and capping karaoke PNG inputs', () => {
+  it('7. prevents Windows spawn ENAMETOOLONG by offloading -filter_complex to a file option and capping karaoke PNG inputs', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'aiart-test-ffscript-'))
     try {
       const hugeFilter = Array.from(
@@ -810,14 +810,29 @@ describe('Next-Level Enhancements (1~6): Multi-Line Karaoke SVG, Spring-Settle W
       expect(hugeFilter.length).toBeGreaterThan(WINDOWS_CMD_SAFE_LIMIT)
 
       const rawArgs = ['-y', '-i', 'input.mp4', '-filter_complex', hugeFilter, 'out.mp4']
+      // 缺省（7.0+）：通用选项文件语法 `-/filter_complex`。
       const safeArgs = materializeFfmpegFilterComplexArgs(rawArgs, tempDir)
       expect(safeArgs).not.toContain('-filter_complex')
-      expect(safeArgs).toContain('-filter_complex_script')
-      const scriptIdx = safeArgs.indexOf('-filter_complex_script')
+      expect(safeArgs).toContain('-/filter_complex')
+      expect(safeArgs).not.toContain('-filter_complex_script')
+      const scriptIdx = safeArgs.indexOf('-/filter_complex')
       const scriptPath = safeArgs[scriptIdx + 1]!
       expect(readFileSync(scriptPath, 'utf-8')).toBe(hugeFilter)
       const cmdLen = safeArgs.reduce((s, a) => s + a.length + 3, 0)
       expect(cmdLen).toBeLessThan(500)
+
+      // 6.x 及更早：没有 `-/` 语法，退回 `-filter_complex_script`（5.1–8.0 可用）。
+      const legacyArgs = materializeFfmpegFilterComplexArgs(
+        rawArgs,
+        tempDir,
+        '-filter_complex_script'
+      )
+      expect(legacyArgs).not.toContain('-filter_complex')
+      expect(legacyArgs).toContain('-filter_complex_script')
+      expect(legacyArgs).not.toContain('-/filter_complex')
+      expect(
+        readFileSync(legacyArgs[legacyArgs.indexOf('-filter_complex_script') + 1]!, 'utf-8')
+      ).toBe(hugeFilter)
     } finally {
       rmSync(tempDir, { recursive: true, force: true })
     }
