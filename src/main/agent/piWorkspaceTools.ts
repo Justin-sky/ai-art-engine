@@ -12,13 +12,18 @@ import {
   sanitizeInlineBinaryAndDataUrls,
   VISION_HARD_MAX_RAW_BYTES
 } from './piPayloadGuard'
+import {
+  createShellOutputBuffer,
+  MAX_SHELL_TIMEOUT_MS,
+  resolveShellTimeoutMs,
+  truncateShellOutput
+} from './piShellOutput'
+import { resolveWindowsPowerShell, WINDOWS_SHELL_SCRIPT } from './piWindowsShell'
 
 const MAX_READ_LINES = 2000
 const DEFAULT_READ_LINES = 500
 const MAX_READ_BYTES = 140 * 1024
 const MAX_BASH_OUTPUT_CHARS = 64_000
-const DEFAULT_BASH_TIMEOUT_MS = 120_000
-const MAX_BASH_TIMEOUT_MS = 600_000
 
 const IGNORED_SEARCH_DIRS = new Set([
   '.git',
@@ -139,12 +144,6 @@ function globToRegExp(glob: string): RegExp {
   }
   regex += '$'
   return new RegExp(regex, 'i')
-}
-
-function truncateMiddle(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text
-  const half = Math.floor((maxChars - 120) / 2)
-  return `${text.slice(0, half)}\n\n... [输出过长，中间已省略 ${text.length - half * 2} 字符] ...\n\n${text.slice(-half)}`
 }
 
 function killProcessTree(pid: number | undefined): void {
@@ -641,7 +640,10 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       properties: {
         command: {
           type: 'string',
-          description: 'Command string to execute.'
+          description:
+            process.platform === 'win32'
+              ? 'PowerShell command. Use PowerShell syntax. Top-level && and || chains are supported.'
+              : 'Bash command to execute.'
         },
         cwd: {
           type: 'string',
@@ -649,7 +651,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         },
         timeoutMs: {
           type: 'integer',
-          description: 'Optional timeout in milliseconds (default: 120000, max: 600000).'
+          description: `Optional timeout in milliseconds (default and maximum: ${MAX_SHELL_TIMEOUT_MS}). Allow the default for git commits, formatting, builds and test suites.`
         }
       },
       required: ['command']
@@ -672,16 +674,10 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       const cwd = params.cwd
         ? resolveTargetAbs(String(params.cwd), workspaceRoot)
         : resolvePath(workspaceRoot)
-      const timeoutMs = Math.min(
-        MAX_BASH_TIMEOUT_MS,
-        Math.max(
-          1000,
-          Math.trunc(Number(params.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS) || DEFAULT_BASH_TIMEOUT_MS)
-        )
-      )
+      const timeoutMs = resolveShellTimeoutMs(params.timeoutMs)
 
       const isWin = process.platform === 'win32'
-      const shellBin = isWin ? 'powershell.exe' : '/bin/bash'
+      const shellBin = isWin ? resolveWindowsPowerShell() : '/bin/bash'
       const shellArgs = isWin
         ? [
             '-NoLogo',
@@ -690,13 +686,13 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
             '-ExecutionPolicy',
             'Bypass',
             '-Command',
-            `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`
+            WINDOWS_SHELL_SCRIPT
           ]
         : ['-lc', command]
 
       return await new Promise<RuntimeToolResult>((resolve) => {
-        let stdout = ''
-        let stderr = ''
+        const stdout = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
+        const stderr = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
         let timedOut = false
         let settled = false
 
@@ -705,7 +701,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           env: { ...process.env },
           windowsHide: true,
           detached: !isWin,
-          stdio: ['ignore', 'pipe', 'pipe']
+          stdio: [isWin ? 'pipe' : 'ignore', 'pipe', 'pipe']
         })
 
         const finish = (exitCode: number | null, errText?: string): void => {
@@ -714,10 +710,10 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           clearTimeout(timer)
           if (signal) signal.removeEventListener('abort', onAbort)
 
-          const combined = [stdout.trimEnd(), stderr.trimEnd(), errText?.trim()]
+          const combined = [stdout.text().trimEnd(), stderr.text().trimEnd(), errText?.trim()]
             .filter(Boolean)
             .join('\n')
-          const output = truncateMiddle(combined || '(无输出)', MAX_BASH_OUTPUT_CHARS)
+          const output = truncateShellOutput(combined || '(无输出)', MAX_BASH_OUTPUT_CHARS)
           const isError =
             timedOut || Boolean(signal?.aborted) || (exitCode !== 0 && exitCode !== null)
           const prefix = timedOut
@@ -755,14 +751,14 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
 
         child.stdout?.setEncoding('utf8')
         child.stderr?.setEncoding('utf8')
-        child.stdout?.on('data', (chunk: string) => {
-          if (stdout.length < MAX_BASH_OUTPUT_CHARS * 2) stdout += chunk
-        })
-        child.stderr?.on('data', (chunk: string) => {
-          if (stderr.length < MAX_BASH_OUTPUT_CHARS * 2) stderr += chunk
-        })
+        child.stdout?.on('data', stdout.append)
+        child.stderr?.on('data', stderr.append)
         child.on('error', (err) => finish(1, err.message))
         child.on('close', (code) => finish(code))
+        if (isWin && child.stdin) {
+          child.stdin.on('error', (err) => finish(1, err.message))
+          child.stdin.end(command, 'utf8')
+        }
       })
     }
   }

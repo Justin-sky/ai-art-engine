@@ -124,6 +124,7 @@ import {
   searchPiSessions,
   stripRuntimeSystemMessages
 } from './piSessionStore'
+import { truncateShellOutput } from './piShellOutput'
 import { createPiWorkspaceTools } from './piWorkspaceTools'
 
 export { listStudioDomainSubagents }
@@ -1650,8 +1651,11 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           argsObj,
           ev.result?.details ?? undefined
         )
+        const errorText = ev.result?.content?.[0]?.text
         const detail = ev.isError
-          ? ev.result?.content?.[0]?.text?.slice(0, 240) || fallbackSummary.detail
+          ? (bareName === 'bash' && errorText
+              ? truncateShellOutput(errorText, 240)
+              : errorText?.slice(0, 240)) || fallbackSummary.detail
           : mcpRecord?.detail || fallbackSummary.detail
         const steps =
           mcpRecord && Date.now() - mcpRecord.at < 15_000 && mcpRecord.steps.length > 0
