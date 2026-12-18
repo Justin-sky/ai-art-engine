@@ -37,6 +37,8 @@ export const DASHSCOPE_DEFAULT_BASE_URL = 'https://dashscope.aliyuncs.com/compat
 export const MODELSCOPE_DEFAULT_BASE_URL = 'https://api-inference.modelscope.cn/v1'
 /** ComfyUI API 2（本机 comfy-api-proxy 默认 8189；云端填 https://cloud.comfy.org） */
 export const COMFYUI_DEFAULT_BASE_URL = 'http://127.0.0.1:8189'
+/** Tela Studio 算力节点（本机 / 局域网 H3 生图生视频；MCP JSON-RPC 直连 + Bearer token） */
+export const TELA_DEFAULT_BASE_URL = 'http://127.0.0.1:17890'
 /** MagicRouter（多供应商聚合，OpenAI 兼容；文本 / 图片 / 视频） */
 export const MAGICROUTER_DEFAULT_BASE_URL = 'https://api.magicrouter.ai/v1'
 /** Hyper3D Rodin（3D 模型生成） */
@@ -97,6 +99,8 @@ export type ModelProviderKind =
   | 'dashscope'
   | 'modelscope'
   | 'comfyui'
+  /** Tela Studio 算力节点：MiniMax H3 生图 / 生视频（MCP JSON-RPC 直连，异步任务队列） */
+  | 'tela'
   | 'magicrouter'
   /** NewAPI 中转网关（自建，OpenAI 兼容；按 /api/pricing 端点元数据区分对话与出图） */
   | 'newapi'
@@ -264,6 +268,13 @@ export const MODEL_PROVIDER_KINDS: readonly ModelProviderKindMeta[] = [
     label: 'ComfyUI',
     defaultBaseUrl: COMFYUI_DEFAULT_BASE_URL,
     credentialsUrl: 'https://docs.comfy.org/development/api-development/getting-an-api-key'
+  },
+  {
+    id: 'tela',
+    label: 'Tela',
+    /** 本机 / 局域网算力节点（Tela Studio）；API Key 填 Tela Studio 设置里的 MCP Bearer token */
+    defaultBaseUrl: TELA_DEFAULT_BASE_URL,
+    credentialsUrl: ''
   },
   {
     id: 'magicrouter',

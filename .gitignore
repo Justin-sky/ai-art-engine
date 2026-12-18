@@ -23,3 +23,6 @@ resources/yolo-models/*.onnx
 resources/face-models/*.onnx
 
 scripts/splat-inspect/.runtime/
+
+# DSH profile 级 MCP bundle（cordis.patch.yml 内含 Tela/AIAE 明文 token，严禁入库）
+dsh-bundles/

@@ -624,6 +624,7 @@ export default {
         dashscope: '获取百炼 API Key：',
         modelscope: '获取访问令牌：',
         comfyui: '本机可空 Key；云端 API Key：',
+        tela: '获取节点 MCP API Key（Tela Studio → 局域网 MCP 服务）：',
         magicrouter: '获取 MagicRouter API Key（mr- 开头）：',
         newapi: 'NewAPI 面板 → 令牌 → 添加令牌，复制 sk- 开头的那串：',
         tripo: '获取 Tripo API Key：',
@@ -805,6 +806,12 @@ export default {
           'ComfyUI API 2 声音：同一套 /api/v2/jobs，收取 type=audio 的输出。请使用 txt2audio 等 API 格式 workflow。',
         music:
           'ComfyUI API 2 音乐：与声音同一套 /api/v2/jobs。工作流推断不出音乐档，这里复用声音目录，勾选 music 工作流即可；歌词写在 CLIPTextEncode 的 lyrics 输入里。'
+      },
+      telaModalityHint: {
+        image:
+          'Tela 算力节点出图：走节点内置的局域网 MCP 服务（JSON-RPC，默认 http://127.0.0.1:17890）。API Key 填 Tela Studio 设置里的 MCP Bearer token；任务进入节点渲染队列，按 task_id 轮询。',
+        video:
+          'Tela 算力节点出视频：MiniMax-H3 文生 / 图生 / 首尾帧 / 多参考，异步任务队列轮询。参考图先经 upload_media 上传拿到受控媒体 id 再提交。'
       },
       magicrouterModalityHint: {
         text: 'MagicRouter 多供应商聚合（OpenAI 兼容），默认 Base URL 为 api.magicrouter.ai/v1，对应 /chat/completions；目录由 /models/live 拉取。',

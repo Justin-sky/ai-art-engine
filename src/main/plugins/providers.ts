@@ -17,6 +17,7 @@ import { miniMaxAdapter } from '../services/modelProviders/minimax/adapter'
 import { dashscopeAdapter } from '../services/modelProviders/dashscope/adapter'
 import { modelScopeAdapter } from '../services/modelProviders/modelscope/adapter'
 import { comfyUiAdapter } from '../services/modelProviders/comfyui/adapter'
+import { telaAdapter } from '../services/modelProviders/tela/adapter'
 import { magicRouterAdapter } from '../services/modelProviders/magicrouter/adapter'
 import { newApiAdapter } from '../services/modelProviders/newapi/adapter'
 import { tripoAdapter } from '../services/modelProviders/tripo/adapter'
@@ -77,6 +78,7 @@ export const builtinProviderPlugins = [
   createProviderPlugin(dashscopeAdapter),
   createProviderPlugin(modelScopeAdapter),
   createProviderPlugin(comfyUiAdapter),
+  createProviderPlugin(telaAdapter),
   createProviderPlugin(magicRouterAdapter),
   createProviderPlugin(newApiAdapter),
   createProviderPlugin(tripoAdapter),
