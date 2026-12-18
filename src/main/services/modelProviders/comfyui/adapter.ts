@@ -7,6 +7,8 @@ import type {
   GenerateImageResult,
   GenerateModel3dInput,
   GenerateModel3dJob,
+  GenerateMusicInput,
+  GenerateMusicResult,
   GenerateSpeechInput,
   GenerateSpeechResult,
   GenerateTextInput,
@@ -118,6 +120,16 @@ const E_COMFY_SPEECH_FAILED = defErr<{ detail: string }>(
   'provider.comfyui.speechFailed',
   ({ detail }) => `ComfyUI 声音生成失败: ${detail}`,
   ({ detail }) => `ComfyUI audio generation failed: ${detail}`
+)
+const E_COMFY_MUSIC_PROMPT_EMPTY = defErrSimple(
+  'provider.comfyui.musicPromptEmpty',
+  '音乐生成需要音乐描述（风格 / 情绪 / 场景）',
+  'Music generation requires a prompt describing the music (style / mood / scene)'
+)
+const E_COMFY_MUSIC_FAILED = defErr<{ detail: string }>(
+  'provider.comfyui.musicFailed',
+  ({ detail }) => `ComfyUI 音乐生成失败: ${detail}`,
+  ({ detail }) => `ComfyUI music generation failed: ${detail}`
 )
 
 type ComfyJobStatus =
@@ -644,6 +656,28 @@ async function prepareWorkflow(
   })
 }
 
+/**
+ * 音乐工作流的提示词注入。MiniMaxMusic3TextEncode 这类音乐节点用 caption / lyrics
+ * 字段，不在 injectComfyWorkflow 的 PROMPT_CLASSES（只认 CLIPTextEncode 系的 text
+ * 字段）里，通用注入不会写它们——不注入的话工作流会按文件里内嵌的示例文案跑。
+ * 这里把 prompt 写进第一个含 caption 字符串输入的节点，lyrics 写进所有含 lyrics
+ * 字符串输入的节点。
+ */
+function injectMusicWorkflow(workflow: ComfyApiWorkflow, prompt: string, lyrics: string): void {
+  let filledCaption = false
+  for (const node of Object.values(workflow)) {
+    const inputs = node.inputs
+    if (!inputs) continue
+    if (!filledCaption && typeof inputs.caption === 'string') {
+      inputs.caption = prompt
+      filledCaption = true
+    }
+    if (typeof inputs.lyrics === 'string') {
+      inputs.lyrics = lyrics
+    }
+  }
+}
+
 export const comfyUiAdapter: ModelProviderAdapter = {
   kind: 'comfyui',
 
@@ -661,6 +695,14 @@ export const comfyUiAdapter: ModelProviderAdapter = {
 
   async fetchCatalog(provider, modality: ModelModality): Promise<CatalogModel[]> {
     const discovered = await listUserdataWorkflowFiles(provider)
+    /**
+     * 目录分类：工作流按节点推断出 image / video / audio 三档，没有 music 一档
+     * （音乐工作流的输出节点也是 SaveAudio 一类，推断结果是 audio）。音乐页签
+     * 复用 audio 那一批：设置页把 TTS / 音乐能力都写进同一份目录快照，音乐节点
+     * 再从「音乐」页签的勾选里取模型，所以这里 `music` 直接按 `audio` 筛，
+     * 否则 ComfyUI 的音乐下拉永远是空的（`supportsMusicModality` 已经放行这家）。
+     */
+    const catalogModality = modality === 'music' ? 'audio' : modality
     const fromDisk = (
       await Promise.all(
         discovered.map(async (file) => {
@@ -714,8 +756,8 @@ export const comfyUiAdapter: ModelProviderAdapter = {
           }
         })
       )
-    ).filter((row) => row.modality === modality)
-    const remote = await fetchRemoteCatalog(provider, modality)
+    ).filter((row) => row.modality === catalogModality)
+    const remote = await fetchRemoteCatalog(provider, catalogModality)
     const local = fromDisk
     const seen = new Set(local.map((m) => m.id))
     return [...local, ...remote.filter((m) => !seen.has(m.id))]
@@ -867,6 +909,48 @@ export const comfyUiAdapter: ModelProviderAdapter = {
       return { model: modelId, voice: input.voice || modelId, format, filePath: tmpPath }
     } catch (err) {
       throw fail(E_COMFY_SPEECH_FAILED, { detail: await readComfyUiError(err) })
+    }
+  },
+
+  /**
+   * BGM / 音乐生成（同步等待）。与 generateSpeech 同一形状：workflow userdata 按
+   * modelId 加载 → 注入 caption/lyrics → 提交 → 轮询 → 取音频输出 URL → 下载到
+   * 临时目录，只返回 filePath；落盘登记由 facade 的 generateMusicAsset 统一负责。
+   *
+   * lyrics 语义与门面契约一致：instrumental 缺省 true（纯音乐）时一律清空歌词，
+   * 防止工作流文件内嵌的示例歌词被唱出来；显式 instrumental=false 且给了歌词才写入。
+   */
+  async generateMusic(
+    provider: ModelProviderInstance,
+    modelId: string,
+    input: GenerateMusicInput
+  ): Promise<GenerateMusicResult> {
+    const prompt = input.prompt.trim()
+    if (!prompt) throw fail(E_COMFY_MUSIC_PROMPT_EMPTY)
+    try {
+      const graph = await prepareWorkflow(provider, modelId, { prompt, seed: undefined })
+      injectMusicWorkflow(
+        graph,
+        prompt,
+        input.instrumental === false ? (input.lyrics ?? '').trim() : ''
+      )
+      const submitted = await submitJob(provider, graph)
+      const done = await waitForJob(provider, submitted)
+      const url = outputUrls(done, 'audio')[0]
+      if (!url) throw fail(E_COMFY_NO_AUDIO_OUTPUT)
+
+      const client = createComfyUiLongClient(provider)
+      const { data, headers } = await client.get<ArrayBuffer>(url, { responseType: 'arraybuffer' })
+      const contentType = String(headers['content-type'] ?? '')
+      const ext = contentType.includes('wav') || contentType.includes('pcm') ? 'wav' : 'mp3'
+      const tmpDir = join(process.cwd(), '.aiartengine-tmp', 'music')
+      if (!existsSync(tmpDir)) mkdirSync(tmpDir, { recursive: true })
+      const tmpPath = join(tmpDir, `music-${Date.now()}.${ext}`)
+      writeFileSync(tmpPath, Buffer.from(data))
+      return { model: modelId, filePath: tmpPath }
+    } catch (err) {
+      if (isAppError(err)) throw err
+      throw fail(E_COMFY_MUSIC_FAILED, { detail: await readComfyUiError(err) })
     }
   },
 

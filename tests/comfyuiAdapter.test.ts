@@ -323,6 +323,34 @@ describe('comfyUiAdapter', () => {
     expect(videos.map((m) => m.id)).toContain('wan22_animate')
   })
 
+  it('lists audio workflows for the music tab (music reuses the audio catalog)', async () => {
+    getMock.mockImplementation((url: string, config?: { params?: { dir?: string } }) => {
+      if (url === '/api/userdata' && config?.params?.dir === 'workflows') {
+        return Promise.resolve({ data: ['workflows/music_minimax.json'] })
+      }
+      if (decodeURIComponent(String(url)).includes('music_minimax.json')) {
+        return Promise.resolve({
+          data: {
+            '1': { class_type: 'CLIPTextEncode', inputs: { text: 'old' } },
+            '2': { class_type: 'SaveAudio', inputs: { audio: ['1', 0] } }
+          }
+        })
+      }
+      if (String(url).includes('/api/workflow_templates')) {
+        return Promise.reject(new Error('no templates'))
+      }
+      if (String(url).includes('/api/userdata')) {
+        return Promise.reject(new Error('skip'))
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    const audio = await comfyUiAdapter.fetchCatalog(provider(), 'audio')
+    const music = await comfyUiAdapter.fetchCatalog(provider(), 'music')
+    expect(audio.map((m) => m.id)).toContain('music_minimax')
+    // 音乐页签没有独立的目录档位：直接复用 audio 那一批，否则音乐下拉永远为空
+    expect(music.map((m) => m.id)).toEqual(audio.map((m) => m.id))
+  })
+
   it('classifies a generically named workflow by its node types', async () => {
     const encoded = `/api/userdata/${encodeURIComponent('workflows/my-flow.json')}`
     getMock.mockImplementation((url: string, config?: { params?: { dir?: string } }) => {
