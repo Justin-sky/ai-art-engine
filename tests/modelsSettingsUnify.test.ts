@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  catalogEntryFromModel,
   classifyVolcengineArkModelModality,
   createEmptyModalityMap,
   createEmptyModelsSettings,
@@ -16,8 +17,63 @@ import {
   MODELSCOPE_DEFAULT_BASE_URL,
   normalizeModelsSettings,
   pickActiveProvider,
-  VOLCENGINE_ARK_DEFAULT_BASE_URL
+  syncModalityCatalogEntries,
+  VOLCENGINE_ARK_DEFAULT_BASE_URL,
+  withSavedTextContext
 } from '../src/shared/modelProvider'
+
+describe('text model context snapshots', () => {
+  const model = { id: 'chat', name: 'Chat', modality: 'text' } as const
+  const saved = {
+    id: model.id,
+    name: model.name,
+    capabilities: { context_length: 500_000, reasoning: true }
+  }
+
+  it('keeps the window when reselecting a static row or adding the same ID manually', () => {
+    const restored = withSavedTextContext(model, saved)
+    expect(catalogEntryFromModel(restored).capabilities).toEqual({ context_length: 500_000 })
+    expect(catalogEntryFromModel(model, saved)).toEqual(catalogEntryFromModel(restored))
+    expect(model).not.toHaveProperty('capabilities')
+  })
+
+  it('preserves missing windows and replaces them when a refresh supplies a new limit', () => {
+    const provider = createProviderInstance('custom')
+    const text = provider.modalities.text
+    text.selectedModelIds = [model.id]
+    text.catalog = { chat: saved }
+    syncModalityCatalogEntries(text, [model])
+    expect(text.catalog?.chat.capabilities).toEqual({ context_length: 500_000 })
+    syncModalityCatalogEntries(text, [
+      { ...model, capabilities: { context_length: 0, reasoning: false } }
+    ])
+    expect(text.catalog?.chat.capabilities).toEqual({ context_length: 500_000, reasoning: false })
+    syncModalityCatalogEntries(text, [{ ...model, capabilities: { inputTokenLimit: '128000' } }])
+    const restored = normalizeModelsSettings({ providers: [provider] }).providers[0].modalities.text
+    expect(restored.catalog?.chat.capabilities?.context_length).toBe(128_000)
+  })
+
+  it('does not copy a window to another ID or to a non-text catalog', () => {
+    expect(catalogEntryFromModel({ ...model, id: 'other' }, saved).capabilities).toBeUndefined()
+    expect(
+      catalogEntryFromModel({ ...model, modality: 'image' }, saved).capabilities
+    ).toBeUndefined()
+  })
+
+  it('migrates an OpenAI text alias with its snapshot and prefers the canonical entry', () => {
+    const provider = createProviderInstance('openai')
+    const text = provider.modalities.text
+    const alias = 'gpt-6.1'
+    const id = 'gpt-6.1-sol'
+    text.selectedModelIds = [alias]
+    text.catalog = { [alias]: { ...saved, id: alias } }
+    const reload = () =>
+      normalizeModelsSettings({ providers: [provider] }).providers[0].modalities.text
+    expect(reload().catalog?.[id]?.capabilities?.context_length).toBe(500_000)
+    text.catalog[id] = { id, name: id, capabilities: { context_length: 272_000 } }
+    expect(reload().catalog?.[id]?.capabilities?.context_length).toBe(272_000)
+  })
+})
 
 describe('normalizeModelsSettings', () => {
   it('normalizes providers list', () => {

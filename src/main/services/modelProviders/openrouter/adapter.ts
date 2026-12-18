@@ -33,6 +33,7 @@ import { supportsNativeTransparentImageModel } from '@shared/graph/userPromptSch
 import { isOpenRouterMusicModel } from '@shared/modelProviders/openrouter/audioModality'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { readContextWindow } from '@shared/contextMetadata'
 import { fail } from '@shared/errors/appError'
 import {
   createProviderHttpClient,
@@ -213,7 +214,7 @@ export const openRouterAdapter: ModelProviderAdapter = {
         modality: 'text' as const,
         capabilities: {
           architecture: m.architecture,
-          context_length: m.context_length,
+          context_length: readContextWindow(m),
           pricing: m.pricing,
           supported_parameters: m.supported_parameters
         }

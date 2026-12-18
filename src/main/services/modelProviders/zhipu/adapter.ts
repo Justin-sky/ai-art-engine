@@ -19,6 +19,7 @@ import {
 import { resolveZhipuImageSize } from '@shared/modelProviders/zhipu/imageSize'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { textCatalogRows } from '../textCatalog'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import {
   createProviderHttpClient,
@@ -83,13 +84,8 @@ export const zhipuAdapter: ModelProviderAdapter = {
     const client = createProviderHttpClient(provider)
     try {
       const { data } = await client.get<{ data?: Array<{ id?: string }> }>('/models')
-      const rows = (data.data ?? [])
-        .map((m) => String(m.id ?? '').trim())
-        .filter(Boolean)
-        .filter(isZhipuTextModelId)
-      if (rows.length) {
-        return rows.map((id) => ({ id, name: id, modality: 'text' as const }))
-      }
+      const rows = textCatalogRows(data.data ?? [], isZhipuTextModelId)
+      if (rows.length) return rows
     } catch {
       // GET /models 不可用时回退静态 GLM 列表
     }

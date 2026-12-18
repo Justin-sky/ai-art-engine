@@ -7,6 +7,7 @@ import type {
 } from '@shared/modelProvider'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import { PROVIDER_ERRORS } from '../catalog'
+import { textCatalogRows } from '../textCatalog'
 import {
   createProviderHttpClient,
   formatAuthError,
@@ -107,10 +108,7 @@ export async function listAnthropicModels(
         headers: { 'x-api-key': provider.apiKey.trim(), 'anthropic-version': ANTHROPIC_API_VERSION }
       }
     )
-    return (data.data ?? [])
-      .map((m) => String(m.id ?? '').trim())
-      .filter(Boolean)
-      .map((id) => ({ id, name: id, modality: 'text' as const }))
+    return textCatalogRows(data.data ?? [])
   } catch (err) {
     const status = axios.isAxiosError(err) ? err.response?.status : undefined
     // 网关不提供 /v1/models 时回退空目录（用户可手填模型 id）

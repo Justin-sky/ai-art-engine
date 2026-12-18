@@ -1,6 +1,7 @@
 /** Model provider + catalog types shared by main/renderer */
 
 import { meshOpsProvidersFor } from './meshOps'
+import { readContextWindow } from './contextMetadata'
 import {
   normalizeCustomHttpProfile,
   type CustomHttpProfile
@@ -932,10 +933,25 @@ export function providerModelDisplayName(kind: ModelProviderKind, modelId: strin
   return PROVIDER_MODEL_DISPLAY_NAMES[kind]?.[id.toLowerCase()] ?? id
 }
 
+type CatalogEntrySource = SavedCatalogModelEntry & { modality?: ModelModality }
+
+/** 文本目录可能只返回 ID。保留同一模型上次声明的窗口，不沿用其他过期能力。 */
+export function withSavedTextContext<T extends CatalogEntrySource>(
+  model: T,
+  saved?: SavedCatalogModelEntry
+): T {
+  if (model.modality !== 'text') return model
+  const context =
+    readContextWindow(model) ?? (saved?.id === model.id ? readContextWindow(saved) : undefined)
+  if (!context || context === model.capabilities?.context_length) return model
+  return { ...model, capabilities: { ...model.capabilities, context_length: context } }
+}
+
 export function catalogEntryFromModel(
-  model: Pick<CatalogModel, 'id' | 'name' | 'capabilities'>
+  model: CatalogEntrySource,
+  saved?: SavedCatalogModelEntry
 ): SavedCatalogModelEntry {
-  const capabilities = cloneJsonRecord(model.capabilities)
+  const capabilities = cloneJsonRecord(withSavedTextContext(model, saved).capabilities)
   return {
     id: model.id,
     name: model.name?.trim() || model.id,
@@ -946,13 +962,13 @@ export function catalogEntryFromModel(
 /** 按当前勾选列表，用远端目录刷新/裁剪 catalog 快照 */
 export function syncModalityCatalogEntries(
   config: ModalityModelConfig,
-  models: Array<Pick<CatalogModel, 'id' | 'name' | 'capabilities'>>
+  models: readonly CatalogEntrySource[]
 ): void {
   const byId = new Map(models.map((m) => [m.id, m]))
   const next: Record<string, SavedCatalogModelEntry> = { ...(config.catalog ?? {}) }
   for (const id of config.selectedModelIds) {
     const model = byId.get(id)
-    if (model) next[id] = catalogEntryFromModel(model)
+    if (model) next[id] = catalogEntryFromModel(model, next[id])
   }
   for (const id of Object.keys(next)) {
     if (!config.selectedModelIds.includes(id)) delete next[id]
@@ -2389,15 +2405,21 @@ function normalizeModelIdForProvider(id: string, kind: ModelProviderKind): strin
 
 function normalizeModalityConfig(
   raw: Partial<ModalityModelConfig> | null | undefined,
-  kind: ModelProviderKind
+  kind: ModelProviderKind,
+  migrateTextAliases = false
 ): ModalityModelConfig {
   const rawSelected = Array.isArray(raw?.selectedModelIds)
     ? raw.selectedModelIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
     : []
   const selected: string[] = []
+  let entries = raw?.catalog
   for (const rawId of rawSelected) {
     const id = normalizeModelIdForProvider(rawId, kind)
     if (id && !selected.includes(id)) selected.push(id)
+    // 旧别名改为正式 ID 时，目录快照也要跟着迁移。已有正式 ID 的快照优先。
+    if (migrateTextAliases && id !== rawId && entries?.[rawId] && !entries[id]) {
+      entries = { ...entries, [id]: entries[rawId] }
+    }
   }
   const normalizedDefault =
     typeof raw?.defaultModelId === 'string' && raw.defaultModelId
@@ -2407,7 +2429,7 @@ function normalizeModalityConfig(
     normalizedDefault && selected.includes(normalizedDefault)
       ? normalizedDefault
       : (selected[0] ?? '')
-  const catalog = normalizeSavedCatalog(raw?.catalog, selected, kind)
+  const catalog = normalizeSavedCatalog(entries, selected, kind)
   const defaultVoice = typeof raw?.defaultVoice === 'string' ? raw.defaultVoice.trim() : ''
   const voiceLabels = normalizeVoiceLabels(raw?.voiceLabels)
   return {
@@ -2473,7 +2495,7 @@ function normalizeModalityMap(
   const empty = createEmptyModalityMap()
   if (!raw || typeof raw !== 'object') return empty
   return {
-    text: normalizeModalityConfig(raw.text, kind),
+    text: normalizeModalityConfig(raw.text, kind, kind === 'openai'),
     image: normalizeModalityConfig(raw.image, kind),
     video: normalizeModalityConfig(raw.video, kind),
     audio: normalizeModalityConfig(raw.audio, kind),

@@ -26,10 +26,12 @@ import {
   resolveCustomApiStyle,
   type ModelProviderInstance
 } from '@shared/modelProvider'
+import { resolveGoogleOpenAiBaseUrl } from '@shared/modelProviders/google/modelCapabilities'
 import {
-  resolveGoogleChatModelId,
-  resolveGoogleOpenAiBaseUrl
-} from '@shared/modelProviders/google/modelCapabilities'
+  catalogContextWindow,
+  chatModelRoute,
+  getChatContextWindow
+} from '@shared/chatModelContext'
 import {
   doesOpenAiModelSupportReasoningNone,
   normalizeOpenAiTextModelId
@@ -145,63 +147,14 @@ function positiveFiniteInt(value: unknown): number | null {
   return Number.isFinite(num) && num >= 4_096 ? Math.round(num) : null
 }
 
-/**
- * 解析文本模型真实上下文窗口（contextWindow）：
- * 1) 优先读取供应商目录缓存中的 `capabilities.context_length`（如 OpenRouter 下 `deepseek/deepseek-v4.1-flash` 为 ~1M）；
- * 2) 未缓存目录元数据时按主流模型 ID 家族精准匹配（对齐渲染进程 `ChatPanel.vue` 的窗口表）；
- * 3) 彻底消除把 1M 窗口模型硬编码成 128K 导致会话进行到 ~130K–280K 时被 `clampMaxTokensToContext` 扼杀到 `max_completion_tokens: 1` 的缺陷。
- */
+/** 已知窗口与聊天面板共用。未知模型的预算仅供 Pi 运行时使用。 */
 export function resolveChatModelContextWindow(
   modelId: string,
   provider?: Pick<ModelProviderInstance, 'providerKind'>,
   capabilities?: Record<string, unknown>
 ): number {
-  const topProvider = capabilities?.top_provider as Record<string, unknown> | undefined
-  const fromCatalog =
-    positiveFiniteInt(capabilities?.context_length) ??
-    positiveFiniteInt(topProvider?.context_length) ??
-    positiveFiniteInt(capabilities?.max_input_tokens)
-  if (fromCatalog) return fromCatalog
-
-  const raw = modelId.trim().toLowerCase()
-  // 剥离 OpenRouter / 聚合网关常见前缀（如 `deepseek/deepseek-v4.1-flash` -> `deepseek-v4.1-flash`）
-  const bare = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw
-
-  if (bare === 'qwen-long' || /\bqwen-long\b/.test(bare)) return 10_000_000
-  if (bare === 'moonshot-v1-8k') return 8_192
-  if (bare === 'moonshot-v1-32k' || bare === 'qwen-max') return 32_768
-
-  // 1M 级超长上下文家族
-  if (
-    /\b(deepseek-v4|deepseek-flash|gemini-|gpt-4\.1|gpt-5\.[4-9]|gpt-6|qwen3\.7|qwen-turbo)\b/.test(
-      bare
-    ) ||
-    /\bclaude-(?:opus|sonnet)-4-6\b/.test(bare)
-  ) {
-    return 1_048_576
-  }
-
-  // 400K 级（GPT-5 / 5.1 / 5.2 / 5.3 系列）
-  if (/\bgpt-5(?:\.[0-3])?(?:$|[-_])/.test(bare)) {
-    return 400_000
-  }
-
-  // 256K 级
-  if (/\b(kimi-k2\.5|doubao-|seed-|qwen3-coder|qwen3-max)\b/.test(bare)) {
-    return 262_144
-  }
-
-  // 200K 级（Claude 3/4/4.5、GLM-5、OpenAI o1/o3/o4、MiniMax）
-  if (/\b(claude-|glm-5|o1|o3|o4|codex-mini|minimax)\b/.test(bare)) {
-    return 200_000
-  }
-
-  // 128K 级明确匹配（DeepSeek V3/R1、GPT-4o、Kimi K2、GLM-4、Grok 3/4、Qwen Plus）
-  if (/\b(deepseek-|gpt-4o|chatgpt-4o|kimi-|moonshot-v1-128k|glm-4|grok-|qwen-plus)\b/.test(bare)) {
-    return 131_072
-  }
-
-  // 未知自定义模型 ID 按供应商类型保守给足窗口
+  const window = getChatContextWindow(modelId, provider, capabilities)
+  if (window) return window
   if (provider?.providerKind === 'google') return 1_048_576
   if (provider?.providerKind === 'openrouter') return 262_144
   if (provider?.providerKind === 'anthropic') return 200_000
@@ -217,7 +170,7 @@ export function resolveChatModelMaxTokens(
   contextWindow: number,
   capabilities?: Record<string, unknown>
 ): number {
-  const halfWindow = Math.max(MIN_SAFE_OUTPUT_TOKENS, Math.floor(contextWindow / 2))
+  const halfWindow = Math.max(1, Math.floor(contextWindow / 2))
   const topProvider = capabilities?.top_provider as Record<string, unknown> | undefined
   const fromCatalog =
     positiveFiniteInt(topProvider?.max_completion_tokens) ??
@@ -406,25 +359,13 @@ export function resolvePiModelFromProviders(
       return { model, thinkingLevel, apiKey, provider: p }
     }
 
-    const isGoogle =
-      p.providerKind === 'google' || /generativelanguage\.googleapis\.com/i.test(rawBaseUrl)
-    const isOpenRouter = p.providerKind === 'openrouter' || /\bopenrouter\.ai\b/i.test(rawBaseUrl)
-    const isOfficialOpenAi =
-      p.providerKind === 'openai' && (!rawBaseUrl || /\bapi\.openai\.com\b/i.test(rawBaseUrl))
-    const isOpenAiGpt5PlusFamily =
-      !isGoogle &&
-      !isOpenRouter &&
-      p.providerKind !== 'deepseek' &&
-      /^(?:openai\/)?gpt-(?:[5-9]|\d{2,})(?:[-.]|$)/i.test(rawModelId)
-
-    const resolvedModelId = isGoogle
-      ? resolveGoogleChatModelId(rawModelId)
-      : isOfficialOpenAi || isOpenAiGpt5PlusFamily
-        ? normalizeOpenAiTextModelId(rawModelId, { hasTools: hasTools && !thinkingEnabled })
-        : rawModelId
-    const capabilities = rawCapabilities ?? textCfg.catalog?.[resolvedModelId]?.capabilities
+    const { resolvedModelId, isGoogle, isOpenRouter, isOfficialOpenAi, isOpenAiGpt5PlusFamily } =
+      chatModelRoute(rawModelId, p, rawBaseUrl, hasTools && !thinkingEnabled)
+    const capabilities = textCfg.catalog?.[resolvedModelId]?.capabilities ?? rawCapabilities
     const baseUrl = normalizeOpenAiBaseUrl(p, rawBaseUrl)
-    const contextWindow = resolveChatModelContextWindow(resolvedModelId, p, capabilities)
+    const contextWindow =
+      catalogContextWindow(textCfg.catalog, rawModelId, resolvedModelId) ??
+      resolveChatModelContextWindow(resolvedModelId, p)
     const maxTokens = resolveChatModelMaxTokens(resolvedModelId, contextWindow, capabilities)
     const defaultMap =
       !isGoogle && !isOpenRouter
@@ -792,9 +733,11 @@ export function enforceOpenAiToolsLimitPayload(
   payload: unknown,
   maxTools = OPENAI_HARD_MAX_TOOLS,
   minOutputTokens = MIN_SAFE_OUTPUT_TOKENS,
-  model?: Pick<Model<Api>, 'id' | 'api' | 'provider' | 'baseUrl'>
+  model?: Pick<Model<Api>, 'id' | 'api' | 'provider' | 'baseUrl'> & { maxTokens?: number }
 ): unknown {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
+  // 小窗口本地模型的输出预算可能低于通用下限，保留 SDK 按剩余空间计算的值。
+  if (model?.maxTokens && model.maxTokens < minOutputTokens) minOutputTokens = 0
   const record = payload as Record<string, unknown>
   let changed = false
   const next: Record<string, unknown> = { ...record }

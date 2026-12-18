@@ -14,6 +14,7 @@ import type {
 } from '@shared/modelProvider'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { textCatalogRows } from '../textCatalog'
 import { fail, defErr } from '@shared/errors/appError'
 import { createProviderHttpClient, formatAuthError, isAuthFailure, readHttpError } from '../http'
 import { generateOpenAiCompatibleText } from '../openaiCompat'
@@ -66,11 +67,7 @@ export const moonshotAdapter: ModelProviderAdapter = {
     const client = createProviderHttpClient(provider)
     try {
       const { data } = await client.get<{ data?: Array<{ id?: string }> }>('/models')
-      return (data.data ?? [])
-        .map((m) => String(m.id ?? '').trim())
-        .filter(Boolean)
-        .filter(isMoonshotTextModelId)
-        .map((id) => ({ id, name: id, modality: 'text' as const }))
+      return textCatalogRows(data.data ?? [], isMoonshotTextModelId)
     } catch (err) {
       throw fail(PROVIDER_ERRORS.actionFailed, {
         action: 'listModels',

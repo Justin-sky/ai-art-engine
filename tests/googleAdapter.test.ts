@@ -94,6 +94,7 @@ describe('googleAdapter', () => {
         models: [
           {
             name: 'models/gemini-2.5-flash',
+            inputTokenLimit: 1048576,
             supportedGenerationMethods: ['generateContent', 'countTokens']
           },
           {
@@ -108,6 +109,13 @@ describe('googleAdapter', () => {
       }
     })
     const models = await googleAdapter.fetchCatalog(provider(), 'text')
+    expect(createMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        headers: expect.objectContaining({ 'x-goog-api-key': 'ai-test' })
+      })
+    )
+    expect(models[0].capabilities?.context_length).toBe(1_048_576)
     expect(models.map((m) => m.id).sort()).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro'])
   })
 

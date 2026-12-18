@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { Agent, type AgentEvent, type AgentMessage } from '@earendil-works/pi-agent-core'
-import type { ImageContent } from '@earendil-works/pi-ai'
+import type { AssistantMessage, ImageContent } from '@earendil-works/pi-ai'
+import { calculateContextTokens, estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
+import { contentText } from '@earendil-works/pi-ai/utils/text'
+import { catalogContextWindow, getChatContextWindow } from '@shared/chatModelContext'
 import { parseClaudeSkillMarkdown, parseGitHubSkillSourceUrl } from '@shared/claudeSkill'
 import { defErrSimple, formatBi } from '@shared/errors/appError'
 import { modalityConfig } from '@shared/modelProvider'
@@ -51,7 +54,7 @@ import {
 import { normalizeChatMode } from '@shared/mcpModeAccess'
 import { stripMcpToolPrefix, summarizeMcpToolOperation } from '@shared/mcpToolOperationSummary'
 import { sniffImageMimeFromBytes } from '@shared/media/imageMimeSniff'
-import { sanitizeToolCardText, stringifyToolCardArgs } from '@shared/piToolCard'
+import { sanitizeToolCardText } from '@shared/piToolCard'
 import { PROJECT_MEMORY_INJECT_LIMIT, PROJECT_MEMORY_RELATIVE_PATH } from '@shared/projectMemory'
 import { broadcastToAllWindows } from '../broadcast'
 import {
@@ -107,7 +110,9 @@ import {
   isPiQuotaError,
   piMultiApiStreamFn,
   prepareLooseToolArguments,
+  resolveChatModelContextWindow,
   resolvePiModelFromProviders,
+  type ResolvedPiChatModel,
   type RuntimeAgentTool
 } from './piModelResolver'
 import {
@@ -129,6 +134,7 @@ import {
 } from './piSessionStore'
 import { truncateShellOutput } from './piShellOutput'
 import { formatPiToolOutput } from './piToolOutput'
+import { createPiToolPreview, stringifyPiToolStartArgs } from './piToolPreview'
 import {
   buildPersistentStartPrompt,
   makePersistentGoal,
@@ -226,6 +232,45 @@ function emitHarnessEvent(
     ...(runId ? { runId } : {})
   }
   broadcastToAllWindows(IpcChannels.HARNESS_EVENT, payload)
+}
+
+function contextUsageEvent(
+  selectedId: string | undefined,
+  resolved: ResolvedPiChatModel | null,
+  messages: readonly AgentMessage[],
+  response?: AssistantMessage
+): Extract<HarnessEventCore, { type: 'context' }> {
+  const provider = resolved?.provider
+  const requestedModelId = selectedId?.trim() || resolved?.model.name
+  const modelId =
+    response?.responseModel?.trim() || response?.model || resolved?.model.id || requestedModelId
+  const resolvedModelId = resolved?.model.id
+  const catalog = provider ? modalityConfig(provider, 'text').catalog : undefined
+  // 运行时为未知模型设置的保守压缩阈值不能当成厂商声明的窗口。
+  const contextWindow = modelId
+    ? (catalogContextWindow(
+        catalog,
+        requestedModelId ?? modelId,
+        resolvedModelId ?? modelId,
+        modelId
+      ) ?? getChatContextWindow(modelId, provider))
+    : undefined
+  const reported = response?.usage ? calculateContextTokens(response.usage) : 0
+  const estimated = !Number.isFinite(reported) || reported <= (response?.usage?.output ?? 0)
+  // 压缩后、上游未报告用量或只报告输出时，不能套用历史消息中其他请求的 usage。
+  const used = estimated
+    ? messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0)
+    : reported
+  return {
+    type: 'context',
+    providerId: provider?.id,
+    requestedModelId,
+    resolvedModelId,
+    modelId,
+    ...(contextWindow ? { contextWindow } : {}),
+    used,
+    estimated
+  }
 }
 
 const askUserBroker = new PiAskUserBroker({
@@ -1209,7 +1254,7 @@ function buildNativeCoordinationTools(opts: {
               parentId: view.anchorCallId,
               name: ev.toolName,
               state: 'start',
-              args: stringifyToolCardArgs(ev.args)
+              args: stringifyPiToolStartArgs(ev.toolName, ev.args)
             })
           } else if (ev.type === 'tool_execution_end') {
             view.activeTool = undefined
@@ -1247,6 +1292,7 @@ function buildNativeCoordinationTools(opts: {
       try {
         await runPiAgentWithSelfHealing({
           agent: existing.agent,
+          provider: resolvedModel.provider,
           prompt,
           signal,
           isAborted: () => runner.abortRequested || Boolean(signal?.aborted)
@@ -1345,6 +1391,18 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     }
   }
 
+  const emitRunEnd = (answer?: string): void => {
+    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
+    // done 会触发下一条排队任务，必须在它之前交付本次运行的最终正文。中止时不定稿。
+    if (answer !== undefined)
+      emitHarnessEvent(publicSessionId, runId, { type: 'final', text: answer })
+    emitHarnessEvent(publicSessionId, runId, {
+      type: 'done',
+      runId,
+      ...(answer === undefined ? { aborted: true } : {})
+    })
+  }
+
   const cleanupAndPump = (): void => {
     runner.running = false
     runner.persistentRunId = undefined
@@ -1436,9 +1494,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         })
       }
       emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text: finalText })
-      emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-      emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
-      emitHarnessEvent(publicSessionId, runId, { type: 'final', text: finalText })
+      emitRunEnd(finalText)
       settleWaiter({ ok: res.ok, finalText, ...(res.ok ? {} : { error: finalText }) })
     } finally {
       cleanupAndPump()
@@ -1468,9 +1524,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     )
     const ack = '已记录您对本次会话的反馈，感谢支持！'
     emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text: ack })
-    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-    emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
-    emitHarnessEvent(publicSessionId, runId, { type: 'final', text: ack })
+    emitRunEnd(ack)
     settleWaiter({ ok: true, finalText: ack })
     cleanupAndPump()
     return
@@ -1480,11 +1534,17 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   if (/^\/compact(?=$|\s)/i.test(rawTask)) {
     emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
     const persisted = publicSessionId ? loadPiSession(dshHome(), publicSessionId) : null
+    const model = resolvePiModelFromProviders(settingsService.get().models?.providers ?? [], {
+      providerId: input.providerId,
+      modelId: input.model,
+      thinkingLevel: input.thinkingLevel,
+      hasTools: mode !== 'ask'
+    })
+    const kept = compactPiContextMessages(persisted?.messages ?? [], {
+      contextWindow: model?.model.contextWindow ?? resolveChatModelContextWindow(input.model ?? ''),
+      force: true
+    })
     if (persisted && publicSessionId && persisted.messages.length > 0) {
-      const kept = compactPiContextMessages(persisted.messages, {
-        contextWindow: 131_072,
-        force: true
-      })
       savePiSession(dshHome(), {
         sessionId: publicSessionId,
         cwd: workspace,
@@ -1494,11 +1554,10 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         messages: kept
       })
     }
+    emitHarnessEvent(publicSessionId, runId, contextUsageEvent(input.model, model, kept))
     const ack = '已压缩当前会话历史上下文，释放 Token 空间并保留近期关键上下文。'
     emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text: ack })
-    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-    emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
-    emitHarnessEvent(publicSessionId, runId, { type: 'final', text: ack })
+    emitRunEnd(ack)
     settleWaiter({ ok: true, finalText: ack })
     cleanupAndPump()
     return
@@ -1514,9 +1573,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         ? `当前目标：${runner.goal.objective}（状态：${runner.goal.phase}，第 ${runner.goal.round ?? 1}/${runner.goal.maxRounds ?? 8} 轮）`
         : '当前会话没有运行中的自主目标。可通过 `/goal <目标内容>` 启动。'
       emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
-      emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-      emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
-      emitHarnessEvent(publicSessionId, runId, { type: 'final', text })
+      emitRunEnd(text)
       settleWaiter({ ok: true, finalText: text })
       cleanupAndPump()
       return
@@ -1529,9 +1586,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       const text = `已更新自主目标状态：${arg}`
       emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
       emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
-      emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-      emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
-      emitHarnessEvent(publicSessionId, runId, { type: 'final', text })
+      emitRunEnd(text)
       settleWaiter({ ok: true, finalText: text })
       cleanupAndPump()
       return
@@ -1651,8 +1706,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   }
 
   if (runner.abortRequested) {
-    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-    emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
+    emitRunEnd()
     settleWaiter({ ok: false, error: '已中止' })
     cleanupAndPump()
     return
@@ -1773,8 +1827,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     await lazyManager.prewarmForPrompt(skillPreprocessed.taskText)
   }
   if (runner.abortRequested) {
-    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-    emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
+    emitRunEnd()
     settleWaiter({ ok: false, error: '已中止' })
     cleanupAndPump()
     return
@@ -1821,15 +1874,15 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       }
       return governance.beforeToolCall(ctx, sig)
     },
-    prepareNextTurnWithContext: (turn) => ({
-      context: {
-        messages: compactPiContextMessages(turn.context.messages, {
-          contextWindow: resolvedModel.model.contextWindow,
-          force: finishTurnController.consumeForceCompactFlag()
-        }),
-        tools: lazyManager.buildActiveTools()
-      }
-    }),
+    prepareNextTurnWithContext: (turn) => {
+      const messages = compactPiContextMessages(turn.context.messages, {
+        contextWindow: agentRef?.state.model.contextWindow ?? resolvedModel.model.contextWindow,
+        force: finishTurnController.consumeForceCompactFlag()
+      })
+      // SDK 仅替换循环内的请求快照，同步到会话状态，避免落盘或续跑时恢复已裁剪的历史。
+      if (agentRef) agentRef.state.messages = messages
+      return { context: { messages, tools: lazyManager.buildActiveTools() } }
+    },
     finishTurn: (turn) => finishTurnController.finishTurn(turn)
   })
   agentRef = agent
@@ -1846,10 +1899,15 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     })
   }
 
-  let accumulatedText = ''
+  let accumulatedText = '' // 保留流式事件和 runHarnessJobWait 的原有全文语义
+  let finalAnswer = ''
+  let continuingAnswer = false
+  let completedGoalSummary = ''
   let savedInitialPrompt = false
+  const preview = createPiToolPreview((event) => emitHarnessEvent(publicSessionId, runId, event))
   const activeToolsByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
   const flushUnclosedTools = (terminalState: 'done' | 'error'): void => {
+    preview.clear()
     for (const [callId, entry] of activeToolsByCallId) {
       emitHarnessEvent(publicSessionId, runId, {
         type: 'tool',
@@ -1864,6 +1922,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   agent.subscribe((ev: AgentEvent) => {
     switch (ev.type) {
       case 'message_end': {
+        preview.clear()
         // 首次模型请求也可能被中断。此处保存完整指令及附件，不只依赖状态条的短目标。
         if (runner.persistentRunId && !savedInitialPrompt && ev.message.role === 'user') {
           savedInitialPrompt = true
@@ -1888,10 +1947,18 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
             type: 'reasoning',
             text: sub.delta
           })
+        } else if (
+          !runner.abortRequested &&
+          (sub.type === 'toolcall_start' ||
+            sub.type === 'toolcall_delta' ||
+            sub.type === 'toolcall_end')
+        ) {
+          preview.update(sub)
         }
         break
       }
       case 'tool_execution_start': {
+        preview.clear()
         if (ev.toolName === 'ask_user') {
           finishTurnController.markBlockingInteraction()
         }
@@ -1906,13 +1973,22 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           state: 'start',
           ...(preSummary.detail ? { detail: sanitizeToolCardText(preSummary.detail) } : {}),
           ...(preSummary.steps.length ? { steps: preSummary.steps.map(sanitizeToolCardText) } : {}),
-          args: stringifyToolCardArgs(argsObj)
+          args: stringifyPiToolStartArgs(ev.toolName, argsObj)
         })
         break
       }
       case 'tool_execution_end': {
         const argsObj = activeToolsByCallId.get(ev.toolCallId)?.args ?? {}
         activeToolsByCallId.delete(ev.toolCallId)
+        // goal.summary 可能仍是前一次 update 的进度，只有本次 complete 提交的摘要能直接定稿。
+        if (
+          ev.toolName === 'goal_manage' &&
+          !ev.isError &&
+          argsObj.action === 'complete' &&
+          typeof argsObj.summary === 'string'
+        ) {
+          completedGoalSummary = argsObj.summary.trim()
+        }
         const bareName = stripMcpToolPrefix(ev.toolName)
         const settledKey = `${publicSessionId || ''}::${bareName}`
         const mcpRecord =
@@ -1953,6 +2029,19 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         break
       }
       case 'turn_end': {
+        const message = ev.message
+        if (
+          message.role === 'assistant' &&
+          message.stopReason !== 'error' &&
+          message.stopReason !== 'aborted'
+        ) {
+          // 工具调用前的说明和自主推进的中间回复都不属于最终答案。只有截断续写才拼接。
+          const usedTools =
+            ev.toolResults.length > 0 || message.content.some((b) => b.type === 'toolCall')
+          const text = usedTools ? '' : contentText(message.content)
+          finalAnswer = continuingAnswer && !usedTools ? finalAnswer + text : text
+          continuingAnswer = !usedTools && message.stopReason === 'length'
+        }
         if (
           runner.persistentRunId &&
           !quitting &&
@@ -1965,18 +2054,18 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
             stopForCheckpointFailure(runner)
           }
         }
-        if (ev.message.role === 'assistant') {
-          const used =
-            (ev.message.usage?.input ?? 0) +
-            (ev.message.usage?.cacheRead ?? 0) +
-            (ev.message.usage?.cacheWrite ?? 0) +
-            (ev.message.usage?.output ?? 0)
-          if (used > 0) {
-            emitHarnessEvent(publicSessionId, runId, {
-              type: 'context',
-              used
-            })
-          }
+        if (
+          ev.message.role === 'assistant' &&
+          ev.message.stopReason !== 'error' &&
+          ev.message.stopReason !== 'aborted' &&
+          !runner.abortRequested &&
+          persistenceSessionId === publicSessionId
+        ) {
+          emitHarnessEvent(
+            publicSessionId,
+            runId,
+            contextUsageEvent(input.model, resolvedModel, agent.state.messages, ev.message)
+          )
         }
         break
       }
@@ -1990,6 +2079,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   try {
     await runPiAgentWithSelfHealing({
       agent,
+      provider: resolvedModel.provider,
       prompt: finalPromptText,
       images: attachedImages.length > 0 ? attachedImages : undefined,
       isAborted: () => runner.abortRequested,
@@ -2018,11 +2108,13 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         : undefined)
 
     if (runner.persistentRunId && runner.goal?.persistent && !runner.abortRequested) {
-      const summary = runner.goal.summary?.trim()
-      if (runner.goal.phase === 'completed' && summary && !accumulatedText.includes(summary)) {
-        const text = (accumulatedText ? '\n\n' : '') + summary
-        accumulatedText += text
-        emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
+      if (runner.goal.phase === 'completed' && completedGoalSummary) {
+        finalAnswer = completedGoalSummary
+        if (!accumulatedText.includes(completedGoalSummary)) {
+          const text = (accumulatedText ? '\n\n' : '') + completedGoalSummary
+          accumulatedText += text
+          emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
+        }
       }
       if (runner.goal.phase === 'active') {
         publishGoal(
@@ -2051,9 +2143,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       settleWaiter({ ok: false, error: formattedErr, finalText: accumulatedText })
     } else {
       flushUnclosedTools('done')
-      emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-      emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
-      emitHarnessEvent(publicSessionId, runId, { type: 'final', text: accumulatedText })
+      emitRunEnd(
+        runner.abortRequested || lastAssistant?.stopReason === 'aborted' ? undefined : finalAnswer
+      )
       settleWaiter({ ok: true, finalText: accumulatedText })
     }
   } catch (err) {
@@ -2080,8 +2172,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       emitHarnessEvent(publicSessionId, runId, { type: 'error', message: rawMsg })
     } else {
       flushUnclosedTools('done')
-      emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-      emitHarnessEvent(publicSessionId, runId, { type: 'done', runId })
+      emitRunEnd()
     }
     settleWaiter({ ok: false, error: rawMsg, finalText: accumulatedText })
   } finally {

@@ -14,6 +14,7 @@ export function applyChatToolEvent(
     if (card?.kind !== 'tool' || card.key !== key) continue
     // 部分网关每步都从 call_0 开始编号，保留上一轮已经完成的输出。
     if (event.state === 'start' && card.state !== 'start' && event.id) break
+    if (event.state === 'start' && card.state !== 'start') card.startedAt = Date.now()
     card.state = event.state
     if (event.detail !== undefined) card.detail = event.detail
     if (event.steps?.length) card.steps = event.steps
@@ -31,6 +32,7 @@ export function applyChatToolEvent(
     id: event.id,
     parentId: event.parentId,
     state: event.state,
+    ...(event.state === 'start' ? { startedAt: Date.now() } : {}),
     detail: event.detail,
     args: event.args,
     output: event.output,

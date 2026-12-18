@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessEvent, HarnessRunInput } from '../src/shared/ipc'
 import { loadPiSession, savePiSession } from '../src/main/agent/piSessionStore'
+import { stringifyPiToolStartArgs } from '../src/main/agent/piToolPreview'
 
 // 保留实际 Pi SDK、工具执行、会话落盘与调度逻辑，只隔离桌面服务及外部网络。
 const desktop = vi.hoisted(() => ({
@@ -48,7 +49,17 @@ vi.mock('../src/main/services/settingsService', () => ({
             enabled: true,
             apiKey: 'test-key',
             baseUrl: 'https://provider.invalid/v1',
-            modalities: { text: { selectedModelIds: ['gpt-4o'] } }
+            modalities: {
+              text: {
+                selectedModelIds: ['gpt-4o', 'gpt-5.4-pro', 'gpt-5-mini', 'private', 'small'],
+                catalog: {
+                  'gpt-5.4-pro': { capabilities: { context_length: 200_000 } },
+                  'gpt-5.4': { capabilities: { context_length: 98_765 } },
+                  'gpt-5.4-mini': { capabilities: { context_length: 81_920 } },
+                  small: { capabilities: { context_length: 8_192 } }
+                }
+              }
+            }
           }
         ]
       }
@@ -84,14 +95,14 @@ const start: HarnessRunInput = {
 const request = vi.fn<typeof fetch>()
 let service: typeof import('../src/main/agent/piHarnessService')
 
-function goalCall(action: 'update' | 'complete', summary: string) {
+function goalCall(action: 'update' | 'complete' | 'pause', summary?: string, content?: string) {
   const tool = {
     index: 0,
     id: `call_${action}`,
     type: 'function',
     function: { name: 'goal_manage', arguments: JSON.stringify({ action, summary }) }
   }
-  const choices = [{ delta: { tool_calls: [tool] }, finish_reason: 'tool_calls' }]
+  const choices = [{ delta: { content, tool_calls: [tool] }, finish_reason: 'tool_calls' }]
   return new Response(`data: ${JSON.stringify({ choices })}\n\ndata: [DONE]\n\n`, {
     headers: { 'Content-Type': 'text/event-stream' }
   })
@@ -117,6 +128,305 @@ afterEach(async () => {
   await waitForIdle()
   vi.unstubAllGlobals()
   rmSync(desktop.home, { recursive: true, force: true })
+})
+
+describe('Pi 文件工具预览', () => {
+  function toolStream(name: string) {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c
+      }
+    })
+    request.mockReset().mockResolvedValueOnce(
+      new Response(body, {
+        headers: { 'Content-Type': 'text/event-stream' }
+      })
+    )
+    const encoder = new TextEncoder()
+    return {
+      send(fragment: string, finish = false) {
+        const tool = {
+          index: 0,
+          id: 'preview-call',
+          type: 'function',
+          function: { name, arguments: fragment }
+        }
+        const choices = [
+          { delta: { tool_calls: [tool] }, finish_reason: finish ? 'tool_calls' : null }
+        ]
+        controller.enqueue(encoder.encode('data: ' + JSON.stringify({ choices }) + '\n\n'))
+      },
+      close() {
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+        controller.close()
+      }
+    }
+  }
+
+  function previews() {
+    return desktop.events.filter((e) => e.type === 'tool_preview')
+  }
+
+  it('写入大文件时提前展示完整路径，正文增量不重复推送，不截断真实写入', async () => {
+    const stream = toolStream('write')
+    request.mockResolvedValueOnce(goalCall('complete', '已写入'))
+    await service.runHarnessTask({ ...start, workspace: desktop.home })
+    const file = join(desktop.home, 'preview.txt')
+    const chunk = 'private body '.repeat(1100)
+    const args = JSON.stringify({ path: 'preview.txt' })
+    try {
+      stream.send('{"path":"pre')
+      await vi.waitFor(() => expect(previews()).toMatchObject([{ name: 'write' }]))
+      expect(previews()[0].args).toBeUndefined()
+      stream.send('view.txt","content":"')
+      await vi.waitFor(() => expect(previews().at(-1)?.args).toBe(args))
+      expect(existsSync(file)).toBe(false)
+      expect(desktop.events.some((e) => e.type === 'tool' && e.name === 'write')).toBe(false)
+      for (let i = 0; i < 20; i++) stream.send(chunk)
+      stream.send('"}', true)
+    } finally {
+      stream.close()
+    }
+    await waitForIdle()
+    expect(readFileSync(file, 'utf8')).toBe(chunk.repeat(20))
+    expect(previews()).toMatchObject([{ name: 'write' }, { name: 'write', args }, { name: '' }])
+    expect(JSON.stringify(previews())).not.toContain('private body')
+    const startIndex = desktop.events.findIndex(
+      (e) => e.type === 'tool' && e.name === 'write' && e.state === 'start'
+    )
+    expect(startIndex).toBeGreaterThan(desktop.events.indexOf(previews().at(-1)!))
+    expect(desktop.events[startIndex]).toMatchObject({ args })
+  })
+
+  it('流式检索参数脱敏，取消后清除预览且不残留真实工具事件', async () => {
+    const stream = toolStream('search')
+    await service.runHarnessTask(start)
+    try {
+      stream.send('{"query":"token=private-value","path":"config')
+      await vi.waitFor(() => expect(previews().at(-1)?.args).toContain('token=***'))
+      expect(JSON.stringify(previews())).not.toContain('private-value')
+    } finally {
+      service.abortHarnessTask(sessionId)
+      stream.close()
+    }
+    await waitForIdle()
+    expect(previews().at(-1)).toMatchObject({ name: '' })
+    expect(desktop.events.some((e) => e.type === 'tool' && e.name === 'search')).toBe(false)
+  })
+
+  it.each(['read', 'write', 'edit'])('%s 超出卡片上限时只保留脱敏目标，不改变原参数', (name) => {
+    const content = 'a b '.repeat(65_000)
+    const args = { file_path: 'src/test.ts', content, token: 'private-value' }
+    expect(stringifyPiToolStartArgs(name, args)).toBe('{"file_path":"src/test.ts"}')
+    expect(args.content).toBe(content)
+    expect(stringifyPiToolStartArgs(name, { path: 'file', content: 'ok' })).toBe(
+      '{"path":"file","content":"ok"}'
+    )
+  })
+
+  it('编辑前后片段合计超限时仍保留经脱敏的文件名', () => {
+    const block = 'line '.repeat(26_000)
+    const args = {
+      path: 'token=private-value src/file.ts',
+      oldText: block,
+      newText: block + 'changed'
+    }
+    expect(stringifyPiToolStartArgs('edit', args)).toBe('{"path":"token=*** src/file.ts"}')
+  })
+})
+
+describe('Pi 最终回复与事件顺序', () => {
+  function reply(content: string, finish_reason = 'stop') {
+    const choices = [{ delta: { content }, finish_reason }]
+    return new Response(`data: ${JSON.stringify({ choices })}\n\ndata: [DONE]\n\n`, {
+      headers: { 'Content-Type': 'text/event-stream' }
+    })
+  }
+
+  function expectFinal(text: string) {
+    const terminal = desktop.events.filter((e) => e.type === 'final' || e.type === 'done')
+    expect(terminal).toMatchObject([
+      { type: 'final', text, sessionId, runId: expect.any(String) },
+      { type: 'done', sessionId, runId: terminal[0]?.runId }
+    ])
+  }
+
+  it('保留中间流和 waiter 全文，定稿仅拼接最后一次回答的截断续写', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(goalCall('update', '进度', '我先核对。'))
+      .mockResolvedValueOnce(reply('本次共完成 ', 'length'))
+      .mockResolvedValueOnce(reply('3 项。'))
+    const wait = await service.runHarnessJobWait({ ...start, persistentMode: false })
+    expect(wait).toMatchObject({ ok: true, finalText: '我先核对。本次共完成 3 项。' })
+    expect(
+      desktop.events
+        .filter((e) => e.type === 'assistant')
+        .map((e) => e.text)
+        .join('')
+    ).toBe(wait.finalText)
+    expectFinal('本次共完成 3 项。')
+  })
+
+  it('自主多轮只保留最后一条需要用户回答的问题', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('我先核对目录。'))
+      .mockResolvedValueOnce(reply('要保留原件吗？'))
+    await service.runHarnessTask(start)
+    await waitForIdle()
+    expectFinal('要保留原件吗？')
+  })
+
+  it('工具直接完成时优先交付目标摘要，忽略调用前的说明', async () => {
+    request.mockResolvedValueOnce(goalCall('complete', '已核验全部文件。', '即将完成。'))
+    await service.runHarnessTask(start)
+    await waitForIdle()
+    expectFinal('已核验全部文件。')
+  })
+
+  it('完成时未提交摘要，不回放早先的 update 进度', async () => {
+    request.mockResolvedValueOnce(goalCall('complete'))
+    await service.runHarnessTask(start)
+    await waitForIdle()
+    expectFinal('')
+  })
+
+  it('工具结束但没有正文时，不能将历史答案或中间发言当作本轮结果', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('上一轮的答复'))
+      .mockResolvedValueOnce(goalCall('pause', '', '检查中。'))
+    await service.runHarnessTask({ ...start, persistentMode: false })
+    await waitForIdle()
+    desktop.events.length = 0
+    await service.runHarnessTask(start)
+    await waitForIdle()
+    expectFinal('')
+  })
+
+  it('连续排队的指令各自在 done 之前交付所属轮次的结果', async () => {
+    request.mockReset().mockResolvedValueOnce(reply('第一轮'))
+    await service.runHarnessTask({ ...start, persistentMode: false })
+    await service.runHarnessTask({ ...start, persistentMode: false, task: '/goal status' })
+    await waitForIdle()
+    const terminal = desktop.events.filter((e) => e.type === 'final' || e.type === 'done')
+    expect(terminal.map((e) => e.type)).toEqual(['final', 'done', 'final', 'done'])
+    expect(terminal[0]).toMatchObject({ text: '第一轮', runId: terminal[1].runId })
+    expect(terminal[2]).toMatchObject({
+      text: expect.stringContaining('/goal'),
+      runId: terminal[3].runId
+    })
+    expect(terminal[0].runId).not.toBe(terminal[2].runId)
+  })
+})
+
+describe('Pi 会话上下文事件', () => {
+  function response(usage?: object, model?: string) {
+    const choices = [{ delta: { content: 'ok' }, finish_reason: 'stop' }]
+    return new Response(`data: ${JSON.stringify({ choices, usage, model })}\n\ndata: [DONE]\n\n`, {
+      headers: { 'Content-Type': 'text/event-stream' }
+    })
+  }
+
+  function contexts() {
+    return desktop.events.filter((event) => event.type === 'context')
+  }
+
+  it('使用归一化后的目录窗口，缓存只计算一次，换模型后缺失用量时重新估算', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        response({
+          prompt_tokens: 75_000,
+          prompt_tokens_details: { cached_tokens: 20_000, cache_write_tokens: 8_000 },
+          completion_tokens: 37
+        })
+      )
+      .mockResolvedValueOnce(response())
+    await service.runHarnessTask({ ...start, persistentMode: false, model: 'gpt-5.4-pro' })
+    await waitForIdle()
+    expect(contexts()).toMatchObject([
+      {
+        sessionId,
+        providerId: start.providerId,
+        requestedModelId: 'gpt-5.4-pro',
+        modelId: 'gpt-5.4',
+        used: 75_037,
+        contextWindow: 98_765,
+        estimated: false
+      }
+    ])
+    await service.runHarnessTask({ ...start, persistentMode: false, model: 'private' })
+    await waitForIdle()
+    const latest = contexts().at(-1)!
+    expect(latest).toMatchObject({ modelId: 'private', estimated: true })
+    expect(latest).not.toHaveProperty('contextWindow')
+    expect(latest.used).toBeGreaterThan(0)
+    expect(latest.used).toBeLessThan(75_000)
+  })
+
+  it('网关返回另一模型时采用实际模型，只报输出用量时标记为估算', async () => {
+    request.mockReset().mockResolvedValueOnce(response({ completion_tokens: 7 }, 'small'))
+    await service.runHarnessTask({ ...start, persistentMode: false, model: 'private' })
+    await waitForIdle()
+    const [event] = contexts()
+    expect(event).toMatchObject({
+      requestedModelId: 'private',
+      modelId: 'small',
+      contextWindow: 8_192,
+      estimated: true
+    })
+    expect(event.used).toBeGreaterThan(7)
+  })
+
+  it('协议失败时忽略错误帧，只报告最终自动回退模型的窗口', async () => {
+    const error = (status: number, message: string) =>
+      new Response(JSON.stringify({ error: { message } }), {
+        status,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    request
+      .mockReset()
+      .mockResolvedValueOnce(error(400, 'Function tools with reasoning_effort are not supported'))
+      .mockResolvedValueOnce(error(404, 'Cannot POST /v1/responses'))
+      .mockResolvedValueOnce(response({ prompt_tokens: 555, completion_tokens: 77 }))
+    await service.runHarnessTask({ ...start, persistentMode: false, model: 'gpt-5-mini' })
+    await waitForIdle()
+    expect(contexts()).toMatchObject([
+      {
+        requestedModelId: 'gpt-5-mini',
+        modelId: 'gpt-5.4-mini',
+        used: 632,
+        contextWindow: 81_920
+      }
+    ])
+  })
+
+  it('/compact 按选中模型的小窗口压缩并立即上报保留消息的估算量', async () => {
+    savePiSession(desktop.home, {
+      sessionId,
+      messages: [1, 2, 3].map((timestamp) => ({
+        role: 'user',
+        content: 'a'.repeat(20_000),
+        timestamp
+      }))
+    })
+    await service.runHarnessTask({ ...start, task: '/compact', model: 'small' })
+    await waitForIdle()
+    expect(request).not.toHaveBeenCalled()
+    expect(loadPiSession(desktop.home, sessionId)?.messages).toHaveLength(1)
+    expect(contexts()).toMatchObject([
+      {
+        requestedModelId: 'small',
+        modelId: 'small',
+        used: Math.ceil(20_000 / 3.5),
+        contextWindow: 8_192,
+        estimated: true
+      }
+    ])
+  })
 })
 
 describe('Pi 持续模式主进程', () => {
@@ -214,6 +524,9 @@ describe('Pi 持续模式主进程', () => {
       desktop.quit()
     }
     await waitForIdle()
+    expect(desktop.events.filter((event) => event.type === 'context')).toHaveLength(1)
+    expect(desktop.events.some((event) => event.type === 'final')).toBe(false)
+    expect(desktop.events.find((event) => event.type === 'done')).toMatchObject({ aborted: true })
     expect(loadPiSession(desktop.home, sessionId)?.goal).toMatchObject({
       id: goalId,
       phase: action === 'quit' ? 'active' : 'paused',

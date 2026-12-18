@@ -15,6 +15,7 @@ import type {
 } from '@shared/modelProvider'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import { createProviderHttpClient, formatAuthError, isAuthFailure, readHttpError } from '../http'
 import { generateOpenAiCompatibleImage, generateOpenAiCompatibleText } from '../openaiCompat'
@@ -88,9 +89,7 @@ interface RawModelEntry {
 }
 
 /** 一次拉取：令牌可见的模型清单（原始条目，保留端点类型） */
-async function fetchTokenModels(
-  provider: ModelProviderInstance
-): Promise<Array<{ id: string; supported_endpoint_types?: string[] }>> {
+async function fetchTokenModels(provider: ModelProviderInstance) {
   requireBaseUrl(provider)
   const client = createProviderHttpClient(provider)
   try {
@@ -98,6 +97,7 @@ async function fetchTokenModels(
     return (data.data ?? [])
       .map((m) => ({
         id: String(m.id ?? '').trim(),
+        row: m,
         ...(Array.isArray(m.supported_endpoint_types)
           ? { supported_endpoint_types: m.supported_endpoint_types.map((t) => String(t)) }
           : {})
@@ -218,7 +218,7 @@ export const newApiAdapter: ModelProviderAdapter = {
       const types = endpointTypesFor(model.id, model.supported_endpoint_types, meta)
       const isImage = isNewApiImageModel(model.id, types)
       if (modality === 'image' ? !isImage : isImage) continue
-      rows.push({ id: model.id, name: model.id, modality })
+      rows.push(withTextContext({ id: model.id, name: model.id, modality }, model.row))
     }
     return rows
   },

@@ -1733,6 +1733,8 @@ export interface HarnessCanvasEventResult {
 /** Harness：任务事件流核心载荷 */
 export type HarnessEventCore =
   | { type: 'assistant'; text: string }
+  /** 模型正在生成文件工具参数。仅作瞬时预览，不表示已执行，空名称清除预览。 */
+  | { type: 'tool_preview'; name: string; args?: string }
   | {
       type: 'status'
       text: string
@@ -1761,7 +1763,7 @@ export type HarnessEventCore =
     }
   | { type: 'reasoning'; text: string }
   | { type: 'final'; text: string }
-  | { type: 'done'; runId: string }
+  | { type: 'done'; runId: string; aborted?: boolean }
   | { type: 'error'; message: string }
   | {
       /** 受限模式下工具或子代理因沙箱权限受阻（未走审批或提权不可用），供界面提示开启完全访问 */
@@ -1771,12 +1773,23 @@ export type HarnessEventCore =
     }
   | {
       /**
-       * Harness provider 报告的最新一次 LLM 请求的真实输入上下文 token。
-       * 多轮会话下是最近一次请求的完整输入（含缓存命中/写入）；无该事件时渲染层回退本地估算。
+       * 最近一轮的上下文占用（输入、缓存和本轮输出），不累加历史请求的计费量。
+       * 压缩后或上游未返回用量时，按当前消息重新估算。
        */
       type: 'context'
       /** 当前上下文已用 token 数 */
       used: number
+      /** 设置中的服务商实例 ID，区别于 Pi 的协议标识 */
+      providerId?: string
+      /** 请求时用户选择的原始模型 ID */
+      requestedModelId?: string
+      /** 本轮工具和推理设置决定的初始请求型号 */
+      resolvedModelId?: string
+      /** 最终响应的模型 ID，可能因别名、工具兼容或自动回退而变化 */
+      modelId?: string
+      /** 仅提供目录或已知模型规格中的上下文窗口 */
+      contextWindow?: number
+      estimated?: boolean
     }
   | {
       /** dsh todo_write 工具写入的待办任务列表进度 */

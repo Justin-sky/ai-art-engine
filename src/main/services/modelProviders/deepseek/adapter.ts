@@ -15,6 +15,8 @@ import {
 } from '@shared/modelProvider'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { textCatalogRows } from '../textCatalog'
+import { normalizeDeepSeekOfficialModelId } from '@shared/modelProviders/deepseek/modelCapabilities'
 import { fail, defErr } from '@shared/errors/appError'
 import { createProviderHttpClient, formatAuthError, isAuthFailure, readHttpError } from '../http'
 import { generateOpenAiCompatibleText } from '../openaiCompat'
@@ -42,20 +44,7 @@ function isDeepSeekTextModelId(modelId: string): boolean {
   return /^deepseek/i.test(modelId.trim())
 }
 
-export function normalizeDeepSeekOfficialModelId(modelId: string): string {
-  const trimmed = modelId.trim()
-  if (
-    /^(?:deepseek\/)?deepseek-?(?:v4(?:\.1)?-flash(?:-vision(?:-exp)?)?|flash-latest)$/i.test(
-      trimmed
-    )
-  ) {
-    return 'deepseek-flash'
-  }
-  if (/^deepseek\//i.test(trimmed)) {
-    return trimmed.replace(/^deepseek\//i, '')
-  }
-  return trimmed
-}
+export { normalizeDeepSeekOfficialModelId }
 
 export const deepSeekAdapter: ModelProviderAdapter = {
   kind: 'deepseek',
@@ -82,15 +71,9 @@ export const deepSeekAdapter: ModelProviderAdapter = {
     const client = createProviderHttpClient(provider)
     try {
       const { data } = await client.get<{ data?: Array<{ id?: string }> }>('/models')
-      return (data.data ?? [])
-        .map((m) => String(m.id ?? '').trim())
-        .filter(Boolean)
-        .filter(isDeepSeekTextModelId)
-        .map((id) => ({
-          id,
-          name: providerModelDisplayName('deepseek', id),
-          modality: 'text' as const
-        }))
+      return textCatalogRows(data.data ?? [], isDeepSeekTextModelId, (id) =>
+        providerModelDisplayName('deepseek', id)
+      )
     } catch (err) {
       throw fail(PROVIDER_ERRORS.actionFailed, {
         action: 'listModels',

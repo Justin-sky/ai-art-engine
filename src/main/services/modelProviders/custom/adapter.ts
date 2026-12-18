@@ -24,6 +24,7 @@ import {
 import { isKodikRouterBaseUrl } from '@shared/modelProviders/kodikrouter'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import {
   fetchGoogleImageCatalog,
@@ -165,7 +166,7 @@ async function listOpenAiCompatModels(
       catalogCount++
       if (!isCustomTextModelId(id)) continue
       if (isGeminiStyle && isGoogleImageCatalogRow(id, model)) continue
-      rows.push({ id, name: id, modality: 'text' })
+      rows.push(withTextContext({ id, name: id, modality: 'text' }, model))
     }
     return { rows, catalogCount }
   } catch (err) {

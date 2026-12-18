@@ -1497,6 +1497,30 @@ export default {
       toolChanges: 'Changes',
       toolAction: { read: 'Read', write: 'Write', edit: 'Edit', search: 'Search', bash: 'Run' },
       thinkingLevel: 'Reasoning effort',
+      contextUsage: 'Context used',
+      runThinking: 'Thinking',
+      runAction: {
+        read: 'Reading',
+        edit: 'Editing',
+        write: 'Writing',
+        search: 'Searching',
+        prepare: {
+          read: 'Preparing to read',
+          edit: 'Preparing to edit',
+          write: 'Preparing to write',
+          search: 'Preparing to search'
+        },
+        file: 'file',
+        shell: 'Running',
+        webSearch: 'Searching the web',
+        webFetch: 'Reading web page',
+        active: 'Running'
+      },
+      runElapsed: 'Worked for {minutes}m {seconds}s',
+      runStopped: 'Stopped',
+      runLog: 'Activity log',
+      contextEstimate: 'Estimated context',
+      contextUnknown: 'Unknown window',
       thinkingLevels: {
         auto: 'Auto',
         off: 'Off',

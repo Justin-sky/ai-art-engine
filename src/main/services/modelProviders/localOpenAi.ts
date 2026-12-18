@@ -15,6 +15,7 @@ import type {
 } from '@shared/modelProvider'
 import type { ModelProviderAdapter, VideoPollResult } from './types'
 import { PROVIDER_ERRORS } from './catalog'
+import { textCatalogRows } from './textCatalog'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import {
   createProviderHttpClient,
@@ -153,19 +154,16 @@ export function createLocalOpenAiAdapter(
       const client = createProviderHttpClient(provider)
       try {
         const { data } = await client.get<{ data?: Array<{ id?: string }> }>('/models')
-        const rows = (data.data ?? [])
+        if (modality === 'text') return textCatalogRows(data.data ?? [])
+        return (data.data ?? [])
           .map((m) => String(m.id ?? '').trim())
           .filter(Boolean)
           .map((id) => ({
             id,
             name: id,
             modality,
-            ...(supportsVideo
-              ? { capabilities: resolveVllmModelCapabilities(id, 'video') ?? undefined }
-              : {})
+            capabilities: resolveVllmModelCapabilities(id, 'video') ?? undefined
           }))
-        if (supportsVideo && !rows.length) return []
-        return rows
       } catch (err) {
         // vLLM-Omni 的 /models 偶尔只列对话模型；视频目录回退为空，可手动填写模型 id
         if (supportsVideo) return []

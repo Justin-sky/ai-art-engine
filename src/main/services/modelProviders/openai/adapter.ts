@@ -28,6 +28,7 @@ import {
 import { listOpenAiTtsCatalogModels } from '@shared/modelProviders/openai/ttsModels'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import { createProviderHttpClient, formatAuthError, isAuthFailure, readHttpError } from '../http'
 import {
@@ -59,24 +60,19 @@ function isOfficialOpenAiBaseUrl(baseUrl?: string): boolean {
   return /(^|\/\/|\.)api\.openai\.com(\/|$)/i.test(trimmed)
 }
 
-function extractRawModelIds(payload: unknown): string[] {
-  if (!payload || typeof payload !== 'object') {
-    if (Array.isArray(payload)) {
-      return payload
-        .map((m) =>
-          String((m as { id?: string; name?: string })?.id ?? (m as { name?: string })?.name ?? '')
-        )
-        .map((id) => id.trim())
-        .filter(Boolean)
-    }
-    return []
-  }
-  const obj = payload as {
-    data?: Array<{ id?: string; name?: string; created?: number }>
-    models?: Array<{ id?: string; name?: string; created?: number }>
-  }
-  const list = Array.isArray(obj.data) ? obj.data : Array.isArray(obj.models) ? obj.models : []
-  return list.map((m) => String(m?.id ?? m?.name ?? '').trim()).filter(Boolean)
+function extractRawModels(payload: unknown): Array<{ id: string; row: unknown }> {
+  if (!payload || typeof payload !== 'object') return []
+  const obj = payload as { data?: unknown; models?: unknown }
+  const list = Array.isArray(payload)
+    ? payload
+    : Array.isArray(obj.data)
+      ? obj.data
+      : Array.isArray(obj.models)
+        ? obj.models
+        : []
+  return list
+    .map((row) => ({ id: String(row?.id ?? row?.name ?? '').trim(), row }))
+    .filter(({ id }) => id)
 }
 
 const NON_TEXT_OPENAI_PATTERN =
@@ -87,14 +83,13 @@ async function fetchTextCatalog(provider: ModelProviderInstance): Promise<Catalo
   const official = isOfficialOpenAiBaseUrl(provider.baseUrl)
   try {
     const resp = await client.get('/models')
-    const ids = extractRawModelIds(resp?.data)
-    const remoteRows = ids
-      .filter((id) => {
+    const remoteRows = extractRawModels(resp?.data)
+      .filter(({ id }) => {
         if (isOpenAiTextModelId(id)) return true
         if (!official && isCustomTextModelId(id) && !NON_TEXT_OPENAI_PATTERN.test(id)) return true
         return false
       })
-      .map((id) => ({ id, name: id, modality: 'text' as const }))
+      .map(({ id, row }) => withTextContext({ id, name: id, modality: 'text' }, row))
     return mergeOpenAiCatalogWithBuiltin(remoteRows, 'text')
   } catch (err) {
     const status = axios.isAxiosError(err) ? err.response?.status : undefined
@@ -116,10 +111,9 @@ async function fetchImageCatalog(provider: ModelProviderInstance): Promise<Catal
   const client = createProviderHttpClient(provider)
   try {
     const resp = await client.get('/models')
-    const ids = extractRawModelIds(resp?.data)
-    const remoteRows = ids
-      .filter((id) => isOpenAiImageModelId(id) || (!official && isCustomImageModelId(id)))
-      .map((id) => ({ id, name: id, modality: 'image' as const }))
+    const remoteRows = extractRawModels(resp?.data)
+      .filter(({ id }) => isOpenAiImageModelId(id) || (!official && isCustomImageModelId(id)))
+      .map(({ id }) => ({ id, name: id, modality: 'image' as const }))
     return mergeOpenAiCatalogWithBuiltin(remoteRows, 'image')
   } catch {
     return listOpenAiCatalogModels('image')

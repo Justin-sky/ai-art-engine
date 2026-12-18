@@ -16,6 +16,7 @@ import {
   inferChatModelReasoning,
   isPiQuotaError,
   resolveChatModelContextWindow,
+  resolveChatModelMaxTokens,
   resolvePiModelFromProviders
 } from '../src/main/agent/piModelResolver'
 import {
@@ -287,7 +288,25 @@ describe('Pi 无锁会话持久化、回退分叉、全文检索与多供应商�
     // 即使没有 catalog 缓存，deepseek/deepseek-v4.1-flash 也会命中 1M 家族兜底而非被误压成 128K
     expect(resolveChatModelContextWindow('deepseek/deepseek-v4.1-flash')).toBe(1_048_576)
     expect(resolveChatModelContextWindow('gpt-5.2')).toBe(400_000)
+  })
 
+  it('小窗口模型的输出预算与已收紧的请求不会被抬到 4096', () => {
+    const context = resolveChatModelContextWindow('local', undefined, { max_model_len: 2048 })
+    const maxTokens = resolveChatModelMaxTokens('local', context)
+    expect(maxTokens).toBe(1024)
+    const payload = { max_tokens: 250 }
+    expect(
+      enforceOpenAiToolsLimitPayload(payload, 128, 4096, {
+        id: 'local',
+        provider: 'custom',
+        api: 'openai-completions',
+        baseUrl: 'http://localhost',
+        maxTokens
+      })
+    ).toEqual(payload)
+  })
+
+  it('本地服务商允许空密钥，普通大窗口仍保留输出下限', () => {
     // 本地 Ollama 允许空 API Key
     const ollama = makeProvider({
       id: 'local-ollama',

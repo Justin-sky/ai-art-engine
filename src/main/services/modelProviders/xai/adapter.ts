@@ -19,6 +19,7 @@ import {
 } from '@shared/modelProviders/xai/modelCapabilities'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { textCatalogRows } from '../textCatalog'
 import { fail, defErrSimple } from '@shared/errors/appError'
 import {
   createProviderHttpClient,
@@ -65,11 +66,7 @@ async function fetchTextCatalog(provider: ModelProviderInstance): Promise<Catalo
   const client = createProviderHttpClient(provider)
   try {
     const { data } = await client.get<{ data?: Array<{ id?: string }> }>('/models')
-    return (data.data ?? [])
-      .map((m) => String(m.id ?? '').trim())
-      .filter(Boolean)
-      .filter(isXaiTextModelId)
-      .map((id) => ({ id, name: id, modality: 'text' as const }))
+    return textCatalogRows(data.data ?? [], isXaiTextModelId)
   } catch (err) {
     throw fail(PROVIDER_ERRORS.actionFailed, {
       action: 'listModels',

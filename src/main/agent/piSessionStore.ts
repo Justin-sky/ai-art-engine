@@ -662,7 +662,7 @@ export function compactPiContextMessages(
   messages: ReadonlyArray<AgentMessage>,
   opts: CompactPiContextOptions
 ): AgentMessage[] {
-  const contextWindow = Math.max(8_192, opts.contextWindow || 131_072)
+  const contextWindow = opts.contextWindow > 0 ? opts.contextWindow : 131_072
   const triggerRatio = opts.triggerRatio ?? 0.78
   const emergencyLevel = opts.emergencyLevel ?? 0
   const force = Boolean(opts.force) || emergencyLevel > 0

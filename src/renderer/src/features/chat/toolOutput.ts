@@ -11,7 +11,7 @@ interface ToolDescription {
 const SEARCH_TOOL = /^(search|grep|glob)$/
 const SHELL_TOOL = /^(bash|pwsh|shell)$/
 
-function parseArgs(raw?: string): Record<string, unknown> {
+export function parseToolArgs(raw?: string): Record<string, unknown> {
   // 旧会话可能包含未限长的内联媒体，避免在渲染时反复解析。
   if (!raw || raw.length > 256_000) return {}
   try {
@@ -79,7 +79,7 @@ export function describeToolCall(msg: {
   detail?: string
 }): ToolDescription {
   const tool = stripMcpToolPrefix(msg.name).toLowerCase()
-  const args = parseArgs(msg.args)
+  const args = parseToolArgs(msg.args)
   const field = (...keys: string[]): string | undefined => {
     for (const key of keys) {
       const value = args[key]

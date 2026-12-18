@@ -38,6 +38,7 @@ import {
 import { rewriteAtMentionsForImagePrompt } from '@shared/modelProviders/imagePromptMentions'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import {
   createProviderHttpClient,
@@ -512,7 +513,9 @@ async function readGoogleCatalog(
     if (Array.isArray(methods) && methods.length && !methods.includes(method)) continue
     const image = isGoogleImageCatalogRow(id, row)
     if (modality === 'text') {
-      if (!image && isGoogleTextModelId(id)) models.set(id, { id, name: id, modality })
+      if (!image && isGoogleTextModelId(id)) {
+        models.set(id, withTextContext({ id, name: id, modality }, row))
+      }
     } else if (image) {
       const known = builtin.get(id)
       const name = row.displayName || (row.id && row.name) || id
@@ -532,6 +535,13 @@ async function readGoogleCatalog(
 
 async function fetchTextCatalog(provider: ModelProviderInstance): Promise<CatalogModel[]> {
   try {
+    // 官方兼容目录仅提供模型 ID。原生目录同时返回 inputTokenLimit，网关仍使用其配置的兼容端点。
+    if (
+      isOfficialGoogleBaseUrl(provider.baseUrl) &&
+      isOfficialGoogleBaseUrl(provider.nativeBaseUrl)
+    ) {
+      return await readGoogleCatalog(createGoogleNativeHttpClient(provider, 20_000), 'text')
+    }
     return await readGoogleCatalog(createProviderHttpClient(withGoogleOpenAiBase(provider)), 'text')
   } catch (err) {
     throw fail(PROVIDER_ERRORS.actionFailed, {

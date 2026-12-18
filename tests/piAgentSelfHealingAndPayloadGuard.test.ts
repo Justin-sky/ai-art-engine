@@ -15,6 +15,7 @@ import {
   isPiUnsupportedImageError,
   MIN_SAFE_OUTPUT_TOKENS,
   OPENAI_HARD_MAX_TOOLS,
+  resolveChatModelContextWindow,
   resolvePiModelFromProviders,
   type RuntimeAgentTool
 } from '../src/main/agent/piModelResolver'
@@ -790,6 +791,7 @@ describe('Pi Agent 全链路防中断、8 MB 载荷守卫与故障自愈回归�
           ...TEST_MODEL,
           id: 'gpt-5-mini',
           provider: 'relay',
+          maxTokens: 8_192,
           api: 'openai-completions'
         },
         tools: []
@@ -844,6 +846,8 @@ describe('Pi Agent 全链路防中断、8 MB 载荷守卫与故障自愈回归�
       { api: 'openai-responses', id: 'gpt-5-mini' },
       { api: 'openai-completions', id: 'gpt-5.4-mini' }
     ])
+    expect(agentB.state.model.contextWindow).toBe(resolveChatModelContextWindow('gpt-5.4-mini'))
+    expect(agentB.state.model.maxTokens).toBe(32_768)
     expect(agentB.state.errorMessage).toBeUndefined()
   })
 })

@@ -21,6 +21,7 @@ import {
 } from '@shared/modelProviders/modelscope/modelCapabilities'
 import { fail, defErrSimple } from '@shared/errors/appError'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import {
   createProviderHttpClient,
@@ -208,13 +209,16 @@ export const modelScopeAdapter: ModelProviderAdapter = {
           const capabilities =
             resolveModelScopeModelCapabilities(id, modelModality === 'image' ? 'image' : 'text') ??
             undefined
-          return {
-            id,
-            name,
-            description: m.owned_by ? `owned_by: ${m.owned_by}` : undefined,
-            modality: modelModality,
-            ...(capabilities ? { capabilities } : {})
-          }
+          return withTextContext(
+            {
+              id,
+              name,
+              description: m.owned_by ? `owned_by: ${m.owned_by}` : undefined,
+              modality: modelModality,
+              ...(capabilities ? { capabilities } : {})
+            },
+            m
+          )
         })
         .filter((m) => m.modality === modality)
       if (rows.length) return rows

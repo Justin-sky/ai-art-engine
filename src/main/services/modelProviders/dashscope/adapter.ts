@@ -27,6 +27,7 @@ import {
 } from '@shared/modelProviders/dashscope/modelCapabilities'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import { fail, defErrSimple, isAppError } from '@shared/errors/appError'
 import {
   createProviderHttpClient,
@@ -241,13 +242,16 @@ export const dashscopeAdapter: ModelProviderAdapter = {
               id,
               modelModality === 'audio' ? 'text' : modelModality
             ) ?? undefined
-          return {
-            id,
-            name,
-            description: m.owned_by ? `owned_by: ${m.owned_by}` : undefined,
-            modality: modelModality,
-            ...(capabilities ? { capabilities } : {})
-          }
+          return withTextContext(
+            {
+              id,
+              name,
+              description: m.owned_by ? `owned_by: ${m.owned_by}` : undefined,
+              modality: modelModality,
+              ...(capabilities ? { capabilities } : {})
+            },
+            m
+          )
         })
         .filter((m) => m.modality === modality)
       if (rows.length) return rows

@@ -7,6 +7,7 @@
  */
 import { computed, ref } from 'vue'
 import type { GitChangeFile } from '@shared/git'
+import type { ContextSource } from '../features/chat/contextUsage'
 import type {
   HarnessGoalView,
   HarnessPresentFile,
@@ -16,6 +17,14 @@ import type {
 
 export type ChatMsg =
   | { kind: 'user'; text: string; steered?: boolean }
+  /** 每次真正开始的任务单独计时。持续任务续跑也有此标记，追加指令不另起一轮。 */
+  | {
+      kind: 'run'
+      startedAt: number
+      runId?: string
+      elapsedMs?: number
+      outcome?: 'success' | 'error' | 'stopped'
+    }
   | { kind: 'assistant'; text: string; final?: boolean; reasoning?: string }
   | { kind: 'status'; text: string }
   | {
@@ -42,6 +51,8 @@ export type ChatMsg =
       key: string
       name: string
       state: 'start' | 'done' | 'error'
+      /** 让同一帧内已完成的快速操作也有可读的展示时间。 */
+      startedAt?: number
       detail?: string
       /** 工具调用拆解出的可读操作步骤列表（如「新建节点 n1『1. 剧本』」「连线 n1 → n2」「删除节点 n3」），在对话流中直接展示 */
       steps?: string[]
@@ -153,6 +164,8 @@ export interface ChatSession {
    * 而不是回退到只算消息文本的本地估算（进度看着像「没保存」）。缺省表示从未上报过。
    */
   contextUsed?: number
+  /** 不同服务商的同名模型也可能有不同上下文限制。 */
+  contextSource?: ContextSource
   /** 会话内持久化的 Todo 进度看板 */
   todos?: HarnessTodoItem[]
   /** 会话内持久化的多轮 Goal 状态 */
@@ -415,6 +428,7 @@ function withoutInvalidContextUsed(session: ChatSession): ChatSession {
   const used = session.contextUsed
   if (typeof used === 'number' && Number.isFinite(used) && used >= 0) return session
   delete session.contextUsed
+  delete session.contextSource
   return session
 }
 
@@ -1286,20 +1300,36 @@ export function useChatHistory() {
    * 记录当前或指定会话最近一次 harness 上报的真实上下文 token（环形进度条据此在重启 / 切回会话后恢复）。
    * 刻意不更新 updatedAt：用量上报不是会话活动，不该把会话列表顺序搅乱。
    */
-  function commitContextUsed(used: number | undefined, targetSessionId?: string): void {
+  function commitContextUsed(
+    used: number | undefined,
+    targetSessionId?: string,
+    source?: ContextSource
+  ): void {
     const sid = (targetSessionId ?? activeId.value).trim()
     if (!sid) return
+    const contextSource =
+      used !== undefined && source?.providerId && source.requestedModelId
+        ? {
+            providerId: source.providerId,
+            requestedModelId: source.requestedModelId,
+            resolvedModelId: source.resolvedModelId,
+            modelId: source.modelId,
+            contextWindow: source.contextWindow,
+            estimated: source.estimated
+          }
+        : undefined
+    const update = (prev: ChatSession): ChatSession => ({
+      ...prev,
+      contextUsed: used,
+      contextSource
+    })
     if (sid !== activeId.value) {
-      updateSessionById(sid, (prev) =>
-        prev.contextUsed === used ? prev : { ...prev, contextUsed: used }
-      )
+      updateSessionById(sid, update)
       return
     }
     const index = sessions.value.findIndex((s) => s.id === activeId.value)
     if (index < 0) return
-    const prev = sessions.value[index]!
-    if (prev.contextUsed === used) return
-    sessions.value[index] = { ...prev, contextUsed: used }
+    sessions.value[index] = update(sessions.value[index]!)
   }
 
   function commitTodos(todos: HarnessTodoItem[] | undefined, targetSessionId?: string): void {

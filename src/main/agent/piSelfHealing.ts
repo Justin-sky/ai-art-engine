@@ -3,6 +3,7 @@ import type { Agent, AgentMessage, AgentTurnDecision } from '@earendil-works/pi-
 import type { AssistantMessage, ImageContent, ToolResultMessage } from '@earendil-works/pi-ai'
 import { defErrSimple, formatBi } from '@shared/errors/appError'
 import type { ChatMode, HarnessGoalView, HarnessTodoItem } from '@shared/ipc'
+import { modalityConfig, type ModelProviderInstance } from '@shared/modelProvider'
 import {
   doesOpenAiModelSupportReasoningNone,
   normalizeOpenAiTextModelId
@@ -12,7 +13,9 @@ import {
   isPiContextOrPayloadOverflowError,
   isPiOpenAiReasoningToolsConflictError,
   isPiTransientUpstreamError,
-  isPiUnsupportedImageError
+  isPiUnsupportedImageError,
+  resolveChatModelContextWindow,
+  resolveChatModelMaxTokens
 } from './piModelResolver'
 import { buildPersistentContinuationPrompt, isActivePersistentGoal } from './piPersistentMode'
 import { compactPiContextMessages } from './piSessionStore'
@@ -440,6 +443,8 @@ async function abortableDelay(
 
 export interface RunPiAgentWithSelfHealingOptions {
   agent: Agent
+  /** 模型回退时使用同一服务商下目标模型的目录配置。 */
+  provider?: ModelProviderInstance
   prompt: string
   images?: ImageContent[]
   isAborted?: () => boolean
@@ -580,13 +585,22 @@ export async function runPiAgentWithSelfHealing(
       downgradedFromResponsesEndpoint = true
       const withoutFailed = popTrailingFailedAssistantMessages(currentMessages)
       const fallbackId = resolveOpenAiChatToolsFallbackModelId(agent.state.model.id)
+      const capabilities = opts.provider
+        ? modalityConfig(opts.provider, 'text').catalog?.[fallbackId]?.capabilities
+        : undefined
+      const fallbackWindow = resolveChatModelContextWindow(fallbackId, opts.provider, capabilities)
       const fallbackThinkingMap = inferOpenAiThinkingLevelMap(fallbackId, { preferFastOff: true })
-      agent.state.messages = ensureContinuableTranscriptTail(withoutFailed)
+      // continue() 的首轮不会经过 prepareNextTurnWithContext，切换到较小窗口时先检查历史。
+      agent.state.messages = ensureContinuableTranscriptTail(
+        compactPiContextMessages(withoutFailed, { contextWindow: fallbackWindow })
+      )
       const hadThinking = agent.state.thinkingLevel !== 'off'
       agent.state.thinkingLevel = 'off'
       agent.state.model = {
         ...agent.state.model,
         id: fallbackId,
+        contextWindow: fallbackWindow,
+        maxTokens: resolveChatModelMaxTokens(fallbackId, fallbackWindow, capabilities),
         api: 'openai-completions',
         ...(fallbackThinkingMap ? { thinkingLevelMap: fallbackThinkingMap } : {})
       } as typeof agent.state.model

@@ -504,6 +504,7 @@ import {
   pickActiveProvider,
   resolveCustomApiStyle,
   syncModalityCatalogEntries,
+  withSavedTextContext,
   type CatalogModel,
   type ModelModality,
   type ModelProviderInstance,
@@ -598,7 +599,7 @@ function ensureProviderCatalog(
   if (catalogs[key] !== undefined) return
   const staticList = getStaticCatalogForProvider(provider.providerKind, mod, provider)
   const sel = modalityConfig(provider, mod)
-  const next: CatalogModel[] = [...staticList]
+  const next = staticList.map((model) => withSavedTextContext(model, sel.catalog?.[model.id]))
   const seen = new Set(next.map((m) => m.id))
   if (sel.catalog) {
     for (const [id, entry] of Object.entries(sel.catalog)) {
@@ -1061,8 +1062,12 @@ async function refreshModels(
     }
 
     const latest = props.models.providers.find((p) => p.id === providerId) ?? latestBefore
-    const next = [...list]
     const sel = modalityConfig(latest, modality)
+    // 未勾选的模型没有落盘快照，保留本页上次拉到的窗口，供稍后勾选。
+    const previousById = modality === 'text' ? new Map(previous.map((m) => [m.id, m])) : undefined
+    const next = list.map((model) =>
+      withSavedTextContext(model, sel.catalog?.[model.id] ?? previousById?.get(model.id))
+    )
     const seen = new Set(next.map((m) => m.id))
     // 保留已勾选但不在远端目录的模型（手动添加 / 方舟音频 Resource ID）
     for (const id of sel.selectedModelIds) {
@@ -1225,7 +1230,10 @@ function toggleModel(
       (m) => m.id === modelId
     )
     if (fromList) {
-      sel.catalog = { ...(sel.catalog ?? {}), [modelId]: catalogEntryFromModel(fromList) }
+      sel.catalog = {
+        ...(sel.catalog ?? {}),
+        [modelId]: catalogEntryFromModel(fromList, sel.catalog?.[modelId])
+      }
     }
   } else {
     sel.selectedModelIds = sel.selectedModelIds.filter((id) => id !== modelId)

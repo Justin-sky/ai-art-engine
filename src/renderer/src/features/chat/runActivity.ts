@@ -1,0 +1,158 @@
+import type { ChatMsg } from '../../composables/useChatHistory'
+import { sanitizeToolCardText } from '@shared/piToolCard'
+
+type Run = Extract<ChatMsg, { kind: 'run' }>
+type Tool = Extract<ChatMsg, { kind: 'tool' }>
+export interface RunActivity {
+  kind: 'activity'
+  tools: Tool[]
+  state: 'running' | NonNullable<Run['outcome']>
+  elapsedMs?: number
+}
+
+/** 保留原数组下标，复制、重发、回退与分叉仍针对原始消息。 */
+interface ChatRow {
+  i: number
+  msg: ChatMsg | RunActivity
+}
+
+export function runDuration(ms: number) {
+  const total = Math.floor(Math.max(0, ms) / 1000)
+  return { minutes: Math.floor(total / 60), seconds: String(total % 60).padStart(2, '0') }
+}
+
+function isWrapper(tool: Tool) {
+  return tool.name === 'pi-agent' || tool.name === 'dsh-agent'
+}
+
+export function currentTool(tools: Tool[]) {
+  for (let i = tools.length - 1; i >= 0; i--) {
+    const tool = tools[i]
+    if (tool.state === 'start' && !isWrapper(tool)) return tool
+  }
+  return undefined
+}
+
+export function beginRun(list: ChatMsg[], startedAt: number, task?: string) {
+  if (task !== undefined) list.push({ kind: 'user', text: task })
+  list.push({ kind: 'run', startedAt })
+}
+
+/** 恢复会话时可能没有运行时的 sessionStart。以最近的任务标记为准。 */
+function runStart(list: ChatMsg[], from: number) {
+  for (let i = list.length - 1; i >= from; i--) {
+    const m = list[i]
+    if (m.kind === 'run' || (m.kind === 'user' && !m.steered)) return i
+  }
+  return from
+}
+
+/** 同一轮的停止、错误和完成通知可能接连到达，只接受第一次终态。 */
+export function finishRun(
+  list: ChatMsg[],
+  from: number,
+  outcome: NonNullable<Run['outcome']>,
+  runId?: string,
+  error?: string,
+  now = Date.now()
+) {
+  const run = list[runStart(list, from)]
+  if (run?.kind === 'run') {
+    if (run.outcome || (run.runId && runId && run.runId !== runId)) return
+    run.outcome = outcome
+    if (runId) run.runId = runId
+    if (Number.isFinite(run.startedAt)) run.elapsedMs = Math.max(0, now - run.startedAt)
+  }
+  if (outcome === 'error' && error?.trim()) {
+    list.push({ kind: 'status', text: sanitizeToolCardText(error.trim()) })
+  }
+}
+
+/** 主进程定稿只包含最终答复，工具前的口头进度留在原始历史里。 */
+export function setRunAnswer(list: ChatMsg[], from: number, text: string, runId?: string) {
+  const start = runStart(list, from)
+  const run = list[start]
+  if (run?.kind === 'run') {
+    if (run.runId && runId && run.runId !== runId) return
+    if (run.outcome === 'stopped' || run.outcome === 'error') return
+    if (runId) run.runId = runId
+  }
+  if (!text.trim()) return
+  for (let i = list.length - 1; i >= start; i--) {
+    const m = list[i]
+    if (m.kind === 'user' || (m.kind === 'tool' && !isWrapper(m))) break
+    if (m.kind === 'assistant') {
+      m.text = text
+      m.final = true
+      return
+    }
+  }
+  list.push({ kind: 'assistant', text, final: true })
+}
+
+/**
+ * 每轮只投影一行活动和一份结果，原始工具日志仍可按需查看。
+ * 交互卡、交付物、追加指令保持原顺序。旧版只有 user 和 tool，没有计时标记。
+ */
+export function chatRows(list: ChatMsg[], running: boolean): ChatRow[] {
+  const rows: ChatRow[] = []
+  let start = 0
+  function flush(end: number, active: boolean) {
+    if (start === end && !active) return
+    const first = list[start]
+    const run = first?.kind === 'run' ? first : undefined
+    const live = active && !run?.outcome
+    const tools: Tool[] = []
+    let answer = -1
+    let lastAssistant = -1
+    let failed = false
+    for (let i = start; i < end; i++) {
+      const m = list[i]
+      if (m.kind === 'tool') {
+        if (isWrapper(m)) {
+          if (m.state !== 'error') continue
+          failed = true
+        }
+        tools.push(m)
+      } else if (m.kind === 'assistant') {
+        lastAssistant = i
+        if (m.final) answer = i
+      }
+    }
+    const compact = !!run || live || tools.length > 0
+    if (!run && answer < 0) answer = lastAssistant
+    const state = live
+      ? 'running'
+      : (run?.outcome ?? (failed ? 'error' : run && answer < 0 ? 'stopped' : 'success'))
+    const activity: RunActivity = { kind: 'activity', state, elapsedMs: run?.elapsedMs, tools }
+    let shown = false
+    for (let i = start; i < end; i++) {
+      const msg = list[i]
+      if (msg.kind === 'run') continue
+      // 旧版有些产物只记录在工具上，延续原有预览回退。
+      if (msg.kind === 'tool' && (!msg.relativePath || msg.state !== 'done')) continue
+      if (msg.kind === 'assistant' && compact && (live || i !== answer)) continue
+      const interactive =
+        msg.kind === 'user' ||
+        msg.kind === 'prompt' ||
+        msg.kind === 'approval' ||
+        msg.kind === 'sandbox-blocked'
+      if (compact && !live && !shown && !interactive) {
+        rows.push({ i: start, msg: activity })
+        shown = true
+      }
+      rows.push({ i, msg })
+    }
+    if (compact && !shown) rows.push({ i: start, msg: activity })
+  }
+  for (let i = 0; i < list.length; i++) {
+    const msg = list[i]
+    if (msg.kind === 'run' || (msg.kind === 'user' && !msg.steered)) {
+      flush(i, false)
+      if (msg.kind === 'user') rows.push({ i, msg })
+      start = msg.kind === 'run' ? i : i + 1
+    }
+  }
+  flush(list.length, running)
+  return rows
+}

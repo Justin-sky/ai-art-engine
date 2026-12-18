@@ -32,6 +32,7 @@ import { isNativeLayerDecompositionModel } from '@shared/graph/imageLayerSplit'
 import { rewriteAtMentionsForVolcengineArkVideoPrompt } from '@shared/modelProviders/volcengineArk/videoPromptMentions'
 import { fail, defErr } from '@shared/errors/appError'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import {
   createProviderHttpClient,
@@ -163,13 +164,16 @@ export const volcengineArkAdapter: ModelProviderAdapter = {
           }
           const capabilities =
             resolveVolcengineArkModelCapabilities(id, name, modality) ?? undefined
-          return {
-            id,
-            name,
-            description: m.owned_by ? `owned_by: ${m.owned_by}` : undefined,
-            modality: modelModality,
-            ...(capabilities ? { capabilities } : {})
-          }
+          return withTextContext(
+            {
+              id,
+              name,
+              description: m.owned_by ? `owned_by: ${m.owned_by}` : undefined,
+              modality: modelModality,
+              ...(capabilities ? { capabilities } : {})
+            },
+            m
+          )
         })
         .filter((m) => m.modality === modality)
     } catch (err) {

@@ -23,6 +23,7 @@ import {
 } from '@shared/modelProviders/minimax/modelCapabilities'
 import { isAppError, resolveAppErrorLocale, fail, defErrSimple } from '@shared/errors/appError'
 import { PROVIDER_ERRORS } from '../catalog'
+import { withTextContext } from '../textCatalog'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import { trimBaseUrl } from '../http'
 import { generateOpenAiCompatibleText } from '../openaiCompat'
@@ -340,12 +341,15 @@ export const miniMaxAdapter: ModelProviderAdapter = {
         .filter((m) => m.id && isMiniMaxTextCatalogId(String(m.id)))
         .map((m) => {
           const id = String(m.id)
-          return {
-            id,
-            name: (m.name && String(m.name)) || id,
-            modality: 'text' as const,
-            capabilities: resolveMiniMaxModelCapabilities(id, 'text') ?? undefined
-          }
+          return withTextContext(
+            {
+              id,
+              name: (m.name && String(m.name)) || id,
+              modality: 'text',
+              capabilities: resolveMiniMaxModelCapabilities(id, 'text') ?? undefined
+            },
+            m
+          )
         })
       if (rows.length) return rows
     } catch {

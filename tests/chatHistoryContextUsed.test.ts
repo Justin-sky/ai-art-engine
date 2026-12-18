@@ -93,6 +93,29 @@ describe('useChatHistory 的上下文用量持久化', () => {
     expect(after.activeSession.value?.contextUsed).toBe(412_345)
   })
 
+  it('保留最后一次用量对应的服务商、请求和实际模型，回退会话后一起清除', () => {
+    const history = useChatHistory()
+    history.load()
+    history.commitMessages([{ kind: 'user', text: 'first turn' }])
+    const source = {
+      providerId: 'local',
+      requestedModelId: 'auto',
+      modelId: 'gpt-4o',
+      contextWindow: 16_384,
+      estimated: false
+    }
+    history.commitContextUsed(500, undefined, { ...source, providerId: 'other' })
+    history.commitContextUsed(500, undefined, source)
+    history.persist()
+    const restored = useChatHistory()
+    restored.load()
+    expect(restored.activeSession.value?.contextSource).toEqual(source)
+    expect(restored.activeSession.value?.contextUsed).toBe(500)
+    restored.commitContextUsed(undefined)
+    expect(restored.activeSession.value?.contextSource).toBeUndefined()
+    expect(restored.activeSession.value?.contextUsed).toBeUndefined()
+  })
+
   it('用量按会话隔离：切回旧会话拿到自己那份，新会话保持缺省', () => {
     const history = useChatHistory()
     history.load()
