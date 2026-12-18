@@ -768,8 +768,10 @@ function onEditorKeydown(event: KeyboardEvent): void {
 }
 
 .wfe-markdown-preview {
+  min-width: 0;
   padding: 20px 28px 40px;
   overflow-y: auto;
+  overflow-wrap: anywhere;
   font-size: 14px;
   line-height: 1.75;
   color: var(--text);
@@ -802,6 +804,16 @@ function onEditorKeydown(event: KeyboardEvent): void {
 .wfe-markdown-preview :deep(ol),
 .wfe-markdown-preview :deep(blockquote) {
   margin: 0.65em 0;
+}
+
+.wfe-markdown-preview :deep(ul),
+.wfe-markdown-preview :deep(ol) {
+  padding-inline-start: 1.6em;
+}
+
+.wfe-markdown-preview :deep(li > ul),
+.wfe-markdown-preview :deep(li > ol) {
+  margin: 0.2em 0;
 }
 
 .wfe-markdown-preview :deep(table) {

@@ -130,9 +130,10 @@ function parserFor(labels: ChatMarkdownLabels): Marked {
     renderer: {
       // 原始 HTML 一律丢弃：气泡里不需要内联 HTML，而模型输出不可信
       html: () => '',
-      // 普通文本：转义后把内联 `@路径` 换成卡片 / chip
-      text({ text }: Tokens.Text | Tokens.Escape) {
-        return substituteInlineRefs(text)
+      text(token: Tokens.Text | Tokens.Escape) {
+        // 紧凑列表的 text 包含行内子节点。只对叶文本做转义和 @ 引用替换。
+        if (token.type === 'text' && token.tokens) return this.parser.parseInline(token.tokens)
+        return substituteInlineRefs(token.text)
       },
       codespan({ text }: Tokens.Codespan) {
         return `<code class="md-code-inline">${escapeChatText(text)}</code>`

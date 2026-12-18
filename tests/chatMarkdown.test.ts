@@ -29,6 +29,40 @@ describe('对话气泡 Markdown 渲染（shared）', () => {
     expect(renderChatMarkdown('一\n二', labels)).toContain('一<br>二')
   })
 
+  it('紧凑列表和嵌套列表渲染中文粗体、行内代码、换行和链接', () => {
+    const html = renderChatMarkdown(
+      [
+        '1. **位置**：`Assets/EnemyNavigation.cs:201-212`',
+        '2. **成因**：',
+        '   - `SpawnEnemy` 返回 **失败**。',
+        '     详见[文档](https://example.com/guide)。',
+        '   - [x] **已排查**'
+      ].join('\n'),
+      labels
+    )
+    expect(html).toContain('<li><strong>位置</strong>：<code class="md-code-inline">Assets/')
+    expect(html).toContain('<strong>成因</strong>：')
+    expect(html).toContain('<li><code class="md-code-inline">SpawnEnemy</code>')
+    expect(html).toContain('<strong>失败</strong>。<br>详见')
+    expect(html).toContain('href="https://example.com/guide"')
+    expect(html).toContain('<strong>已排查</strong>')
+    expect(html).not.toMatch(/\*\*|`/)
+  })
+
+  it('列表仍过滤不安全链接和 HTML，代码中的 @ 引用保持原文', () => {
+    const html = renderChatMarkdown(
+      [
+        '- `@Assets/code.png <A&B>` 和 @Assets/photo.png',
+        '- [**说明**](javascript:alert(1)) <img src=x onerror=alert(1)>'
+      ].join('\n'),
+      labels
+    )
+    expect(html).toContain('<code class="md-code-inline">@Assets/code.png &lt;A&amp;B&gt;</code>')
+    expect(html).toContain('data-src="Assets/photo.png"')
+    expect(html).toContain('<strong>说明</strong>')
+    expect(html).not.toMatch(/javascript:|onerror|data-src="Assets\/code\.png"/)
+  })
+
   it('文本里的尖括号与 & 一律转义', () => {
     expect(renderChatMarkdown('a < b & c > d', labels)).toContain('a &lt; b &amp; c &gt; d')
     expect(escapeChatText('<img onerror=x>')).toBe('&lt;img onerror=x&gt;')

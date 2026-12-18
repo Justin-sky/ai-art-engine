@@ -10122,11 +10122,12 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
-/* 用户气泡中内联的 @资产引用：高亮便于识别，非纯路径文本 */
+/* 助手的 Markdown 正文与任务卡片等宽，窄栏也给嵌套列表留足空间。 */
 .bubble.assistant {
   background: var(--bg-elevated);
-  /* 边线与任务清单卡片保持一致（var(--border)） */
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* 独立资产预览卡：生成完成（图片/视频/音频/3D）追加到对话末尾 */
@@ -10382,8 +10383,9 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.bubble.assistant > .bubble-actions ~ .md-body {
-  padding-right: 26px;
+/* 仅首个内容块需要给右上角复制按钮留位。 */
+.bubble.assistant > .bubble-actions + .md-body > :deep(:first-child) {
+  max-width: calc(100% - 26px);
 }
 
 .msg-status {
@@ -12681,6 +12683,7 @@ onBeforeUnmount(() => {
 }
 
 .md-code-inline {
+  overflow-wrap: anywhere;
   padding: 1px 4px;
   border-radius: 3px;
   background: var(--bg-input);

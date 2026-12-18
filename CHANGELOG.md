@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。版本号以 [`package.json`](./package.json) 为准；发版时打 `vX.Y.Z` tag，由 GitHub Actions 构建并上传安装包。预发布（如 `4.0.0-alpha.0`）会标为 GitHub prerelease，**不会**作为 `latest` 推给 3.x 稳定版自动更新。
 
+## [9.0.8] — 2026-12-18
+
+修复 Agent 聊天与工作区 Markdown 预览中的列表排版问题。
+
+- 紧凑列表、嵌套列表和任务列表中的粗体、行内代码、链接及换行现在会正确显示。行内代码里的 `@路径` 保留原文。
+- 助手回复使用聊天栏的可用宽度，长文件路径在窄栏中自动换行。
+- 工作区 `.md` 文件的预览和分栏视图保留多级列表缩进，便于区分父项和子项。
+
 ## [9.0.7] — 2026-12-18
 
 本版为 Pi Agent 增加工具输出预览、推理强度选择和 Craft 持续模式，更新 Gemini 生图模型目录，并修复 Gemini 多轮工具调用和 Windows 终端执行问题。
