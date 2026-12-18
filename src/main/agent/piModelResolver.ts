@@ -34,6 +34,7 @@ import {
   doesOpenAiModelSupportReasoningNone,
   normalizeOpenAiTextModelId
 } from '@shared/modelProviders/openai/modelCapabilities'
+import { withGeminiToolSignatures } from './piGeminiThoughtSignature'
 
 /** OpenAI 兼容网关对单次请求 tools 数组长度的硬上限 */
 export const OPENAI_HARD_MAX_TOOLS = 128
@@ -567,7 +568,8 @@ function normalizeDsmlToolName(rawName: string, knownToolNames: ReadonlySet<stri
 
 export function wrapPiStreamWithDsmlRecovery(
   upstream: AssistantMessageEventStream,
-  knownToolNames: ReadonlySet<string> = new Set()
+  knownToolNames: ReadonlySet<string> = new Set(),
+  onToolCall?: (call: ToolCall) => void
 ): AssistantMessageEventStream {
   const out = createAssistantMessageEventStream()
   void (async () => {
@@ -575,6 +577,8 @@ export function wrapPiStreamWithDsmlRecovery(
     const emittedSafeLenByIndex = new Map<number, number>()
     try {
       for await (const ev of upstream) {
+        // toolcall_end 与最终 AssistantMessage 共享同一工具块，在交给 Agent 前补齐元数据。
+        if (ev.type === 'toolcall_end') onToolCall?.(ev.toolCall)
         if (ev.type === 'text_start') {
           rawTextByIndex.set(ev.contentIndex, '')
           emittedSafeLenByIndex.set(ev.contentIndex, 0)
@@ -738,9 +742,11 @@ export const piMultiApiStreamFn: StreamFn = (model, context, options) => {
       knownTools
     )
   }
+  const gemini = withGeminiToolSignatures(model, context.messages, mergedOptions)
   return wrapPiStreamWithDsmlRecovery(
-    openAiStreamSimple(model as Model<'openai-completions'>, context, mergedOptions),
-    knownTools
+    openAiStreamSimple(model as Model<'openai-completions'>, context, gemini.options),
+    knownTools,
+    gemini.onToolCall
   )
 }
 

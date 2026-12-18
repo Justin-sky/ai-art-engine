@@ -489,7 +489,8 @@ function estimateSingleMessagePayloadBytes(msg: AgentMessage): PiPayloadByteEsti
       else if (b.type === 'toolCall') {
         textBytes +=
           Buffer.byteLength(b.name || '', 'utf8') +
-          Buffer.byteLength(JSON.stringify(b.arguments ?? {}), 'utf8')
+          Buffer.byteLength(JSON.stringify(b.arguments ?? {}), 'utf8') +
+          Buffer.byteLength(b.thoughtSignature || '', 'utf8')
       }
     }
     return { textBytes, imageBytes: 0, totalBytes: textBytes }
