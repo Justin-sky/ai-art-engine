@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { describeToolAction } from '../src/renderer/src/features/chat/toolAction'
+import {
+  describeStageAction,
+  describeToolAction
+} from '../src/renderer/src/features/chat/toolAction'
 
 function tool(name: string, args: Record<string, unknown>) {
   return { name, args: JSON.stringify(args) }
 }
 
 describe('describeToolAction', () => {
+  it('links completed local files only and labels remote staged edits accurately', () => {
+    const read = { ...tool('read', { path: 'src/demo.ts' }), state: 'done' as const }
+    expect(describeStageAction(read, false).path).toBe('src/demo.ts')
+    expect(describeStageAction({ ...read, state: 'error' }, false).path).toBeUndefined()
+    expect(describeStageAction({ ...read, id: 'remote-rsi:1' }, false).path).toBeUndefined()
+    for (const id of ['rsi:2', 'remote-rsi:2']) {
+      const staged = describeStageAction({ ...read, id, name: 'edit' }, false)
+      expect(staged.label).toContain('已暂存候选修改')
+      expect(staged.path).toBeUndefined()
+    }
+  })
   it('marks the last finished operation and distinguishes unapproved candidate edits', () => {
     const read = { ...tool('read', { path: 'src/demo.ts' }), state: 'done' as const }
     expect(describeToolAction(read, false).label).toBe('已读取 demo.ts')

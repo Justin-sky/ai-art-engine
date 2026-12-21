@@ -17,6 +17,7 @@ interface Start {
   rsi?: RsiConfig
   budget?: RsiBudget
   resume?: boolean
+  progressNotes?: boolean
 }
 
 const send = (message: object) => process.stdout.write(JSON.stringify(message) + '\n')
@@ -59,6 +60,8 @@ async function run(job: Start) {
     throw new Error('Invalid job')
   const usage: Usage = { input: 0, output: 0 }
   function event(e: TeamEvent) {
+    // Older servers reject unknown worker frames. Only send explicitly negotiated events.
+    if (e.type === 'progress_note' && job.progressNotes !== true) return
     if (e.type === 'usage') {
       usage.input += e.input
       usage.output += e.output
@@ -91,6 +94,7 @@ async function run(job: Start) {
     budget: job.budget,
     resume: job.resume === true,
     progress: (p) => event({ type: 'progress', progress: { ...p, history: p.history.slice(-16) } }),
+    note: (text) => event({ type: 'progress_note', text }),
     tool: (t) => event({ type: 'tool', ...t })
   })
   const paused = !!progress.budget

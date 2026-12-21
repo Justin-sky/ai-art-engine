@@ -12,6 +12,7 @@ import {
   type RsiProgress
 } from '@shared/rsi'
 import { readJsonFile, writeJsonAtomic } from '../repositories/jsonFile'
+import { progressNotes } from './agentProgress'
 import {
   changesForReview,
   checkCandidate,
@@ -48,6 +49,7 @@ interface RunOptions {
   /** Optional independent agents. Each assessment goes through the same budget ledger. */
   reviewers?: RsiInfer[]
   progress: (value: RsiProgress) => void
+  note?: (text: string) => void
   tool?: (event: RsiToolEvent) => void
   approve: (question: string, changes: string, signal: AbortSignal) => Promise<boolean>
 }
@@ -83,6 +85,16 @@ const baseline = defErrSimple(
   'rsi.baseline',
   '已记录初始状态，尚无候选答案。',
   'Initial state recorded. No proposed answer yet.'
+)
+const evaluating = defErrSimple(
+  'rsi.evaluating',
+  '候选方案已生成，接下来会按验收标准独立评审。',
+  'The proposal is ready for independent review against the acceptance criteria.'
+)
+const verifying = defErr(
+  'rsi.verifying',
+  (score: number) => `评审得分 ${score}/100，接下来会做最终复核。`,
+  (score: number) => `The proposal scored ${score}/100. Final verification is next.`
 )
 const invalid = defErrSimple(
   'rsi.invalid',
@@ -258,6 +270,7 @@ export async function runRsiLoop(
   }
   armDeadline()
   const signal = AbortSignal.any([options.signal, timeout.signal])
+  const note = options.note && progressNotes(signal, options.note)
   const elapsed = () => previousTime + Math.floor(performance.now() - start)
   const publish = (
     stage: RsiProgress['stage'] = p.stage,
@@ -381,6 +394,7 @@ export async function runRsiLoop(
       try {
         const lib = library.library()
         const strategy = lib.versions.find((v) => v.id === lib.activeId)
+        const resumedCandidate = !!state.pending
         candidate =
           state.pending ??
           (await propose({
@@ -392,6 +406,7 @@ export async function runRsiLoop(
             best: state.best,
             signal,
             tool: options.tool,
+            note,
             resume: state.step,
             onStep: (step) => {
               state.step = step
@@ -415,7 +430,10 @@ export async function runRsiLoop(
             reason: formatBi(failed) + ' · ' + failures.join(', ')
           }
         } else {
-          if (!state.assessment) publish('evaluate')
+          if (!state.assessment) {
+            publish('evaluate')
+            if (!resumedCandidate) note?.(formatBi(evaluating))
+          }
           if (state.assessment) verdict = state.assessment
           else if (!reviewers.length)
             verdict = await review('evaluate', query, objective, config, candidate)
@@ -438,8 +456,10 @@ export async function runRsiLoop(
             }
           }
           if (qualifies(verdict)) {
+            const resumedAssessment = !!state.assessment
             state.assessment = verdict
             publish('verify')
+            if (!resumedAssessment) note?.(formatBi(verifying, verdict.score))
             const final = await review(
               'verify',
               reviewers.at(-1) ?? query,

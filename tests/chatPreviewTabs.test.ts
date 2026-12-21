@@ -11,6 +11,40 @@ import {
 const note = { ok: true, absPath: 'C:\\art\\note.md', kind: 'markdown', content: '# Hi' } as const
 
 describe('fullscreen chat preview tabs', () => {
+  it('keeps a read-only change review separate from real file tabs, workspaces and rounds', async () => {
+    const read = vi.fn(async ({ path }: { path: string }) => ({
+      ...note,
+      absPath: 'C:/art/' + path
+    }))
+    const pane = createPreviewTabs(read)
+    const file = {
+      path: 'Changes',
+      status: 'modified',
+      additions: 3,
+      deletions: 1,
+      hash: '123'
+    } as const
+    const review = { id: 'changes:1', at: 1, files: [file], workspace: 'C:/art' }
+    pane.openChanges({ ...review, files: [] }, 'Changes')
+    pane.openChanges({ ...review, workspace: '' }, 'Changes')
+    expect(pane.tabs).toHaveLength(0)
+    pane.openChanges(review, 'Changes')
+    const original = pane.active.value
+    expect(original?.content).toEqual({ kind: 'changes', review })
+    expect(read).not.toHaveBeenCalled()
+    await pane.openFile({ path: 'Changes', workspace: review.workspace })
+    expect(pane.tabs).toHaveLength(2)
+    pane.closeTab(pane.active.value!)
+    expect(pane.active.value).toBe(original)
+    pane.openChanges({ ...review, at: 2 }, 'Changes')
+    expect(pane.tabs).toHaveLength(1)
+    expect(pane.active.value?.content).toMatchObject({ kind: 'changes', review: { at: 2 } })
+    pane.openChanges({ ...review, workspace: 'D:/art' }, 'Changes')
+    pane.openChanges({ ...review, id: 'changes:2' }, 'Changes')
+    expect(pane.tabs).toHaveLength(3)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
   it('deduplicates Windows path aliases, separates workspaces and selects a neighbour on close', async () => {
     const pane = createPreviewTabs(async (file) =>
       file.workspace === 'D:/art' ? { ...note, absPath: 'D:\\art\\note.md' } : note

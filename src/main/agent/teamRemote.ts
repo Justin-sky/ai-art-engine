@@ -10,6 +10,7 @@ import {
 import { defErrSimple, fail, formatBi } from '@shared/errors/appError'
 import { sanitizeToolCardText } from '@shared/piToolCard'
 import { validateRsiConfig, type RsiConfig } from '@shared/rsi'
+import { publicProgress } from './agentProgress'
 import type { TeamEvent } from './teamTasks'
 
 export interface RemoteCredentials extends AgentConnection {
@@ -217,6 +218,10 @@ export async function runRemote(server: RemoteCredentials, task: RemoteTask): Pr
         // Never re-broadcast arbitrary remote IPC fields or local file actions.
         if (e.type === 'status' && typeof e.text === 'string')
           event({ type: 'status', text: sanitizeToolCardText(e.text).slice(0, 400) })
+        if (e.type === 'progress_note' && !signal.aborted) {
+          const text = publicProgress(e.text)
+          if (text) event({ type: 'progress_note', text })
+        }
         if (
           e.type === 'tool' &&
           typeof e.name === 'string' &&

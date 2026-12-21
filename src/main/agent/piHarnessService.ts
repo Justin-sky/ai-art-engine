@@ -146,6 +146,7 @@ import {
   listStudioDomainSubagents
 } from './piPersona'
 import { compactImageBufferForAgentVision, VISION_HARD_MAX_RAW_BYTES } from './piPayloadGuard'
+import { createPiPublicTextStream, publicPiText } from './piPublicText'
 import { createPiFinishTurnController, runPiAgentWithSelfHealing } from './piSelfHealing'
 import { RsiLearning } from './rsiLearning'
 import { clearRsiRun, runRsiLoop } from './rsiLoop'
@@ -838,6 +839,13 @@ async function preprocessOnlineSkillAndArticleIntent(opts: {
   return taskText
 }
 
+// Goal summaries are user-facing checkpoints in the tool card, progress stream
+// and saved goal. Keep all three on the same public text without mutating the SDK transcript.
+function goalArguments(raw: unknown): Record<string, unknown> {
+  const args = prepareLooseToolArguments(raw)
+  return typeof args.summary === 'string' ? { ...args, summary: publicPiText(args.summary) } : args
+}
+
 function buildNativeCoordinationTools(opts: {
   runner: SessionRunnerState
   publicSessionId?: string
@@ -992,7 +1000,7 @@ function buildNativeCoordinationTools(opts: {
       },
       required: ['action']
     },
-    prepareArguments: (raw) => prepareLooseToolArguments(raw),
+    prepareArguments: goalArguments,
     execute: async (_callId, params: Record<string, unknown>) => {
       const action = String(params.action ?? 'update')
       const maxRounds = Math.min(24, Math.max(1, Math.trunc(Number(params.maxRounds ?? 8) || 8)))
@@ -1498,7 +1506,8 @@ async function approveTask(
 
 function teamEvents(sessionId: string, runId: string) {
   return (event: TeamEvent) => {
-    if (event.type === 'tool' || event.type === 'status') emitHarnessEvent(sessionId, runId, event)
+    if (event.type === 'tool' || event.type === 'status' || event.type === 'progress_note')
+      emitHarnessEvent(sessionId, runId, event)
     if (event.type === 'usage')
       emitHarnessEvent(sessionId, runId, {
         type: 'status',
@@ -1654,6 +1663,7 @@ async function executeRsiTask(
     resume: !!resuming,
     signal,
     ...team,
+    note: (text) => emitHarnessEvent(sessionId, runId, { type: 'progress_note', text }),
     tool(event) {
       emitHarnessEvent(sessionId, runId, { type: 'tool', ...event })
     },
@@ -2327,9 +2337,25 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
 
   let accumulatedText = '' // 保留流式事件和 runHarnessJobWait 的原有全文语义
   let finalAnswer = ''
-  let continuingAnswer = false
+  let continuation = ''
+  let publicDelta = createPiPublicTextStream()
+  let hasDraft = false
+  let hasTurnNote = false
   let completedGoalSummary = ''
   let savedInitialPrompt = false
+  const appendDelta = (text: string) => {
+    if (!text) return
+    hasDraft = true
+    accumulatedText += text
+    emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
+  }
+  const confirmProgress = (value: string) => {
+    const text = value.trim()
+    if (!text && !hasDraft) return
+    hasDraft = false
+    hasTurnNote = !!text
+    emitHarnessEvent(publicSessionId, runId, { type: 'progress_note', text })
+  }
   const preview = createPiToolPreview((event) => emitHarnessEvent(publicSessionId, runId, event))
   const activeToolsByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
   const flushUnclosedTools = (terminalState: 'done' | 'error'): void => {
@@ -2347,8 +2373,51 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
 
   agent.subscribe((ev: AgentEvent) => {
     switch (ev.type) {
+      case 'turn_start': {
+        // Only an actual continuation makes an earlier tool-free reply a checkpoint.
+        if (!continuation && finalAnswer && !runner.abortRequested) {
+          confirmProgress(finalAnswer)
+          finalAnswer = ''
+        }
+        hasTurnNote = false
+        publicDelta = createPiPublicTextStream()
+        if (continuation) publicDelta(continuation)
+        break
+      }
       case 'message_end': {
         preview.clear()
+        const message = ev.message
+        if (message.role === 'assistant') {
+          if (
+            runner.abortRequested ||
+            message.stopReason === 'error' ||
+            message.stopReason === 'aborted'
+          ) {
+            // Self-healing may retry this turn. Discard only its unconfirmed stream.
+            confirmProgress('')
+            break
+          }
+          const usedTools = message.content.some((b) => b.type === 'toolCall')
+          const raw = continuation + contentText(message.content)
+          const text = publicPiText(raw)
+          continuation = !usedTools && message.stopReason === 'length' ? raw : ''
+          if (!continuation) appendDelta(publicDelta('', true))
+          finalAnswer = usedTools ? '' : text
+          if (usedTools) {
+            // message_end runs once before the entire tool batch, even for parallel calls.
+            const completing =
+              runner.persistentRunId &&
+              message.content.some(
+                (b) =>
+                  b.type === 'toolCall' &&
+                  b.name === 'goal_manage' &&
+                  b.arguments?.action === 'complete' &&
+                  typeof b.arguments.summary === 'string' &&
+                  publicPiText(b.arguments.summary).trim() === text.trim()
+              )
+            confirmProgress(completing || message.stopReason === 'length' ? '' : text)
+          }
+        }
         // 首次模型请求也可能被中断。此处保存完整指令及附件，不只依赖状态条的短目标。
         if (runner.persistentRunId && !savedInitialPrompt && ev.message.role === 'user') {
           savedInitialPrompt = true
@@ -2363,16 +2432,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       case 'message_update': {
         const sub = ev.assistantMessageEvent
         if (sub.type === 'text_delta' && sub.delta) {
-          accumulatedText += sub.delta
-          emitHarnessEvent(publicSessionId, runId, {
-            type: 'assistant',
-            text: sub.delta
-          })
-        } else if (sub.type === 'thinking_delta' && sub.delta) {
-          emitHarnessEvent(publicSessionId, runId, {
-            type: 'reasoning',
-            text: sub.delta
-          })
+          appendDelta(publicDelta(sub.delta))
         } else if (
           !runner.abortRequested &&
           (sub.type === 'toolcall_start' ||
@@ -2388,7 +2448,10 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         if (ev.toolName === 'ask_user') {
           finishTurnController.markBlockingInteraction()
         }
-        const argsObj = prepareLooseToolArguments(ev.args)
+        const argsObj =
+          ev.toolName === 'goal_manage'
+            ? goalArguments(ev.args)
+            : prepareLooseToolArguments(ev.args)
         activeToolsByCallId.set(ev.toolCallId, { name: ev.toolName, args: argsObj })
         const bareName = stripMcpToolPrefix(ev.toolName)
         const preSummary = summarizeMcpToolOperation(bareName, argsObj, undefined)
@@ -2444,6 +2507,17 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           ...(detail ? { detail: sanitizeToolCardText(detail) } : {}),
           ...(steps.length ? { steps: steps.map(sanitizeToolCardText) } : {})
         })
+        if (
+          ev.toolName === 'goal_manage' &&
+          !ev.isError &&
+          !hasTurnNote &&
+          !runner.abortRequested &&
+          argsObj.action === 'update' &&
+          typeof argsObj.summary === 'string' &&
+          runner.goal?.summary === argsObj.summary
+        ) {
+          confirmProgress(sanitizeToolCardText(argsObj.summary))
+        }
 
         if (runner.activeSkill?.hooks && !ev.isError) {
           runSkillLifecycleHooks(runner.activeSkill, 'PostToolUse', {
@@ -2455,19 +2529,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         break
       }
       case 'turn_end': {
-        const message = ev.message
-        if (
-          message.role === 'assistant' &&
-          message.stopReason !== 'error' &&
-          message.stopReason !== 'aborted'
-        ) {
-          // 工具调用前的说明和自主推进的中间回复都不属于最终答案。只有截断续写才拼接。
-          const usedTools =
-            ev.toolResults.length > 0 || message.content.some((b) => b.type === 'toolCall')
-          const text = usedTools ? '' : contentText(message.content)
-          finalAnswer = continuingAnswer && !usedTools ? finalAnswer + text : text
-          continuingAnswer = !usedTools && message.stopReason === 'length'
-        }
         if (
           runner.persistentRunId &&
           !quitting &&

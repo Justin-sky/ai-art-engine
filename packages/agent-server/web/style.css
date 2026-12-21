@@ -207,6 +207,22 @@ details[open] summary {
 #detail {
   scroll-margin-top: 12px;
 }
+#progress {
+  margin: 16px 0;
+}
+#notes {
+  max-height: 28vh;
+  overflow: auto;
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+}
+#notes p {
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+#notes p:last-child {
+  margin-bottom: 0;
+}
 #log,
 #diff {
   max-height: 45vh;

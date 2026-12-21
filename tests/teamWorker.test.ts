@@ -34,8 +34,9 @@ createInterface({input:process.stdin}).on('line',line=>{
     assert.equal(method,'session/prompt')
     assert.equal(params.sessionId,sessionId)
     assert.match(params.prompt[0].text,/Update the demo/)
-    const text = JSON.stringify({
-      actions:[{op:'read',path:'demo.txt'},{op:'write',path:'demo.txt',content:'after'}],
+    const first = !JSON.parse(params.prompt[0].text.split('\n').at(-1)).observations.length
+    const text = JSON.stringify(first ? { actions: [{op:'read',path:'demo.txt'}] } : {
+      actions:[{op:'write',path:'demo.txt',content:'after'}],
       answer:'Draft prepared'
     })
     const update = (sessionUpdate,text)=>send({method:'session/update',params:{sessionId,update:{sessionUpdate,content:{type:'text',text}}}})
@@ -118,6 +119,8 @@ it.each([true, false])(
         workspace,
         home: root,
         task: 'Update the demo',
+        // Simulate a new server and an older server that rejects unknown frames.
+        ...(allow ? { progressNotes: true } : {}),
         agents: { mode: 'single', members: [{ id: 'codex' }], allowEdits: true }
       })
       for await (const line of lines) {
@@ -140,7 +143,7 @@ it.each([true, false])(
       expect(approved).toBe(1)
       expect(result).toMatchObject({
         text: expect.stringContaining('Draft prepared'),
-        usage: { input: 27, output: 11 }
+        usage: { input: 54, output: 22 }
       })
       expect(events).toEqual(
         expect.arrayContaining([
@@ -150,6 +153,9 @@ it.each([true, false])(
         ])
       )
       expect(JSON.stringify(events)).not.toMatch(/private reasoning|"actions"/)
+      expect(events.filter((e) => (e as { type: string }).type === 'progress_note')).toHaveLength(
+        allow ? 1 : 0
+      )
       expect(await readFile(file, 'utf8')).toBe(allow ? 'after' : 'before')
     } finally {
       clearTimeout(timeout)

@@ -1516,6 +1516,14 @@ export default {
       runElapsed: '用时 {minutes}分{seconds}秒',
       runStopped: '已停止',
       runLog: '操作记录',
+      runStage: {
+        actions: '{count} 项操作',
+        failures: '{count} 项失败',
+        read: '读取 {count} 次',
+        search: '搜索 {count} 次',
+        edit: '编辑 {count} 次',
+        shell: '执行了 {count} 条命令'
+      },
       contextEstimate: '上下文预计用量',
       contextUnknown: '窗口未知',
       thinkingLevels: {
@@ -1929,7 +1937,10 @@ export default {
       roundOutputsMore:
         '另有 {count} 个产物超出展示上限、未在对话里逐条列出（可在素材库或工程目录查看）',
       gitChangesTitle: '变更预览',
-      gitChangesCount: '{count} 个文件',
+      gitChangesCount: '已修改 {count} 个文件',
+      gitChangesSingle: '已修改 1 个文件',
+      gitReviewChanges: '查看变更',
+      gitChangesBasis: '工作区相对 HEAD 的增删行数，可能包含本轮开始前的修改',
       gitToggleDiff: '展开或收起 {path} 的差异',
       gitShowMore: '再显示 {count} 个文件',
       gitShowLess: '收起文件列表',

@@ -375,6 +375,14 @@ export class Jobs {
           (e.args === undefined || size(e.args, 4096))
         ) {
           append(job, { type: 'tool', name: e.name, state: e.state, id: e.id, args: e.args })
+        } else if (e.type === 'progress_note') {
+          // Only persist plain public text. Ignore malformed notes without failing the job.
+          if (
+            size(e.text, 320) &&
+            e.text.trim() &&
+            !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029<>{}\[\]`]/u.test(e.text)
+          )
+            append(job, { type: e.type, text: e.text.trim() })
         } else if (['status', 'delta'].includes(e.type) && size(e.text, 65536)) {
           append(job, { type: e.type, text: e.text })
         } else throw new Error()
@@ -392,6 +400,7 @@ export class Jobs {
           id: job.id,
           task,
           agents,
+          progressNotes: true,
           rsi: structuredClone(rsi),
           workspace,
           home: home + '/.ai-art-engine/' + tokenHash(project),

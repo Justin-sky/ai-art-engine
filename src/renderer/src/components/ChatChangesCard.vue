@@ -8,7 +8,7 @@
  * 只读展示：不提供 stage / commit / 回滚等写操作——预览的职责是「让我看清改了什么」，
  * 是否落库仍由用户在 git 客户端决定。diff 不落 localStorage，展开一次缓存一份。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, shallowReactive } from 'vue'
 import {
   parseUnifiedDiff,
   type GitChangeFile,
@@ -25,9 +25,10 @@ const props = defineProps<{
   at: number
   branch?: string
   workspace?: string
+  review?: boolean
 }>()
 
-const emit = defineEmits<{ refresh: []; preview: [path: string] }>()
+const emit = defineEmits<{ refresh: []; review: []; preview: [path: string] }>()
 
 const { t } = useStudioI18n()
 
@@ -40,16 +41,23 @@ interface DiffView {
 }
 
 const expanded = ref<Set<string>>(new Set())
-const diffs = ref<Record<string, DiffView>>({})
+const diffs = shallowReactive(new Map<string, DiffView>())
 const COLLAPSED_COUNT = 3
 const showAll = ref(false)
 const visibleFiles = computed(() =>
-  showAll.value ? props.files : props.files.slice(0, COLLAPSED_COUNT)
+  props.review || showAll.value ? props.files : props.files.slice(0, COLLAPSED_COUNT)
 )
 
 const totalAdditions = computed(() => props.files.reduce((sum, file) => sum + file.additions, 0))
 const totalDeletions = computed(() => props.files.reduce((sum, file) => sum + file.deletions, 0))
-const updatedTime = computed(() => new Date(props.at).toLocaleTimeString())
+const metadata = computed(() =>
+  [
+    props.branch,
+    t('studio.chat.gitChangesUpdated', { time: new Date(props.at).toLocaleTimeString() })
+  ]
+    .filter(Boolean)
+    .join(' · ')
+)
 
 const STATUS_KEYS: Record<GitFileStatus, string> = {
   added: 'studio.chat.gitChangeAdded',
@@ -84,85 +92,77 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
   }
   next.add(path)
   expanded.value = next
-  const cached = diffs.value[path]
-  if (cached && !cached.error && !cached.loading) return
+  const cached = diffs.get(path)
+  if (cached && !cached.error) return
 
-  diffs.value = {
-    ...diffs.value,
-    [path]: { lines: [], truncated: false, binary: false, loading: true, error: '' }
-  }
+  const empty = { lines: [], truncated: false, binary: false, loading: false, error: '' }
+  diffs.set(path, { ...empty, loading: true })
   try {
     const result = await window.studio.getGitFileDiff({ path, workspace: props.workspace })
     if (result.binary) {
-      diffs.value = {
-        ...diffs.value,
-        [path]: { lines: [], truncated: false, binary: true, loading: false, error: '' }
-      }
+      diffs.set(path, { ...empty, binary: true })
       return
     }
     const all = parseUnifiedDiff(result.diff)
-    if (!all.length) {
-      diffs.value = {
-        ...diffs.value,
-        [path]: {
-          lines: [],
-          truncated: false,
-          binary: false,
-          loading: false,
-          error: t('studio.chat.gitChangesNoDiff')
-        }
-      }
-      return
-    }
-    diffs.value = {
-      ...diffs.value,
-      [path]: {
-        lines: all.slice(0, MAX_DIFF_LINES),
-        truncated: result.truncated || all.length > MAX_DIFF_LINES,
-        binary: false,
-        loading: false,
-        error: ''
-      }
-    }
+    diffs.set(path, {
+      ...empty,
+      lines: all.slice(0, MAX_DIFF_LINES),
+      truncated: result.truncated || all.length > MAX_DIFF_LINES,
+      error: all.length ? '' : t('studio.chat.gitChangesNoDiff')
+    })
   } catch {
-    diffs.value = {
-      ...diffs.value,
-      [path]: {
-        lines: [],
-        truncated: false,
-        binary: false,
-        loading: false,
-        error: t('studio.chat.gitChangesFailed')
-      }
-    }
+    diffs.set(path, { ...empty, error: t('studio.chat.gitChangesFailed') })
   }
 }
+
+// The side panel opens only one text diff. Remaining files are read on demand.
+onMounted(() => {
+  if (!props.review) return
+  const first = props.files.find((file) => !file.binary)
+  if (first) void toggleDiff(first)
+})
 </script>
 
 <template>
-  <div class="changes-card">
+  <div class="changes-card" :class="{ 'changes-review': review }">
     <div class="changes-head">
-      <span class="changes-title">{{ t('studio.chat.gitChangesTitle') }}</span>
-      <span class="changes-count">{{
-        t('studio.chat.gitChangesCount', { count: files.length })
-      }}</span>
-      <span class="changes-delta add">+{{ totalAdditions }}</span>
-      <span class="changes-delta del">-{{ totalDeletions }}</span>
-      <button
-        type="button"
-        class="changes-refresh"
-        :title="t('studio.chat.gitChangesRefreshTitle')"
-        @click.stop="emit('refresh')"
-      >
-        {{ t('studio.chat.gitChangesRefresh') }}
-      </button>
+      <span class="changes-icon" aria-hidden="true">
+        <svg viewBox="0 0 20 20">
+          <path
+            d="M5 2.5h7l4 4v10A1.5 1.5 0 0 1 14.5 18H5a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 5 2.5ZM12 3v4h4M7 9h4M9 7v4M7 14h6"
+          />
+        </svg>
+      </span>
+      <div class="changes-summary" :title="metadata">
+        <strong class="changes-count">{{
+          files.length === 1
+            ? t('studio.chat.gitChangesSingle')
+            : t('studio.chat.gitChangesCount', { count: files.length })
+        }}</strong>
+        <span class="changes-counts" :title="t('studio.chat.gitChangesBasis')">
+          <span class="changes-delta add">+{{ totalAdditions }}</span>
+          <span class="changes-delta del">-{{ totalDeletions }}</span>
+        </span>
+      </div>
+      <span v-if="review" class="changes-info" :title="metadata">{{ metadata }}</span>
+      <template v-else>
+        <button
+          type="button"
+          class="changes-refresh"
+          :title="t('studio.chat.gitChangesRefreshTitle')"
+          :aria-label="t('studio.chat.gitChangesRefresh')"
+          @click.stop="emit('refresh')"
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M3 4v5h5m9 7v-5h-5M3.2 9a7 7 0 0 1 13.3-1.6M16.8 11A7 7 0 0 1 3.5 12.6" />
+          </svg>
+        </button>
+        <button type="button" class="changes-view" @click="emit('review')">
+          {{ t('studio.chat.gitReviewChanges') }}
+        </button>
+      </template>
     </div>
-    <div class="changes-sub">
-      <span v-if="branch">{{ branch }}</span>
-      <span class="changes-time">{{
-        t('studio.chat.gitChangesUpdated', { time: updatedTime })
-      }}</span>
-    </div>
+    <div v-if="review" class="changes-basis">{{ t('studio.chat.gitChangesBasis') }}</div>
     <ul class="changes-list">
       <li v-for="file in visibleFiles" :key="file.path" class="change-item">
         <div class="change-row">
@@ -174,7 +174,12 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
             :aria-expanded="canPreview(file) ? undefined : isOpen(file.path)"
             @click="canPreview(file) ? emit('preview', file.path) : toggleDiff(file)"
           >
-            <span class="change-badge" :class="file.status">{{ statusLabel(file.status) }}</span>
+            <span
+              v-if="review || file.status !== 'modified'"
+              class="change-badge"
+              :class="file.status"
+              >{{ statusLabel(file.status) }}</span
+            >
             <span class="change-path"
               ><bdi>{{ file.path }}</bdi></span
             >
@@ -191,34 +196,36 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
               t('studio.chat.gitChangesBinary')
             }}</span>
             <span v-else class="change-delta-inline">
-              <i class="add">+{{ file.additions }}</i>
-              <i class="del">-{{ file.deletions }}</i>
+              <span class="add">+{{ file.additions }}</span>
+              <span class="del">-{{ file.deletions }}</span>
             </span>
-            <span class="change-caret">{{ isOpen(file.path) ? '▾' : '▸' }}</span>
+            <svg class="change-caret" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m4 6 4 4 4-4" />
+            </svg>
           </button>
         </div>
         <div v-if="isOpen(file.path)" class="change-diff">
-          <div v-if="diffs[file.path]?.loading" class="diff-hint">
+          <div v-if="diffs.get(file.path)?.loading" class="diff-hint">
             {{ t('studio.chat.gitChangesDiffLoading') }}
           </div>
-          <div v-else-if="diffs[file.path]?.binary" class="diff-hint">
+          <div v-else-if="diffs.get(file.path)?.binary" class="diff-hint">
             {{ t('studio.chat.gitChangesBinary') }}
           </div>
-          <div v-else-if="diffs[file.path]?.error" class="diff-hint">
-            {{ diffs[file.path]?.error }}
+          <div v-else-if="diffs.get(file.path)?.error" class="diff-hint">
+            {{ diffs.get(file.path)?.error }}
           </div>
           <template v-else>
             <div class="diff-body">
               <!-- v-text：diff 行按 white-space: pre 渲染，内容不能带额外换行 / 缩进空白 -->
               <div
-                v-for="(line, index) in diffs[file.path]?.lines ?? []"
+                v-for="(line, index) in diffs.get(file.path)?.lines ?? []"
                 :key="index"
                 class="diff-line"
                 :class="line.type"
                 v-text="line.text || ' '"
               />
             </div>
-            <div v-if="diffs[file.path]?.truncated" class="diff-hint">
+            <div v-if="diffs.get(file.path)?.truncated" class="diff-hint">
               {{ t('studio.chat.gitChangesTruncated') }}
             </div>
           </template>
@@ -226,7 +233,7 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
       </li>
     </ul>
     <button
-      v-if="files.length > COLLAPSED_COUNT"
+      v-if="!review && files.length > COLLAPSED_COUNT"
       type="button"
       class="changes-more"
       :aria-expanded="showAll"
@@ -237,89 +244,170 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
           ? t('studio.chat.gitShowLess')
           : t('studio.chat.gitShowMore', { count: files.length - COLLAPSED_COUNT })
       }}
-      <span aria-hidden="true">{{ showAll ? '▴' : '▾' }}</span>
+      <svg class="change-caret" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m4 6 4 4 4-4" />
+      </svg>
     </button>
   </div>
 </template>
 
 <style scoped>
 .changes-card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   min-width: 0;
-  padding: 8px 10px 6px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 13px;
   background: var(--bg-panel);
   overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.changes-review {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+button {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+
+svg {
+  width: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .changes-head {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
 }
 
-.changes-title {
-  font-size: 11px;
-  font-weight: 600;
+.changes-icon,
+.changes-refresh {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border-radius: 8px;
   color: var(--text-muted);
-  user-select: none;
-  -webkit-user-select: none;
+}
+
+.changes-icon {
+  width: 34px;
+  height: 34px;
+  margin-right: 4px;
+  background: var(--bg-elevated);
+}
+
+.changes-icon svg {
+  width: 19px;
+}
+
+.changes-summary {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  margin-right: auto;
+  line-height: 1.45;
+}
+
+.changes-count,
+.changes-info {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .changes-count {
-  font-size: 11px;
-  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.changes-delta {
-  font-size: 11px;
+.changes-counts,
+.change-delta-inline {
+  display: flex;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
 }
 
-.changes-delta.add {
+.add {
   color: var(--success, #4ea672);
 }
 
-.changes-delta.del {
+.del {
   color: var(--danger, #d9534f);
 }
 
-.changes-refresh {
-  margin-left: auto;
-  padding: 1px 8px;
+.changes-view {
+  flex: none;
+  height: 27px;
+  padding: 0 9px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  font-size: 11px;
-  cursor: pointer;
+  border-radius: 9px;
 }
 
+.changes-view:hover,
 .changes-refresh:hover {
+  background: var(--bg-hover);
   color: var(--text);
 }
 
-.changes-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 0 6px;
-  font-size: 10px;
+.changes-info,
+.changes-basis {
+  font-size: 11px;
   color: var(--text-muted);
+}
+
+.changes-info {
+  max-width: 45%;
+}
+
+.changes-basis {
+  padding: 8px 12px;
+  background: var(--bg);
 }
 
 .changes-list {
   list-style: none;
-  /* 一轮改动可能涉及很多文件：列表自身滚动，避免把对话撑长 */
   max-height: 260px;
   overflow: auto;
   margin: 0;
+  padding: 2px 6px;
+}
+
+.changes-review .changes-list {
+  max-height: none;
   padding: 0;
 }
 
-.change-item + .change-item {
-  margin-top: 2px;
+.changes-review .change-item {
+  border-bottom: 1px solid var(--border);
+}
+
+.changes-review .change-row {
+  padding: 3px 6px;
 }
 
 .change-row,
@@ -336,37 +424,45 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
 .change-diff-toggle,
 .changes-more {
   gap: 6px;
-  padding: 2px 4px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  min-height: 27px;
-  font-size: 12px;
+  padding: 2px 6px;
+  min-height: 30px;
   text-align: left;
-  cursor: pointer;
 }
 
 .change-file {
   flex: 1;
 }
 
+.change-diff-toggle {
+  flex: none;
+  gap: 2px;
+}
+
 .changes-more {
-  margin-top: 3px;
+  padding-left: 12px;
+  border-radius: 0;
   color: var(--text-muted);
+  background: color-mix(in srgb, var(--bg-elevated) 60%, transparent);
 }
 
 .change-row:hover,
 .changes-more:hover {
   background: var(--bg-elevated);
+  color: var(--text);
 }
 
 .change-diff-toggle:hover {
   background: var(--bg-hover);
 }
 
-.can-preview .change-path {
+.change-path {
   direction: rtl;
   text-align: left;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .can-preview:hover .change-path {
@@ -374,13 +470,11 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
   text-decoration: underline;
 }
 
-.change-badge {
+.change-badge,
+.change-note {
   flex: none;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--bg-elevated);
-  color: var(--text-muted);
   font-size: 10px;
+  color: var(--text-muted);
 }
 
 .change-badge.added,
@@ -396,40 +490,35 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
   color: var(--warning, #d9a53f);
 }
 
-.change-path {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.change-note {
-  flex: none;
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.change-delta-inline {
-  flex: none;
-  display: flex;
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
-}
-
-.change-delta-inline .add {
-  color: var(--success, #4ea672);
-}
-
-.change-delta-inline .del {
-  color: var(--danger, #d9534f);
-}
-
 .change-caret {
   flex: none;
-  width: 10px;
+  width: 12px;
   color: var(--text-muted);
+}
+
+[aria-expanded='true'] .change-caret {
+  rotate: 180deg;
+}
+
+.change-diff-toggle[aria-expanded='false']:not(:hover, :focus-visible) .change-caret {
+  opacity: 0.55;
+}
+
+@container (max-width: 300px) {
+  .changes-icon,
+  .changes-info {
+    display: none;
+  }
+  .changes-head {
+    gap: 3px;
+    padding: 8px;
+  }
+  .changes-count {
+    font-size: 12px;
+  }
+  .changes-view {
+    padding: 0 6px;
+  }
 }
 
 .change-diff {
@@ -438,6 +527,12 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
   border-radius: 6px;
   background: var(--bg-elevated);
   overflow: hidden;
+}
+
+.changes-review .change-diff {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 .diff-body {
@@ -449,6 +544,11 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
   line-height: 1.45;
 }
 
+.changes-review .diff-body {
+  max-height: none;
+  font-size: 12px;
+}
+
 .diff-line {
   padding: 0 8px;
   white-space: pre;
@@ -456,12 +556,10 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
 
 .diff-line.add {
   background: rgb(78 166 114 / 14%);
-  color: var(--success, #4ea672);
 }
 
 .diff-line.del {
   background: rgb(217 83 79 / 14%);
-  color: var(--danger, #d9534f);
 }
 
 .diff-line.hunk {

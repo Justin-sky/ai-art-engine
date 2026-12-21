@@ -51,6 +51,15 @@ export function describeToolAction(
   en: boolean,
   preparing = false
 ): { label: string; title: string } {
+  const { label, title } = describeStageAction(tool, en, preparing)
+  return { label, title }
+}
+
+export function describeStageAction(
+  tool: Tool,
+  en: boolean,
+  preparing = false
+): { label: string; title: string; kind?: FileAction | 'shell'; path?: string } {
   const words = (en ? enUS : zhCN).studio.chat.runAction
   const done = tool.state === 'done'
   const verbs = done ? words.done : words
@@ -100,7 +109,9 @@ export function describeToolAction(
     }
   }
   if (kind) {
-    const candidate = tool.id?.startsWith('rsi:') && (kind === 'edit' || kind === 'write')
+    const remote = tool.id?.startsWith('remote-')
+    const candidate =
+      /^(?:remote-)?rsi:/.test(tool.id ?? '') && (kind === 'edit' || kind === 'write')
     const verb = candidate
       ? done
         ? words.staged
@@ -118,11 +129,17 @@ export function describeToolAction(
         'glob',
         'pattern_file'
       )
-      return action(verb, query || path)
+      return { ...action(verb, query || path), kind }
     }
     const target = path || (name === 'asset_write_text' ? field('assetId') : '')
     if (!target) return action(candidate ? verb : verb + (en ? ' ' : '') + words.file)
-    return action(verb, target, target.split(/[\\/]/).filter(Boolean).pop() || target)
+    return {
+      ...action(verb, target, target.split(/[\\/]/).filter(Boolean).pop() || target),
+      kind,
+      // A remote project or staged overlay can contain a file with the very
+      // same relative name as an unrelated local file.
+      path: path && tool.state === 'done' && !remote && !candidate ? path : undefined
+    }
   }
   if (
     /^(bash|shell|pwsh|powershell|run_command|exec_command|execute_command|shell_command|run_shell|run_shell_command)$/.test(
@@ -137,7 +154,7 @@ export function describeToolAction(
         '$1…'
       )
     }
-    return action(verbs.shell, command)
+    return { ...action(verbs.shell, command), kind: 'shell' }
   }
   if (name === 'web_search') return action(verbs.webSearch, field('query', 'q'))
   if (name === 'web_fetch' || name === 'web_extract_article')

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMsg } from '../src/renderer/src/composables/useChatHistory'
 import {
+  appendRunDelta,
   beginRun,
   chatRows,
   currentTool,
   finishRun,
+  recordProgress,
   runDuration,
   setRunAnswer
 } from '../src/renderer/src/features/chat/runActivity'
@@ -20,6 +22,84 @@ function liveTool(messages: ChatMsg[]) {
 }
 
 describe('对话中的单行运行状态', () => {
+  it('按原顺序逐步展示公开说明、折叠操作和唯一总结，重新加载仍可回看', () => {
+    const list: ChatMsg[] = []
+    beginRun(list, 10, 'Task')
+    const display = (live = true) =>
+      chatRows(JSON.parse(JSON.stringify(list)), live).map((r) => r.msg)
+    appendRunDelta(list, 'First ')
+    appendRunDelta(list, 'check')
+    expect(display()[1]).toMatchObject({ text: 'First check', phase: 'stream' })
+    recordProgress(list, 0, 'First check', 'a')
+    for (const id of ['a1', 'a2']) {
+      applyChatToolEvent(list, 0, { type: 'tool', name: 'read', id, state: 'start' }, 'Inspect')
+      applyChatToolEvent(list, 0, { type: 'tool', name: 'read', id, state: 'done' })
+    }
+    recordProgress(list, 0, 'Checked both files', 'a')
+    recordProgress(list, 0, 'Checked both files', 'a')
+    expect(display().map((m) => m.kind)).toEqual([
+      'user',
+      'assistant',
+      'stage',
+      'assistant',
+      'activity'
+    ])
+    expect(display()[2]).toMatchObject({ title: 'Inspect', tools: [{ id: 'a1' }, { id: 'a2' }] })
+    appendRunDelta(list, 'Partial')
+    setRunAnswer(list, 0, 'Summary', 'a')
+    finishRun(list, 0, 'success', 'a', undefined, 5010)
+    recordProgress(list, 0, 'late note', 'a')
+    expect(display(false)).toMatchObject([
+      { kind: 'user' },
+      { text: 'First check', phase: 'progress' },
+      { kind: 'stage' },
+      { text: 'Checked both files', phase: 'progress' },
+      { kind: 'activity', elapsedMs: 5000, state: 'success' },
+      { text: 'Summary', final: true }
+    ])
+  })
+  it('重试清除未确认片段，停止后不保留半截答案，续跑不接收上一轮说明', () => {
+    const list: ChatMsg[] = []
+    beginRun(list, 0, 'Task')
+    recordProgress(list, 0, 'First', 'a')
+    appendRunDelta(list, 'Interrupted')
+    list.push({ kind: 'user', steered: true, text: 'Next' })
+    appendRunDelta(list, ' draft')
+    recordProgress(list, 0, '', 'a')
+    expect(list.map((m) => m.kind)).toEqual(['user', 'run', 'assistant', 'user'])
+    appendRunDelta(list, 'Unfinished')
+    finishRun(list, 0, 'stopped', 'a')
+    beginRun(list, 5)
+    recordProgress(list, 0, 'Second', 'b')
+    recordProgress(list, 0, 'Stale', 'a')
+    setRunAnswer(list, 0, 'Second', 'b')
+    finishRun(list, 0, 'success', 'b')
+    expect(
+      chatRows(list, false)
+        .map((r) => r.msg)
+        .filter((m) => m.kind === 'assistant')
+    ).toMatchObject([{ text: 'First' }, { text: 'Second', final: true }])
+  })
+  it('没有阶段文案也可按清单步骤回看长任务的实际操作', () => {
+    const list: ChatMsg[] = []
+    beginRun(list, 0, 'Task')
+    for (const [index, title] of ['Check', 'Fix', 'Fix'].entries())
+      applyChatToolEvent(
+        list,
+        0,
+        { type: 'tool', name: 'edit', id: String(index), state: 'done' },
+        title
+      )
+    setRunAnswer(list, 0, 'Done', 'r')
+    finishRun(list, 0, 'success', 'r')
+    expect(chatRows(list, false).map((r) => r.msg)).toMatchObject([
+      { kind: 'user' },
+      { kind: 'stage', title: 'Check' },
+      { kind: 'stage', title: 'Fix' },
+      { kind: 'activity' },
+      { kind: 'assistant', text: 'Done' }
+    ])
+  })
   it('未调用工具时显示思考，交叠操作只展示最近仍在执行的一项', () => {
     const list: ChatMsg[] = []
     beginRun(list, 100, 'search')

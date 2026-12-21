@@ -111,7 +111,14 @@ import {
   buildZeroKeyLiveDemoGraph,
   type ChatShowcaseStarter
 } from '@shared/chatShowcaseStarters'
-import { beginRun, chatRows, finishRun, setRunAnswer } from '../features/chat/runActivity'
+import {
+  appendRunDelta,
+  beginRun,
+  chatRows,
+  finishRun,
+  recordProgress,
+  setRunAnswer
+} from '../features/chat/runActivity'
 import { resolveChatNextActions, type ChatNextActionPill } from '@shared/chatNextActions'
 import { buildCanvasStarterGraph } from '@shared/graph'
 import { isModelFilePath } from '@shared/import'
@@ -133,6 +140,7 @@ import ChatAgentDialog from './ChatAgentDialog.vue'
 import ChatGoalBar from './ChatGoalBar.vue'
 import ChatRsiDialog from './ChatRsiDialog.vue'
 import ChatRunStatus from './ChatRunStatus.vue'
+import ChatRunStage from './ChatRunStage.vue'
 import {
   completeWishShrineSession,
   reconcileWishShrineRunningSessions,
@@ -959,7 +967,7 @@ async function onClearCommand(): Promise<void> {
     }
     resetEditor()
     referenced.value = []
-    rt.pendingReasoning = ''
+    rt.stageTitle = undefined
     // 换 session 后队列里的消息已无归属，一并清掉
     clearSendQueue()
     const oldId = rotateActiveSession()
@@ -1853,12 +1861,17 @@ async function resolveMediaUrl(path: string): Promise<string> {
   return ''
 }
 
-/** 助手气泡：Markdown 渲染（标题 / 列表 / 代码块 / 表格等），内联引用与图片卡片沿用既有语义 */
-function renderChatBody(text: string): string {
-  return renderChatMarkdown(text, {
-    copyCode: t('studio.chat.copyCode'),
-    previewFiles: true
-  })
+// During streaming only the latest bubble changes. Let cached HTML go with its message.
+type AssistantMessage = Extract<ChatMsg, { kind: 'assistant' }>
+const chatHtml = new WeakMap<AssistantMessage, { text: string; copyCode: string; html: string }>()
+function renderChatBody(message: AssistantMessage): string {
+  const copyCode = t('studio.chat.copyCode')
+  const { text } = message
+  const cached = chatHtml.get(message)
+  if (cached?.text === text && cached.copyCode === copyCode) return cached.html
+  const html = renderChatMarkdown(text, { copyCode, previewFiles: true })
+  chatHtml.set(message, { text, copyCode, html })
+  return html
 }
 
 function onChatReferenceKey(event: KeyboardEvent): void {
@@ -2335,7 +2348,7 @@ interface SessionRuntime {
   toolPreview?: Extract<HarnessEvent, { type: 'tool_preview' }>
   replyChars?: number
   rsiChars?: number
-  pendingReasoning: string
+  stageTitle?: string
   subagents: HarnessSubagentView[]
   schedules: HarnessScheduleView[]
   latestCanvasEvent: HarnessCanvasEventView | null
@@ -2369,7 +2382,6 @@ function getSessionRuntime(sessionId?: string): SessionRuntime {
       abortIgnoreUntil: 0,
       sessionStart: 0,
       roundStartAt: 0,
-      pendingReasoning: '',
       subagents: [],
       schedules: [],
       latestCanvasEvent: null,
@@ -3010,17 +3022,7 @@ async function refreshStatus(): Promise<void> {
 
 function appendAssistantDelta(list: ChatMsg[], rt: SessionRuntime, text: string): void {
   if (text) rt.replyChars = (rt.replyChars ?? 0) + Array.from(text).length
-  const last = list.at(-1)
-  if (last?.kind === 'assistant' && !last.final) {
-    last.text += text
-  } else {
-    list.push({
-      kind: 'assistant',
-      text,
-      ...(rt.pendingReasoning ? { reasoning: rt.pendingReasoning } : {})
-    })
-    rt.pendingReasoning = ''
-  }
+  appendRunDelta(list, text)
 }
 
 function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): void {
@@ -3055,7 +3057,7 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
         })
       }
       updateSessionById(targetSid, (session) => {
-        applyChatToolEvent(session.messages, rt.sessionStart, event)
+        applyChatToolEvent(session.messages, rt.sessionStart, event, rt.stageTitle)
       })
       if (event.name === 'skill') markSkillLoaded(event.detail)
       if (event.state === 'done' && /skill_(install|uninstall)$/i.test(event.name)) {
@@ -3064,11 +3066,6 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
       }
       break
     }
-    case 'reasoning':
-      if (inAbortCooldown) return
-      if (!rt.running) rt.running = true
-      rt.pendingReasoning = event.text
-      break
     case 'context':
       commitContextUsed(event.used, targetSid, event)
       break
@@ -3145,7 +3142,6 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
       updateSessionById(targetSid, (session) => {
         setRunAnswer(session.messages, rt.sessionStart, event.text, event.runId)
       })
-      rt.pendingReasoning = ''
       break
     case 'done':
       rt.lastRoundOutcome = event.aborted ? 'idle' : 'success'
@@ -3232,13 +3228,30 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
 function onHarnessEvent(event: HarnessEvent): void {
   const targetSid = (event.sessionId ?? '').trim()
   const rt = getSessionRuntime(targetSid || activeId.value)
+  if (event.type === 'reasoning') return
+  if (event.type === 'todo')
+    rt.stageTitle = event.todos
+      ?.find((item) => item.status === 'in_progress')
+      ?.content.trim()
+      .slice(0, 160)
+  if (event.type === 'progress_note') {
+    rt.replyChars = 0
+    if (targetSid && targetSid !== activeId.value) {
+      updateSessionById(targetSid, (session) => {
+        recordProgress(session.messages, rt.sessionStart, event.text, event.runId)
+      })
+    } else {
+      recordProgress(messages.value, sessionStart, event.text, event.runId)
+      if (!showScrollToBottom.value) scrollToBottom()
+    }
+    return
+  }
   if (event.type === 'rsi_output') {
     if (rt.running && rt.rsi) rt.rsiChars = event.chars
     return
   }
   if (event.type === 'goal' || event.type === 'error' || event.type === 'done') rt.rsiChars = 0
-  if (['tool_preview', 'tool', 'reasoning', 'done', 'error', 'final'].includes(event.type))
-    rt.replyChars = 0
+  if (['tool_preview', 'tool', 'done', 'error', 'final'].includes(event.type)) rt.replyChars = 0
   // 参数生成阶段只提供短暂的进度提示，不创建工具记录，也不参与用量估算。
   if (event.type === 'tool_preview') {
     rt.toolPreview = rt.running && event.name ? event : undefined
@@ -3266,6 +3279,7 @@ function onHarnessEvent(event: HarnessEvent): void {
         beginSessionCanvasEffects(effectiveSid)
       }
       appendAssistantDelta(messages.value, rt, event.text)
+      if (!showScrollToBottom.value) scrollToBottom()
       break
     case 'status':
       // 相位由主进程给出（见 HarnessEvent.tone），这里不解析文案
@@ -3283,7 +3297,7 @@ function onHarnessEvent(event: HarnessEvent): void {
           preferLightning: /graph_|canvas_|node_|cook|gen|split|render/i.test(event.name)
         })
       }
-      applyChatToolEvent(messages.value, sessionStart, event)
+      applyChatToolEvent(messages.value, sessionStart, event, rt.stageTitle)
       if (event.state !== 'start') scheduleHistoryPersist()
       // 技能命中依据：skill 工具调用时在技能调试视图中标记「已加载」
       if (event.name === 'skill') markSkillLoaded(event.detail)
@@ -3294,12 +3308,6 @@ function onHarnessEvent(event: HarnessEvent): void {
       if (!showScrollToBottom.value) scrollToBottom()
       break
     }
-    case 'reasoning':
-      if (inAbortCooldown) return
-      if (!running.value) running.value = true
-      // 思考过程：先于回答到达，暂存到下一次 assistant 消息上
-      rt.pendingReasoning = event.text
-      break
     case 'context':
       commitContextUsed(event.used, undefined, event)
       scheduleHistoryPersist()
@@ -3372,12 +3380,11 @@ function onHarnessEvent(event: HarnessEvent): void {
       break
     case 'final':
       setRunAnswer(messages.value, sessionStart, event.text, event.runId)
-      rt.pendingReasoning = ''
       checkRecentAssistantSandboxBlock()
       break
     case 'done':
       finishRun(messages.value, sessionStart, event.aborted ? 'stopped' : 'success', event.runId)
-      scrollToBottom()
+      if (!showScrollToBottom.value) scrollToBottom()
       lastRoundOutcome.value = event.aborted ? 'idle' : 'success'
       rt.lastRoundOutcome = lastRoundOutcome.value
       rt.justFinished = true
@@ -3403,7 +3410,7 @@ function onHarnessEvent(event: HarnessEvent): void {
       break
     case 'error': {
       finishRun(messages.value, sessionStart, 'error', event.runId, event.message)
-      scrollToBottom()
+      if (!showScrollToBottom.value) scrollToBottom()
       lastRoundOutcome.value = 'error'
       rt.lastRoundOutcome = 'error'
       pushStatus(event.message, 'error')
@@ -3560,6 +3567,17 @@ async function previewChatFile(
   if (!path.trim()) return
   previewOpen.value = true
   await previewPane.value?.openFile({ path, workspace: root, range })
+}
+
+function previewChanges(msg: Extract<ChatMsg, { kind: 'changes' }>): void {
+  previewOpen.value = true
+  previewPane.value?.openChanges({
+    id: msg.key,
+    workspace: workspace.value,
+    files: msg.files,
+    at: msg.at,
+    branch: msg.branch
+  })
 }
 
 function previewAsset(path: string): void {
@@ -5231,7 +5249,7 @@ async function runTask(
     rt.agents = !!team
     const slashSkillMatch = /^\/([a-zA-Z0-9._-]+)(?:\s|$)/.exec(task.trim())
     if (!team && !rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
-    rt.pendingReasoning = ''
+    rt.stageTitle = undefined
     rt.roundStartAt = Date.now()
     if (isForeground()) {
       rt.mode = effectiveMode
@@ -5281,14 +5299,13 @@ async function runTask(
     : fgNow
       ? workspace.value || rt.workspace
       : rt.workspace || workspace.value
-  rt.gitRound =
-    rt.rsi || team?.remote
-      ? undefined
-      : {
-          workspace: effectiveWorkspace,
-          startedAt: rt.roundStartAt,
-          baseline: readGitBaseline(effectiveWorkspace)
-        }
+  rt.gitRound = team?.remote
+    ? undefined
+    : {
+        workspace: effectiveWorkspace,
+        startedAt: rt.roundStartAt,
+        baseline: readGitBaseline(effectiveWorkspace)
+      }
   const fgSandboxPatch = {
     sandboxMode: sandboxRestricted.value ? 'workspace-write' : 'danger-full-access'
   } as const
@@ -7202,7 +7219,12 @@ onBeforeUnmount(() => {
                   : undefined
               "
             />
-            <div v-else-if="msg.kind === 'assistant'" class="msg-row assistant">
+            <ChatRunStage
+              v-else-if="msg.kind === 'stage'"
+              :stage="msg"
+              @preview="previewChatFile($event)"
+            />
+            <div v-else-if="msg.kind === 'assistant'" class="msg-row assistant" :class="msg.phase">
               <div class="bubble assistant">
                 <div class="bubble-actions">
                   <ChatCopyIcon :copied="copiedIndex === i" @copy="copyMessage(i, msg.text)" />
@@ -7212,7 +7234,7 @@ onBeforeUnmount(() => {
                   class="md-body"
                   @click="onChatContentClick"
                   @keydown="onChatReferenceKey"
-                  v-html="renderChatBody(msg.text)"
+                  v-html="renderChatBody(msg)"
                 />
               </div>
             </div>
@@ -7374,6 +7396,7 @@ onBeforeUnmount(() => {
                 :branch="msg.branch"
                 :workspace="workspace"
                 @preview="previewChatFile($event)"
+                @review="previewChanges(msg)"
                 @refresh="refreshGitChanges(msg)"
               />
             </div>
@@ -10005,6 +10028,14 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 100%;
   min-width: 0;
+}
+
+.msg-row.progress .bubble,
+.msg-row.stream .bubble {
+  background: transparent;
+  border: 0;
+  padding: 3px 2px;
+  line-height: 1.7;
 }
 
 /* 独立资产预览卡：生成完成（图片/视频/音频/3D）追加到对话末尾 */

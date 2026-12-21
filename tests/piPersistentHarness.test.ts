@@ -250,6 +250,10 @@ function reply(content: string, finish_reason = 'stop', usage?: object) {
 }
 
 describe('Pi 最终回复与事件顺序', () => {
+  function notes() {
+    return desktop.events.filter((e) => e.type === 'progress_note')
+  }
+
   function expectFinal(text: string) {
     const terminal = desktop.events.filter((e) => e.type === 'final' || e.type === 'done')
     expect(terminal).toMatchObject([
@@ -272,6 +276,12 @@ describe('Pi 最终回复与事件顺序', () => {
         .map((e) => e.text)
         .join('')
     ).toBe(wait.finalText)
+    expect(notes()).toMatchObject([{ text: '我先核对。', sessionId }])
+    expect(desktop.events.indexOf(notes()[0])).toBeLessThan(
+      desktop.events.findIndex(
+        (e) => e.type === 'tool' && e.name === 'goal_manage' && e.state === 'start'
+      )
+    )
     expectFinal('本次共完成 3 项。')
   })
 
@@ -282,7 +292,103 @@ describe('Pi 最终回复与事件顺序', () => {
       .mockResolvedValueOnce(reply('要保留原件吗？'))
     await service.runHarnessTask(start)
     await waitForIdle()
+    expect(notes()).toMatchObject([{ text: '我先核对目录。' }])
+    expect(desktop.events.indexOf(notes()[0])).toBeLessThan(
+      desktop.events.findIndex((e) => e.type === 'assistant' && e.text === '要保留原件吗？')
+    )
     expectFinal('要保留原件吗？')
+  })
+
+  it('只用已保存的目标摘要补充无正文的检查点，完成摘要仅定稿一次', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(goalCall('update', '<think>private update</think>已核对目录'))
+      .mockResolvedValueOnce(
+        goalCall('complete', '<think>private finish</think>全部完成。', '全部完成。')
+      )
+    await service.runHarnessTask(start)
+    await waitForIdle()
+    expect(notes().filter((e) => e.text)).toMatchObject([{ text: '已核对目录' }])
+    expect(JSON.stringify(desktop.events)).not.toContain('private')
+    expect(desktop.events.indexOf(notes()[0])).toBeGreaterThan(
+      desktop.events.findIndex(
+        (e) => e.type === 'tool' && e.name === 'goal_manage' && e.state === 'done'
+      )
+    )
+    expectFinal('全部完成。')
+  })
+
+  it('中途取消仅撤回尚未确认的公开增量，不覆盖已经展示的进度', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c
+      }
+    })
+    request.mockResolvedValueOnce(
+      new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
+    )
+    await service.runHarnessTask(start)
+    try {
+      const frame = { choices: [{ delta: { content: '尚未确认' }, finish_reason: null }] }
+      controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'))
+      await vi.waitFor(() =>
+        expect(desktop.events).toContainEqual(
+          expect.objectContaining({ type: 'assistant', text: '尚未确认' })
+        )
+      )
+    } finally {
+      service.abortHarnessTask(sessionId)
+      controller.close()
+    }
+    await waitForIdle()
+    expect(notes()).toMatchObject([{ text: '已核对目录' }, { text: '' }])
+    expect(desktop.events.some((e) => e.type === 'final')).toBe(false)
+  })
+
+  it('仅向聊天发送公开文本，隐藏 SDK 思考块、跨分片和跨截断的内联推理', async () => {
+    const deltas = [
+      { reasoning_content: 'private SDK' },
+      { content: '发现 2 < 3。<th' },
+      { content: 'ink>private text</thi' },
+      { content: 'nk>核对中。' },
+      {
+        tool_calls: [
+          {
+            index: 0,
+            id: 'update_1',
+            type: 'function',
+            function: {
+              name: 'goal_manage',
+              arguments: JSON.stringify({ action: 'update', summary: '核对目录' })
+            }
+          }
+        ]
+      }
+    ]
+    const frames = deltas.map(
+      (delta, i) =>
+        'data: ' +
+        JSON.stringify({
+          choices: [{ delta, finish_reason: i === deltas.length - 1 ? 'tool_calls' : null }]
+        }) +
+        '\n\n'
+    )
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        new Response(frames.join('') + 'data: [DONE]\n\n', {
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      )
+      .mockResolvedValueOnce(reply('已<thi', 'length'))
+      .mockResolvedValueOnce(reply('nk>private continuation</think>完成。'))
+    const result = await service.runHarnessJobWait({ ...start, persistentMode: false })
+    expect(result.finalText).toBe('发现 2 < 3。核对中。已完成。')
+    expect(desktop.events.some((e) => e.type === 'reasoning')).toBe(false)
+    expect(JSON.stringify(desktop.events)).not.toMatch(/private |<thi|<\/thi/)
+    expect(notes()).toMatchObject([{ text: '发现 2 < 3。核对中。' }])
+    expectFinal('已完成。')
   })
 
   it('工具直接完成时优先交付目标摘要，忽略调用前的说明', async () => {

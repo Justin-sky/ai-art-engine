@@ -61,6 +61,27 @@ afterEach(() => {
 })
 
 describe('Host-controlled acceptance', () => {
+  it('announces review milestones once, without disclosing unaccepted proposals or grader messages', async () => {
+    const stages: string[] = []
+    const notes: string[] = []
+    options.note = (text) => {
+      stages.push(log.at(-1)!.stage)
+      notes.push(text)
+    }
+    options.infer = script(
+      { answer: 'unverified answer' },
+      { score: 80, pass: false, reason: 'grader feedback' },
+      answer,
+      passed,
+      passed
+    )
+    const result = await runRsiLoop(options)
+    expect(stages).toEqual(['evaluate', 'verify'])
+    expect(notes.join(' ')).not.toMatch(/unverified answer|grader feedback|Checks passed/)
+    expect(notes[1]).toContain('98/100')
+    expect(result.text).toBe('Result')
+    expect(requests).toHaveLength(5)
+  })
   it('separates the original evidence and review transcripts from the candidate', async () => {
     options.infer = script({ actions: [{ op: 'read', path: 'demo.txt' }] }, answer, passed, passed)
     const result = await runRsiLoop(options)

@@ -73,9 +73,9 @@ export function isActivePersistentGoal(
 
 const persistentGuidance = [
   'Continue working within the user’s scope and current permissions. Track multi-step work with todo_write.',
-  'After meaningful progress, save a brief checkpoint of completed work, evidence and the next step with goal_manage({ action: "update", summary: "..." }).',
+  'After meaningful progress, use goal_manage({ action: "update", summary: "..." }) to share a brief public checkpoint of completed work, evidence and the next step. Do not repeat that update in a second message.',
   'If required input or approval is missing, use ask_user and wait. If blocked, explain the blocker and stop instead of retrying the same action.',
-  'Verify the deliverables against the request. When all requirements are met, call goal_manage({ action: "complete", summary: "..." }) and report the verified result.'
+  'Verify the deliverables against the request. When all requirements are met, call goal_manage({ action: "complete", summary: "..." }). The summary is your final answer to the user. Include the result, relevant files, checks and any limitations.'
 ].join('\n')
 
 export function buildPersistentStartPrompt(task: string): string {

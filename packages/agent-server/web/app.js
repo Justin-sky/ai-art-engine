@@ -73,8 +73,10 @@ function choose(id) {
   selected = id
   cursor = 0
   historyKey = approvalId = resumeId = ''
-  for (const key of ['approval', 'resume', 'result', 'activity', 'cancel']) $(key).hidden = true
-  for (const key of ['log', 'answer', 'title', 'usage', 'diff', 'state']) $(key).textContent = ''
+  for (const key of ['approval', 'resume', 'result', 'activity', 'cancel', 'progress'])
+    $(key).hidden = true
+  for (const key of ['log', 'answer', 'title', 'usage', 'diff', 'state', 'notes'])
+    $(key).textContent = ''
   scrollToJob = true
   void refresh()
 }
@@ -118,12 +120,28 @@ function detail(job) {
   }
   if (job.events.length) {
     cursor = job.events.at(-1).seq
-    const lines = job.events.map((item) => activity(item.event))
-    $('activity').hidden = false
-    const log = $('log')
-    const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 40
-    log.textContent = (log.textContent + lines.join('\n') + '\n').slice(-20000)
-    if (follow) log.scrollTop = log.scrollHeight
+    const lines = []
+    const notes = $('notes')
+    const followNotes = notes.scrollHeight - notes.scrollTop - notes.clientHeight < 40
+    for (const { event } of job.events) {
+      if (event.type !== 'progress_note') {
+        lines.push(activity(event))
+        continue
+      }
+      $('progress').hidden = false
+      const note = document.createElement('p')
+      note.textContent = event.text
+      notes.append(note)
+      if (notes.childElementCount > 32) notes.firstElementChild.remove()
+    }
+    if (followNotes) notes.scrollTop = notes.scrollHeight
+    if (lines.length) {
+      $('activity').hidden = false
+      const log = $('log')
+      const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 40
+      log.textContent = (log.textContent + lines.join('\n') + '\n').slice(-20000)
+      if (follow) log.scrollTop = log.scrollHeight
+    }
   }
   if (scrollToJob) {
     $('detail').scrollIntoView({ behavior: 'instant', block: 'start' })

@@ -6,7 +6,8 @@ import type { ChatMsg } from '../../composables/useChatHistory'
 export function applyChatToolEvent(
   list: ChatMsg[],
   from: number,
-  event: Extract<HarnessEvent, { type: 'tool' }>
+  event: Extract<HarnessEvent, { type: 'tool' }>,
+  stageTitle?: string
 ): void {
   const key = `tool:${event.parentId ? event.parentId + '/' : ''}${event.id ?? event.name}`
   for (let i = list.length - 1; i >= from; i--) {
@@ -29,6 +30,7 @@ export function applyChatToolEvent(
     kind: 'tool',
     key,
     name: event.name,
+    ...(stageTitle ? { stageTitle } : {}),
     id: event.id,
     parentId: event.parentId,
     state: event.state,

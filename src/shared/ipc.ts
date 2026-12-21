@@ -1742,6 +1742,8 @@ export interface HarnessCanvasEventResult {
 /** Harness：任务事件流核心载荷 */
 export type HarnessEventCore =
   | { type: 'assistant'; text: string }
+  /** 已确认的公开阶段正文，替换当前未定稿增量。空字符串仅撤回未确认的临时增量。 */
+  | { type: 'progress_note'; text: string }
   /** Ephemeral JSON output length. Intermediate drafts and judge responses stay in main. */
   | { type: 'rsi_output'; chars: number }
   /** 模型正在生成文件工具参数。仅作瞬时预览，不表示已执行，空名称清除预览。 */

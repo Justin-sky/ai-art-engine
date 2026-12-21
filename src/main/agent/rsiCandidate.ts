@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { Script } from 'node:vm'
 import type { RsiCheck, RsiConfig, RsiProgress, RsiStrategy } from '@shared/rsi'
-import { defErrSimple, formatBi } from '@shared/errors/appError'
+import { defErr, defErrSimple, formatBi } from '@shared/errors/appError'
 import { sanitizeToolCardText } from '@shared/piToolCard'
+import { publicProgress } from './agentProgress'
 import { InvalidRsiResponse, type RsiQuery } from './rsiQuery'
 import { type RsiFiles, RsiWorkspace } from './rsiWorkspace'
 
@@ -43,6 +44,23 @@ const exhausted = defErrSimple(
   'rsi.exhausted',
   '本轮已达到操作次数上限，请减少操作并返回方案。',
   'Action limit reached for this round. Use fewer operations and return an answer.'
+)
+const readFiles = defErr(
+  'agents.readFiles',
+  (count: number) => `已读取 ${count} 个文件，正在核对相关内容。`,
+  (count: number) =>
+    `Read ${count} ${count === 1 ? 'file' : 'files'}. Checking the relevant sections.`
+)
+const searched = defErrSimple(
+  'agents.searched',
+  '已检索工程，正在核对搜索结果。',
+  'Searched the project. Checking the results.'
+)
+const staged = defErr(
+  'agents.stagedFiles',
+  (count: number) => `已暂存 ${count} 个文件的修改，尚未写入工程。`,
+  (count: number) =>
+    `Staged changes to ${count} ${count === 1 ? 'file' : 'files'}. Nothing has been applied yet.`
 )
 
 export function requiredText(value: unknown): string {
@@ -153,6 +171,7 @@ interface ProposalInput {
   ws: RsiWorkspace
   signal: AbortSignal
   tool?: (event: RsiToolEvent) => void
+  note?: (text: string) => void
   resume?: RsiProposalStep
   onStep?: (step: RsiProposalStep) => void
 }
@@ -260,14 +279,19 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
     config.allowEdits
       ? 'Stage virtual changes using {"actions":[{"op":"edit","path":"file","before":"unique exact text","after":"replacement"},{"op":"write","path":"file","content":"full contents"}]}. No changes reach disk without verification and human approval. Keep changes small.'
       : 'This task is read-only. Never propose file actions other than search/read. State any limitations.',
-    'Use at most 6 actions per request, 6 requests this round. Avoid repeating completed work. Read staged files for their current contents. End with {"answer":"evidence-backed result in Markdown"} and optionally final edit actions. State any gaps honestly. The host verifies your answer separately.'
+    'Use at most 6 actions per request, 6 requests this round. Avoid repeating completed work. Read staged files for their current contents. End with {"answer":"concise Markdown summary of results, evidence, checks and gaps"} and optionally final edit actions. The host verifies your answer separately.'
   ].join('\n')
   for (let turn = resume?.turn ?? 1; turn <= MAX_REQUESTS; turn++) {
     signal.throwIfAborted()
     const limited = nearingBudget(config, progress)
     const first = turn === 1
+    const observed = evidence.some((entry) => !entry.startsWith('Unavailable:'))
+    const canReport = input.note && observed && turn < MAX_REQUESTS
     const guidance = [
       system,
+      canReport
+        ? 'When requesting further actions after a meaningful finding, you may include "progress" alongside "actions". Use one brief plain-text sentence for the user about a confirmed result and next step. Omit private reasoning, drafts, code, secrets and speculative claims. Never claim staged edits were applied.'
+        : '',
       limited
         ? 'Budget is running low. Prioritize essential work and leave room for verification. Give a concise answer as soon as the evidence allows. Never claim unfinished work is complete.'
         : '',
@@ -301,6 +325,14 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
     if (!Array.isArray(actions) || actions.length > MAX_ACTIONS)
       throw new InvalidRsiResponse(formatBi(invalid))
     const batch = actions.map(asAction)
+    signal.throwIfAborted()
+    if (canReport && batch.length && !reply.answer) {
+      const note = publicProgress(reply.progress)
+      if (note) input.note?.(note)
+    }
+    const reads = new Set<string>()
+    let searchedProject = false
+    const prevFiles = files
     // Apply the learned preference only to independent read-only batches.
     if (batch.every((a) => a.op === 'search' || a.op === 'read'))
       batch.sort((a, b) => order.indexOf(String(a.op)) - order.indexOf(String(b.op)))
@@ -310,12 +342,14 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
         if (action.op === 'search') {
           const needle = requiredText(action.query)
           const hits = await runTool(input, 'search', needle, () => ws.search(needle, files))
+          searchedProject = true
           evidence.push('search ' + needle + '\n' + hits.slice(0, 4000))
           continue
         }
         const path = requiredText(action.path)
         if (action.op === 'read') {
           const source = await runTool(input, 'read', path, () => ws.read(path, files))
+          reads.add(path)
           const offset =
             typeof action.offset === 'number' &&
             Number.isSafeInteger(action.offset) &&
@@ -375,8 +409,17 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
         changes: await changesForReview(ws, files)
       }
     }
-    if (turn < MAX_REQUESTS)
+    if (turn < MAX_REQUESTS) {
       input.onStep?.({ turn: turn + 1, files: { ...files }, evidence: [...evidence] })
+      // Report only successful work from a settled intermediate batch. Do not
+      // include file excerpts or repeat every individual tool call.
+      if (input.note && !signal.aborted) {
+        const fileCount = files !== prevFiles ? Object.keys(files).length : 0
+        if (fileCount) input.note(formatBi(staged, fileCount))
+        else if (!observed && reads.size) input.note(formatBi(readFiles, reads.size))
+        else if (!observed && searchedProject) input.note(formatBi(searched))
+      }
+    }
   }
   throw new InvalidRsiResponse(formatBi(exhausted))
 }

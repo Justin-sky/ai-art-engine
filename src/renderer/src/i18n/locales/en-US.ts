@@ -1552,6 +1552,14 @@ export default {
       runElapsed: 'Worked for {minutes}m {seconds}s',
       runStopped: 'Stopped',
       runLog: 'Activity log',
+      runStage: {
+        actions: '{count} actions',
+        failures: '{count} failed',
+        read: '{count} reads',
+        search: '{count} searches',
+        edit: '{count} edits',
+        shell: 'Ran {count} commands'
+      },
       contextEstimate: 'Estimated context',
       contextUnknown: 'Unknown window',
       thinkingLevels: {
@@ -1991,7 +1999,11 @@ export default {
       roundOutputsMore:
         '{count} more outputs exceeded the display limit and are not listed in the chat (see the asset library or the project folder)',
       gitChangesTitle: 'Changes',
-      gitChangesCount: '{count} files',
+      gitChangesCount: '{count} files changed',
+      gitChangesSingle: '1 file changed',
+      gitReviewChanges: 'View changes',
+      gitChangesBasis:
+        'Working tree line counts against HEAD may include edits made before this task',
       gitToggleDiff: 'Toggle diff for {path}',
       gitShowMore: 'Show {count} more',
       gitShowLess: 'Show fewer files',

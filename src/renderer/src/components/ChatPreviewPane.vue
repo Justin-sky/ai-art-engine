@@ -12,9 +12,11 @@ import {
   PREVIEW_LINE_HEIGHT,
   previewMarkdown,
   resolvePreviewModel,
+  type ChatPreviewChanges,
   type ChatPreviewFile
 } from '../features/chat/previewTabs'
 import { useProjectStore } from '../stores/project'
+import ChatChangesCard from './ChatChangesCard.vue'
 import ModelPreview from './ModelPreview.vue'
 
 const props = withDefaults(defineProps<{ visible?: boolean }>(), { visible: true })
@@ -25,7 +27,15 @@ const emit = defineEmits<{
 }>()
 const { t } = useStudioI18n()
 const project = useProjectStore()
-const { tabs, active, openFile, chooseMatch, closeTab, clear } = createPreviewTabs(async (file) => {
+const {
+  tabs,
+  active,
+  openFile,
+  openChanges: showChanges,
+  chooseMatch,
+  closeTab,
+  clear
+} = createPreviewTabs(async (file) => {
   const result = await window.studio.openHarnessFile({
     path: file.path,
     workspace: file.workspace,
@@ -33,7 +43,14 @@ const { tabs, active, openFile, chooseMatch, closeTab, clear } = createPreviewTa
   })
   return resolvePreviewModel(result, project.rootPath, project.assets) ?? result
 })
-defineExpose({ openFile })
+function openChanges(review: ChatPreviewChanges): void {
+  showChanges(review, t('studio.chat.gitChangesTitle'))
+}
+function openReviewFile(path: string): void {
+  if (active.value?.content.kind === 'changes')
+    void openFile({ path, workspace: active.value.content.review.workspace })
+}
+defineExpose({ openFile, openChanges })
 
 const tabBar = ref<HTMLElement>()
 const media = ref<HTMLMediaElement>()
@@ -225,7 +242,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
         </div>
       </div>
     </header>
-    <div v-if="active" class="preview-path">
+    <div v-if="active && active.content.kind !== 'changes'" class="preview-path">
       <span :title="active.file.path"
         ><bdi>{{ active.file.path }}</bdi></span
       >
@@ -279,6 +296,16 @@ async function copyCode(event: MouseEvent): Promise<void> {
         </svg>
         {{ t('studio.chat.previewPane.empty') }}
       </div>
+      <ChatChangesCard
+        v-else-if="content.kind === 'changes'"
+        :key="active?.requestId"
+        review
+        :files="content.review.files"
+        :workspace="content.review.workspace"
+        :at="content.review.at"
+        :branch="content.review.branch"
+        @preview="openReviewFile"
+      />
       <div v-else-if="content.kind === 'loading'" class="preview-message" role="status">
         {{ t('asset.editor.loadingPreview') }}
       </div>

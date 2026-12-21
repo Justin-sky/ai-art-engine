@@ -1,6 +1,7 @@
 import { shallowReactive, shallowRef } from 'vue'
 import { renderChatMarkdown } from '@shared/chatMarkdown'
 import type { AssetInfo } from '@shared/domain'
+import type { GitChangeFile } from '@shared/git'
 import type { OpenHarnessFileResult } from '@shared/ipc'
 import { MODEL_FILE_EXTENSIONS } from '@shared/mediaFileExtensions'
 
@@ -9,6 +10,14 @@ export interface ChatPreviewFile {
   workspace?: string
   /** One-based, inclusive. A range opens the source even for Markdown. */
   range?: { start: number; end: number }
+}
+
+export interface ChatPreviewChanges {
+  id: string
+  workspace: string
+  files: GitChangeFile[]
+  at: number
+  branch?: string
 }
 
 interface ProjectModel {
@@ -20,6 +29,7 @@ interface ProjectModel {
 
 type PreviewResult = OpenHarnessFileResult | ProjectModel
 type Content =
+  | { kind: 'changes'; review: ChatPreviewChanges }
   | { kind: 'loading' }
   | { kind: 'failed'; error?: string }
   | { kind: 'matches'; paths: string[] }
@@ -150,11 +160,37 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
   // Keep the newest request (and its line range), regardless of completion order.
   function mergeResolvedTab(tab: PreviewTab): void {
     const key = fileKey(tab.file)
-    const other = tabs.find((item) => item !== tab && fileKey(item.file) === key)
+    const other = tabs.find(
+      (item) => item !== tab && item.content.kind !== 'changes' && fileKey(item.file) === key
+    )
     if (!other) return
     const [keep, drop] = other.requestId > tab.requestId ? [other, tab] : [tab, other]
     tabs.splice(tabs.indexOf(drop), 1)
     if (active.value === drop) active.value = keep
+  }
+
+  function activate(tab: PreviewTab): void {
+    const index = tabs.findIndex(
+      (item) =>
+        item.key === tab.key || (item.content.kind !== 'changes' && fileKey(item.file) === tab.key)
+    )
+    if (index < 0) tabs.push(tab)
+    else tabs[index] = tab
+    active.value = tab
+  }
+
+  // Reviews never go through file IPC. A real file named "Changes" has its own tab.
+  function openChanges(review: ChatPreviewChanges, name: string): void {
+    if (!review.workspace.trim() || !review.files.length) return
+    activate(
+      shallowReactive<PreviewTab>({
+        requestId: ++requestId,
+        key: '\0changes:' + JSON.stringify([review.workspace, review.id]),
+        name,
+        file: { path: name, workspace: review.workspace },
+        content: { kind: 'changes', review }
+      })
+    )
   }
 
   async function openFile(file: ChatPreviewFile): Promise<void> {
@@ -168,10 +204,7 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
       file: request,
       content: { kind: 'loading' }
     })
-    const index = tabs.findIndex((item) => item.key === tab.key || fileKey(item.file) === tab.key)
-    if (index < 0) tabs.push(tab)
-    else tabs[index] = tab
-    active.value = tab
+    activate(tab)
     try {
       const result = await read(request)
       // 切换标签不会夺回焦点，已关闭、重新请求或卸载的标签不再接收旧结果。
@@ -206,5 +239,5 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
     active.value = undefined
   }
 
-  return { tabs, active, openFile, chooseMatch, closeTab, clear }
+  return { tabs, active, openFile, openChanges, chooseMatch, closeTab, clear }
 }

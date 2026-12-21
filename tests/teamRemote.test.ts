@@ -106,6 +106,13 @@ describe('desktop remote job client and actual loopback server', () => {
     const diff = '--- file\n+++ file\n@@\n-old\n+new'
     runner.mockImplementationOnce(async ({ receive, start }) => {
       expect(start.agents.remote).toBeUndefined()
+      expect(start.progressNotes).toBe(true)
+      await receive({
+        type: 'event',
+        event: { type: 'progress_note', text: 'Checked the file.', reasoning: 'private' }
+      })
+      await receive({ type: 'event', event: { type: 'progress_note', text: '{"actions": []}' } })
+      await receive({ type: 'event', event: { type: 'progress_note', text: 'token=private' } })
       await receive({
         type: 'event',
         event: { type: 'tool', id: '1', name: 'read', state: 'start' }
@@ -126,6 +133,9 @@ describe('desktop remote job client and actual loopback server', () => {
       expect.anything()
     )
     expect(vi.mocked(task.event).mock.calls.filter(([e]) => e.type === 'tool')).toHaveLength(1)
+    expect(vi.mocked(task.event).mock.calls.filter(([e]) => e.type === 'progress_note')).toEqual([
+      [{ type: 'progress_note', text: 'Checked the file.' }]
+    ])
   })
   it.each([false, true])(
     'distinguishes manual stop from closing the desktop (detach=%s)',

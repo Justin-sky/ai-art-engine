@@ -101,6 +101,13 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
   )
 
   if (mode !== 'ask') {
+    if (opts.singleAgent) {
+      lines.push(
+        'For long, multi-step tasks, give short public progress updates in the user’s language at meaningful milestones. Before the next batch of tool calls, include one or two sentences as normal assistant text in the same response. Share a concrete finding or completed check and what you will do next. Skip routine tool narration, private reasoning and repetitive updates.',
+        'End with one self-contained summary of the outcome, important changes, verification and any remaining limitations. For a persistent task, put this final answer in the goal_manage complete summary.',
+        ''
+      )
+    }
     lines.push(
       '=== On-Demand Lazy MCP Toolset Architecture (load_toolset) ===',
       'To keep your active tool definitions lean and strictly below the 128-tool API ceiling, tools are organized into:',

@@ -27,7 +27,14 @@ export type ChatMsg =
       elapsedMs?: number
       outcome?: 'success' | 'error' | 'stopped'
     }
-  | { kind: 'assistant'; text: string; final?: boolean; reasoning?: string }
+  | {
+      kind: 'assistant'
+      text: string
+      final?: boolean
+      /** Only confirmed public updates survive a stopped or restarted run. */
+      phase?: 'stream' | 'progress'
+      reasoning?: string
+    }
   | { kind: 'status'; text: string }
   | {
       kind: 'present'
@@ -53,6 +60,8 @@ export type ChatMsg =
       key: string
       name: string
       state: 'start' | 'done' | 'error'
+      /** Active checklist item when the tool started. */
+      stageTitle?: string
       /** 让同一帧内已完成的快速操作也有可读的展示时间。 */
       startedAt?: number
       detail?: string

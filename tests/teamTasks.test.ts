@@ -51,6 +51,8 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 const run = () => runTeamTask({ ...ctx, workspace, approve, objective })
+const notes = () =>
+  vi.mocked(ctx.event).mock.calls.flatMap(([e]) => (e.type === 'progress_note' ? [e.text] : []))
 function projectReference(prompt: string) {
   const payload = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
   expect(payload.workspace.folder).toBe('project')
@@ -60,6 +62,60 @@ function projectReference(prompt: string) {
   return payload.workspace.root as string
 }
 describe('agent selection and execution', () => {
+  it('streams completed work before the next step and keeps drafts and the final answer out of progress', async () => {
+    const read = { actions: [{ op: 'read', path: 'file.txt' }] }
+    const progress = 'The file references an old identifier. Checking other references.'
+    external
+      .mockResolvedValueOnce(answer({ ...read, progress: 'premature', thinking: 'private' }))
+      .mockImplementationOnce(async (call) => {
+        expect(notes()).toHaveLength(1)
+        expect(call.prompt).toContain('"progress"')
+        return answer({ ...read, progress })
+      })
+      .mockResolvedValueOnce(answer({ ...read, progress }))
+      .mockResolvedValueOnce(answer({ ...read, progress: '<think>private</think>' }))
+      .mockResolvedValueOnce(answer({ ...read, progress: 'token=secret' }))
+      .mockResolvedValueOnce(answer({ answer: 'Final summary', progress: 'Final summary' }))
+    expect(await run()).toBe('Final summary')
+    expect(notes()).toEqual([expect.stringContaining('1'), progress])
+    expect(notes().join(' ')).not.toMatch(/typo|private|secret|premature|actions|Final summary/)
+    expect(external).toHaveBeenCalledTimes(6)
+  })
+  it('does not publish failed reads or raw progress objects as user-facing findings', async () => {
+    external
+      .mockResolvedValueOnce(answer({ actions: [{ op: 'read', path: 'missing.txt' }] }))
+      .mockResolvedValueOnce(
+        answer({ actions: [{ op: 'read', path: 'file.txt' }], progress: 'false claim' })
+      )
+      .mockResolvedValueOnce(
+        answer({ actions: [{ op: 'read', path: 'file.txt' }], progress: { reasoning: 'private' } })
+      )
+      .mockResolvedValueOnce(answer({ answer: 'Result' }))
+    expect(await run()).toBe('Result')
+    expect(notes()).toEqual([expect.stringContaining('1')])
+    expect(notes()[0]).not.toMatch(/false claim|private|missing/)
+  })
+  it('keeps peer progress private and publishes the handoff before the lead summarizes', async () => {
+    ctx.plan = multi
+    let peer = 0,
+      lead = 0
+    external.mockImplementation(async ({ id }) => {
+      if (id === 'claude') {
+        if (++peer < 3)
+          return answer({
+            actions: [{ op: 'read', path: 'file.txt' }],
+            progress: 'private finding'
+          })
+        return answer({ answer: 'private draft' })
+      }
+      if (++lead === 1) return answer({ answer: 'lead draft' })
+      expect(notes()).toHaveLength(1)
+      return answer({ answer: 'Combined result' })
+    })
+    expect(await run()).toBe('Combined result')
+    expect(notes()).toEqual([expect.stringContaining('1')])
+    expect(notes()[0]).not.toMatch(/private|draft|typo/)
+  })
   it('can display a plain text reply only on a read-only single-agent request', async () => {
     external.mockResolvedValue({ text: 'This is the answer.' })
     await expect(run()).rejects.toThrow()

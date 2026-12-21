@@ -3,10 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { validAgentPlan, type AgentMember, type AgentPlan } from '@shared/agents'
-import { defErrSimple, fail, formatBi } from '@shared/errors/appError'
+import { defErr, defErrSimple, fail, formatBi } from '@shared/errors/appError'
 import { estimateTokenCount } from '@shared/textTokens'
 import { defaultRsiConfig, type RsiConfig, type RsiProgress } from '@shared/rsi'
 import { sanitizeToolCardText } from '@shared/piToolCard'
+import { progressNotes } from './agentProgress'
 import { hasAgent, runExternal } from './externalTransport'
 import { checkCandidate, propose, type Candidate } from './rsiCandidate'
 import { createRsiQuery, displayProjectRoot, type RsiInfer } from './rsiQuery'
@@ -19,6 +20,7 @@ export interface Usage {
 }
 export type TeamEvent =
   | { type: 'status'; text: string }
+  | { type: 'progress_note'; text: string }
   | { type: 'tool'; name: string; state: 'start' | 'done' | 'error'; args?: string; id: string }
   | { type: 'progress'; progress: RsiProgress }
   | ({ type: 'usage'; agent: string } & Usage)
@@ -62,6 +64,12 @@ const testFailed = defErrSimple(
   'File validation failed. No changes applied.'
 )
 const generating = defErrSimple('agents.generating', '已生成字符数', 'Characters generated')
+const synthesis = defErr(
+  'agents.synthesis',
+  (count: number) => `已收到 ${count} 份独立检查结果。主 Agent 正在核对意见并整理结论。`,
+  (count: number) =>
+    `Received ${count} independent ${count === 1 ? 'report' : 'reports'}. The lead is checking the findings and preparing a summary.`
+)
 const name = {
   pi: 'Pi',
   codex: 'Codex',
@@ -195,6 +203,7 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
   const { infer, reviewers } = await prepareTeam(ctx)
   const cancel = new AbortController()
   const signal = AbortSignal.any([ctx.signal, cancel.signal])
+  const note = progressNotes(signal, (text) => event({ type: 'progress_note', text }))
   const members = [infer, ...reviewers]
   const workspaces = members.map(() => new RsiWorkspace(workspace))
   const ws = workspaces[0]
@@ -227,6 +236,7 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
       query,
       best,
       signal,
+      note: index === 0 ? note : undefined,
       tool: (e) => {
         if (!signal.aborted) event({ type: 'tool', ...e })
       }
@@ -257,6 +267,7 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
     const reports = drafts
       .slice(1)
       .map((d, i) => ({ agent: name[plan.members[i + 1].id], findings: d.answer.slice(0, 6500) }))
+    if (reports.length) note(formatBi(synthesis, reports.length))
     const candidate = !reports.length
       ? drafts[0]
       : await solve(
