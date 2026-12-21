@@ -3348,7 +3348,7 @@ async function previewHarnessFile(
     try {
       absPath = realpathSync.native(candidate)
     } catch (error) {
-      // Citations such as "StageEditor.cs:24" omit the parent directories.
+      // Chat citations may omit leading or intermediate directories.
       // Only missing relative paths may be expanded, and only within this chat.
       if (
         (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
@@ -3357,11 +3357,14 @@ async function previewHarnessFile(
         !extname(path)
       )
         return unavailable
-      const matches = await findPreviewMatches(realRoot, path)
-      if (!matches) return { ok: false, error: formatBi(previewSearchLimit) }
-      if (!matches.length) return { ok: false, error: formatBi(previewMissing) }
-      if (matches.length > 1) return { ok: false, matches }
-      candidate = resolvePath(root, matches[0]!)
+      const result = await findPreviewMatches(realRoot, path)
+      if (!result) return { ok: false, error: formatBi(previewSearchLimit) }
+      if ('matches' in result) {
+        return result.matches.length
+          ? { ok: false, matches: result.matches }
+          : { ok: false, error: formatBi(previewMissing) }
+      }
+      candidate = resolvePath(root, result.path)
       absPath = realpathSync.native(candidate)
     }
     if (!isPathInsideRoot(absPath, realRoot)) return unavailable

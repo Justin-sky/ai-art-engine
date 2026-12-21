@@ -1785,7 +1785,7 @@ export default {
         close: '关闭预览区',
         closeTab: '关闭 {name}',
         empty: '点击对话中的文件，在这里预览',
-        chooseMatch: '找到多个同名文件，请选择要预览的文件',
+        chooseMatch: '找到同名文件，请选择要预览的路径',
         open: '在工作台打开',
         failed: '无法预览此文件',
         retry: '重试',

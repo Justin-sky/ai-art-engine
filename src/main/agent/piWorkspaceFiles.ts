@@ -28,6 +28,17 @@ function pathKey(path: string): string {
   return process.platform === 'win32' ? path.toLowerCase() : path
 }
 
+// A citation may skip intermediate folders. Require every named folder in order.
+function containsFolders(parent: string, folders: string[]): boolean {
+  let next = 0
+  for (const part of pathKey(parent).split('/')) {
+    if (part === folders[next]) next++
+  }
+  return next === folders.length
+}
+
+type PreviewMatches = { path: string } | { matches: string[] }
+
 /**
  * Resolve a shortened chat citation under a verified workspace root. Search only
  * directory entries, without following links or interpreting the name as a glob.
@@ -36,13 +47,16 @@ function pathKey(path: string): string {
 export async function findPreviewMatches(
   root: string,
   reference: string
-): Promise<string[] | undefined> {
+): Promise<PreviewMatches | undefined> {
   const suffix = pathKey(reference.replace(/\\/g, '/').replace(/^(?:\.\/)+/, ''))
   const parts = suffix.split('/')
   if (parts.some((part) => !part || part === '.' || part === '..') || /[:\0]/.test(suffix))
-    return []
+    return { matches: [] }
   const name = parts[parts.length - 1]
-  const matches: string[] = []
+  const folders = parts.slice(0, -1)
+  const suffixes: string[] = []
+  const completions: string[] = []
+  const suggestions: string[] = []
   const dirs = ['']
   let scanned = 0
   const deadline = Date.now() + 15_000
@@ -73,13 +87,24 @@ export async function findPreviewMatches(
           dirs.push(prefix + entry.name)
         } else if (entry.isFile() && pathKey(entry.name) === name) {
           const path = prefix + entry.name
-          if (pathKey(path) === suffix || pathKey(path).endsWith('/' + suffix)) {
-            if (matches.length >= MAX_MATCHES) return
-            matches.push(path)
+          const key = pathKey(path)
+          if (key === suffix || key.endsWith('/' + suffix)) {
+            if (suffixes.length >= MAX_MATCHES) return
+            suffixes.push(path)
+          } else if (containsFolders(batch[index], folders)) {
+            // Keep one extra to detect overflow. A better match may still appear.
+            if (completions.length <= MAX_MATCHES) completions.push(path)
+          } else if (suggestions.length <= MAX_MATCHES) {
+            suggestions.push(path)
           }
         }
       }
     }
   }
-  return matches.sort()
+  const matches = suffixes.length ? suffixes : completions
+  if (matches.length === 1) return { path: matches[0] }
+  // A conflicting directory requires explicit confirmation, even for one filename.
+  const choices = matches.length ? matches : suggestions
+  if (choices.length > MAX_MATCHES) return
+  return { matches: choices.sort() }
 }

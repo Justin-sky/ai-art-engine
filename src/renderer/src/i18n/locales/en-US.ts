@@ -1841,7 +1841,7 @@ export default {
         close: 'Close preview pane',
         closeTab: 'Close {name}',
         empty: 'Click a file in the conversation to preview it here',
-        chooseMatch: 'Multiple files have this name. Choose one to preview.',
+        chooseMatch: 'Choose a matching file path to preview.',
         open: 'Open in workbench',
         failed: 'Unable to preview this file',
         retry: 'Retry',

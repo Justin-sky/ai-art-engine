@@ -107,6 +107,62 @@ describe('read-only chat file previews', () => {
     expect(desktop.reveal).not.toHaveBeenCalled()
   })
 
+  it('opens a citation missing intermediate folders at the real path and cited line', async () => {
+    const actual = join(workspace, 'Assets', 'Scripts', 'FSCore', 'Data', 'DragonArea')
+    mkdirSync(actual, { recursive: true })
+    const file = 'DragonAreaService.cs'
+    const source = '\n'.repeat(14) + 'public class DragonAreaService {}'
+    writeFileSync(join(actual, file), source)
+    writeFileSync(join(workspace, file), 'unrelated')
+
+    const path = 'Assets/Scripts/FSCore/DragonArea/' + file
+    const [reference] = chatFileSpans(path + ':15', true)
+    const pane = createPreviewTabs(({ path, workspace }) => preview(path, { workspace }))
+    await pane.openFile({ ...reference, workspace })
+    expect(pane.active.value).toMatchObject({
+      file: { path: realpathSync.native(join(actual, file)), range: { start: 15, end: 15 } },
+      content: { kind: 'text', text: source }
+    })
+    expect((await preview('Assets\\FSCore\\DragonArea\\' + file)).content).toBe(source)
+    expect((await preview('../chat/' + path)).ok).toBe(false)
+    expect((await openHarnessFile({ workspace, path, mode: 'read' })).ok).toBe(false)
+  })
+
+  it('offers ambiguous completions and prioritizes a contiguous path suffix', async () => {
+    for (const dir of ['B', 'A']) {
+      const folder = join(workspace, 'Assets', dir, 'Runtime')
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, 'Same.cs'), dir)
+    }
+    const path = 'Assets/Runtime/Same.cs'
+    expect(await preview(path)).toEqual({
+      ok: false,
+      matches: ['Assets/A/Runtime/Same.cs', 'Assets/B/Runtime/Same.cs']
+    })
+    mkdirSync(join(workspace, 'Nested', 'Assets', 'Runtime'), { recursive: true })
+    writeFileSync(join(workspace, 'Nested', path), 'suffix')
+    expect((await preview(path)).content).toBe('suffix')
+  })
+
+  it('requires a choice if the cited directories are wrong or in a different order', async () => {
+    const folder = join(workspace, 'Assets', 'Scripts', 'Runtime')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'Only.cs'), 'source')
+    const actual = 'Assets/Scripts/Runtime/Only.cs'
+    for (const path of ['Runtime/Assets/Only.cs', 'Assets/time/Only.cs', 'Wrong/Only.cs']) {
+      expect(await preview(path)).toEqual({ ok: false, matches: [actual] })
+    }
+    const pane = createPreviewTabs(({ path, workspace }) => preview(path, { workspace }))
+    const range = { start: 1, end: 1 }
+    await pane.openFile({ path: 'Wrong/Only.cs', range, workspace })
+    expect(pane.active.value?.content).toEqual({ kind: 'matches', paths: [actual] })
+    await pane.chooseMatch(actual)
+    expect(pane.active.value).toMatchObject({
+      file: { range, path: realpathSync.native(join(workspace, actual)) },
+      content: { kind: 'text', text: 'source' }
+    })
+  })
+
   it('lists ambiguous paths without guessing, and always prefers an exact path', async () => {
     for (const folder of ['B', 'A']) {
       mkdirSync(join(workspace, folder))
