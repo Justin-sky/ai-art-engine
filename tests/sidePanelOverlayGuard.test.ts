@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { DockviewApi } from 'dockview-vue'
 import {
+  CHAT_PANEL_MIN_WIDTH,
+  defaultDockChatWidth,
   rebalanceHorizontalColumns,
   setChatPanelVisible,
   shouldPreventSidePanelDrop,
   shouldPreventSidePanelOverlay,
-  sidePanelCollapsed
+  sidePanelCollapsed,
+  withChatPanelMinimum
 } from '../src/renderer/src/editor/workbench/sidePanelCollapse'
 
 function event(partial: {
@@ -155,9 +158,9 @@ describe('rebalanceHorizontalColumns & setChatPanelVisible', () => {
     }
     const panels: Record<string, ReturnType<typeof makePanel>> = {
       assets: makePanel('assets', 270, true),
-      workspace: makePanel('workspace', 700, true),
+      workspace: makePanel('workspace', 400, true),
       inspector: makePanel('inspector', 290, true),
-      chat: makePanel('chat', 340, true)
+      chat: makePanel('chat', 640, true)
     }
     const dock = {
       width: totalWidth,
@@ -172,12 +175,12 @@ describe('rebalanceHorizontalColumns & setChatPanelVisible', () => {
     sidePanelCollapsed.assets = false
     sidePanelCollapsed.inspector = false
     const { dock, calls } = createMockDock(1600)
-    rebalanceHorizontalColumns(dock, { assets: 270, inspector: 290, chat: 340 })
+    rebalanceHorizontalColumns(dock, { assets: 270, inspector: 290, chat: 640 })
     expect(calls).toEqual([
       { id: 'assets', width: 270 },
-      { id: 'workspace', width: 700 },
+      { id: 'workspace', width: 400 },
       { id: 'inspector', width: 290 },
-      { id: 'chat', width: 340 }
+      { id: 'chat', width: 640 }
     ])
   })
 
@@ -186,19 +189,67 @@ describe('rebalanceHorizontalColumns & setChatPanelVisible', () => {
     sidePanelCollapsed.inspector = false
     const { dock, panels } = createMockDock(1600)
 
-    // Hide chat: workspace absorbs 340px (700 -> 1040), inspector stays 290px
-    setChatPanelVisible(dock, false, 340)
+    setChatPanelVisible(dock, false, 700)
     expect(panels.chat.api.isVisible).toBe(false)
     expect(panels.assets.api.width).toBe(270)
     expect(panels.inspector.api.width).toBe(290)
     expect(panels.workspace.api.width).toBe(1040)
 
-    // Show chat again: workspace yields 340px (1040 -> 700), inspector stays 290px, chat restores 340px
-    setChatPanelVisible(dock, true, 340)
+    // Simulate the hidden panel reporting a transient incorrect width.
+    panels.chat.api.setSize({ width: 0 })
+    setChatPanelVisible(dock, true, 700)
     expect(panels.chat.api.isVisible).toBe(true)
     expect(panels.assets.api.width).toBe(270)
     expect(panels.inspector.api.width).toBe(290)
-    expect(panels.chat.api.width).toBe(340)
-    expect(panels.workspace.api.width).toBe(700)
+    expect(panels.chat.api.width).toBe(640)
+    expect(panels.workspace.api.width).toBe(400)
+  })
+
+  it('uses three columns where possible and leaves room for the canvas', () => {
+    expect(defaultDockChatWidth(1920, 320, 340)).toBe(700)
+    expect(defaultDockChatWidth(1600, 272, 288)).toBe(640)
+    expect(defaultDockChatWidth(1440, 245, 259)).toBe(616)
+    expect(defaultDockChatWidth(1366, 232, 246)).toBe(568)
+    expect(defaultDockChatWidth(1366, 0, 246)).toBe(640)
+    expect(defaultDockChatWidth(1056, 220, 240)).toBe(408)
+  })
+
+  it('clamps oversize panels in compact windows without exceeding the dock width', () => {
+    sidePanelCollapsed.assets = false
+    sidePanelCollapsed.inspector = false
+    const { dock, panels } = createMockDock(1056)
+    rebalanceHorizontalColumns(dock, { assets: 320, inspector: 340, chat: 700 })
+    expect(panels.chat.api.width).toBe(CHAT_PANEL_MIN_WIDTH)
+    expect(panels.workspace.api.width).toBeGreaterThanOrEqual(160)
+    expect(Object.values(panels).reduce((sum, panel) => sum + panel.api.width, 0)).toBe(1056)
+  })
+
+  it('upgrades the legacy minimum without rewriting the saved column sizes', () => {
+    const layout = {
+      panels: { chat: { id: 'chat', minimumWidth: 240, maximumWidth: 320 } },
+      grid: { width: 1640 }
+    } as Parameters<DockviewApi['fromJSON']>[0]
+    const healed = withChatPanelMinimum(layout)
+    expect(healed.panels.chat.minimumWidth).toBe(408)
+    expect(healed.panels.chat.maximumWidth).toBeUndefined()
+    expect(healed.grid).toBe(layout.grid)
+    expect(layout.panels.chat.minimumWidth).toBe(240)
+    expect(withChatPanelMinimum(healed)).toBe(healed)
+  })
+
+  it('does not resize or remember a maximized panel', () => {
+    const { dock, panels, calls } = createMockDock(1600)
+    setChatPanelVisible(dock, false)
+    setChatPanelVisible(dock, true)
+    panels.chat.api.setSize({ width: 1600 })
+    calls.length = 0
+    dock.hasMaximizedGroup = () => true
+    rebalanceHorizontalColumns(dock, { chat: 700 })
+    setChatPanelVisible(dock, false)
+    expect(calls).toEqual([])
+    expect(panels.chat.api.isVisible).toBe(true)
+    dock.hasMaximizedGroup = () => false
+    setChatPanelVisible(dock, true)
+    expect(panels.chat.api.width).toBe(640)
   })
 })

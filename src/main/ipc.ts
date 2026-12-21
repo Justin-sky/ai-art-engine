@@ -66,6 +66,7 @@ import {
 import {
   abortHarnessTask,
   controlHarnessGoal,
+  manageRsiLibrary,
   deleteHarnessSchedule,
   deleteHarnessSession,
   exportHarnessSession,
@@ -732,7 +733,7 @@ export function registerIpcHandlers(): void {
   )
   handle(IpcChannels.MCP_ACTIVITY_LIST, () => mcpActivityService.list())
 
-  handle(IpcChannels.GIT_STATUS, () => readGitStatus())
+  handle(IpcChannels.GIT_STATUS, (workspace?: string) => readGitStatus(workspace))
   handle(IpcChannels.GIT_FILE_DIFF, (input: GitFileDiffInput) => readGitFileDiff(input))
   handle(IpcChannels.PROJECT_SCAN_OUTPUTS, (input: ProjectScanOutputsInput) => ({
     files: scanProjectOutputFiles(input)
@@ -783,6 +784,9 @@ export function registerIpcHandlers(): void {
   )
   handle(IpcChannels.HARNESS_CONTROL_GOAL, (input: import('@shared/ipc').ControlHarnessGoalInput) =>
     controlHarnessGoal(input)
+  )
+  handle(IpcChannels.HARNESS_RSI_LIBRARY, (input: import('@shared/rsi').RsiLibraryInput) =>
+    manageRsiLibrary(input)
   )
   handle(
     IpcChannels.HARNESS_DELETE_SCHEDULE,

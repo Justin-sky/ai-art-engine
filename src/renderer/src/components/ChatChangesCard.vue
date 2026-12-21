@@ -24,9 +24,10 @@ const props = defineProps<{
   files: GitChangeFile[]
   at: number
   branch?: string
+  workspace?: string
 }>()
 
-const emit = defineEmits<{ (event: 'refresh'): void }>()
+const emit = defineEmits<{ refresh: []; preview: [path: string] }>()
 
 const { t } = useStudioI18n()
 
@@ -40,6 +41,11 @@ interface DiffView {
 
 const expanded = ref<Set<string>>(new Set())
 const diffs = ref<Record<string, DiffView>>({})
+const COLLAPSED_COUNT = 3
+const showAll = ref(false)
+const visibleFiles = computed(() =>
+  showAll.value ? props.files : props.files.slice(0, COLLAPSED_COUNT)
+)
 
 const totalAdditions = computed(() => props.files.reduce((sum, file) => sum + file.additions, 0))
 const totalDeletions = computed(() => props.files.reduce((sum, file) => sum + file.deletions, 0))
@@ -63,6 +69,10 @@ function isOpen(path: string): boolean {
   return expanded.value.has(path)
 }
 
+function canPreview(file: GitChangeFile): boolean {
+  return file.status !== 'deleted'
+}
+
 /** 展开 / 收起单个文件：首次展开拉取 diff，之后直接用缓存 */
 async function toggleDiff(file: GitChangeFile): Promise<void> {
   const path = file.path
@@ -82,7 +92,7 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
     [path]: { lines: [], truncated: false, binary: false, loading: true, error: '' }
   }
   try {
-    const result = await window.studio.getGitFileDiff({ path })
+    const result = await window.studio.getGitFileDiff({ path, workspace: props.workspace })
     if (result.binary) {
       diffs.value = {
         ...diffs.value,
@@ -154,24 +164,39 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
       }}</span>
     </div>
     <ul class="changes-list">
-      <li v-for="file in files" :key="file.path" class="change-item">
-        <button
-          type="button"
-          class="change-row"
-          :title="file.oldPath ? `${file.oldPath} → ${file.path}` : file.path"
-          @click="toggleDiff(file)"
-        >
-          <span class="change-badge" :class="file.status">{{ statusLabel(file.status) }}</span>
-          <span class="change-path">{{ file.path }}</span>
-          <span v-if="file.binary" class="change-note">{{
-            t('studio.chat.gitChangesBinary')
-          }}</span>
-          <span v-else class="change-delta-inline">
-            <i class="add">+{{ file.additions }}</i>
-            <i class="del">-{{ file.deletions }}</i>
-          </span>
-          <span class="change-caret">{{ isOpen(file.path) ? '▾' : '▸' }}</span>
-        </button>
+      <li v-for="file in visibleFiles" :key="file.path" class="change-item">
+        <div class="change-row">
+          <button
+            type="button"
+            class="change-file"
+            :class="{ 'can-preview': canPreview(file) }"
+            :title="file.oldPath ? `${file.oldPath} → ${file.path}` : file.path"
+            :aria-expanded="canPreview(file) ? undefined : isOpen(file.path)"
+            @click="canPreview(file) ? emit('preview', file.path) : toggleDiff(file)"
+          >
+            <span class="change-badge" :class="file.status">{{ statusLabel(file.status) }}</span>
+            <span class="change-path"
+              ><bdi>{{ file.path }}</bdi></span
+            >
+          </button>
+          <button
+            type="button"
+            class="change-diff-toggle"
+            :aria-expanded="isOpen(file.path)"
+            :title="t('studio.chat.gitToggleDiff', { path: file.path })"
+            :aria-label="t('studio.chat.gitToggleDiff', { path: file.path })"
+            @click="toggleDiff(file)"
+          >
+            <span v-if="file.binary" class="change-note">{{
+              t('studio.chat.gitChangesBinary')
+            }}</span>
+            <span v-else class="change-delta-inline">
+              <i class="add">+{{ file.additions }}</i>
+              <i class="del">-{{ file.deletions }}</i>
+            </span>
+            <span class="change-caret">{{ isOpen(file.path) ? '▾' : '▸' }}</span>
+          </button>
+        </div>
         <div v-if="isOpen(file.path)" class="change-diff">
           <div v-if="diffs[file.path]?.loading" class="diff-hint">
             {{ t('studio.chat.gitChangesDiffLoading') }}
@@ -200,6 +225,20 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
         </div>
       </li>
     </ul>
+    <button
+      v-if="files.length > COLLAPSED_COUNT"
+      type="button"
+      class="changes-more"
+      :aria-expanded="showAll"
+      @click="showAll = !showAll"
+    >
+      {{
+        showAll
+          ? t('studio.chat.gitShowLess')
+          : t('studio.chat.gitShowMore', { count: files.length - COLLAPSED_COUNT })
+      }}
+      <span aria-hidden="true">{{ showAll ? '▴' : '▾' }}</span>
+    </button>
   </div>
 </template>
 
@@ -283,23 +322,56 @@ async function toggleDiff(file: GitChangeFile): Promise<void> {
   margin-top: 2px;
 }
 
-.change-row {
+.change-row,
+.change-file,
+.change-diff-toggle,
+.changes-more {
   display: flex;
   align-items: center;
+  min-width: 0;
+  border-radius: 4px;
+}
+
+.change-file,
+.change-diff-toggle,
+.changes-more {
   gap: 6px;
-  width: 100%;
   padding: 2px 4px;
   border: 0;
-  border-radius: 4px;
   background: transparent;
   color: inherit;
-  font-size: 11px;
+  min-height: 27px;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
 
-.change-row:hover {
+.change-file {
+  flex: 1;
+}
+
+.changes-more {
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+.change-row:hover,
+.changes-more:hover {
   background: var(--bg-elevated);
+}
+
+.change-diff-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.can-preview .change-path {
+  direction: rtl;
+  text-align: left;
+}
+
+.can-preview:hover .change-path {
+  color: var(--accent-fg);
+  text-decoration: underline;
 }
 
 .change-badge {

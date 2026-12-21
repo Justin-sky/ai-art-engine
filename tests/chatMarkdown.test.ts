@@ -113,6 +113,35 @@ describe('对话气泡 Markdown 渲染（shared）', () => {
     }
   })
 
+  it('opts into file buttons without changing normal links or the cache', () => {
+    const text = '[Design](Docs/UI%20spec.md#heading) [Site](https://example.com/a.png)'
+    const full = { ...labels, previewFiles: true }
+    const compact = renderChatMarkdown(text, labels)
+    expect(compact).not.toContain('data-chat-file')
+    const html = renderChatMarkdown(text, full)
+    expect(html).toContain('data-chat-file="Docs/UI spec.md"')
+    expect(html).toContain('href="https://example.com/a.png"')
+    expect(renderChatMarkdown(text, labels)).toBe(compact)
+    expect(renderChatMarkdown('[open](F:/project/image.png)', full)).toContain(
+      'data-chat-file="F:/project/image.png"'
+    )
+    expect(renderChatMarkdown('[open](Docs/a%22b.md)', full)).toContain(
+      'data-chat-file="Docs/a&quot;b.md"'
+    )
+    for (const path of [
+      'javascript:bad.js',
+      'file:///out.txt',
+      '//server/x.png',
+      'data:x.png',
+      'http%3A//bad/test.md',
+      'a%00b.md',
+      'a%xx.md',
+      '#readme'
+    ]) {
+      expect(renderChatMarkdown(`[test](${path})`, full)).not.toContain('data-chat-file')
+    }
+  })
+
   it('内联引用：图片出卡片，其它路径出文本 chip', () => {
     const html = renderChatMarkdown('完成 @Assets/Images/a.webp 与 @Assets/note.txt', labels)
     expect(html).toContain('class="chat-msg-card"')

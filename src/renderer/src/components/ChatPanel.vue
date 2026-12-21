@@ -37,6 +37,17 @@ import {
 } from '../features/chat/contextUsage'
 import { getPiThinkingLevels } from '@shared/piThinking'
 import { type ChatModelChoice, useModelThinking } from '../features/chat/modelThinking'
+import { validRsiExtension, type RsiBudget, type RsiConfig } from '@shared/rsi'
+import {
+  canAutoResume,
+  executionMode,
+  executionOptions,
+  isApprovalDiff,
+  isRsiApproval,
+  pausedRsiBudget,
+  type ExecutionMode,
+  type RsiPage
+} from '../features/chat/rsi'
 import { applyChatToolEvent } from '../features/chat/toolEvent'
 import { detectChatSkillInstallOrSearchIntent } from '@shared/claudeSkill'
 import {
@@ -45,6 +56,9 @@ import {
   shouldAppendAlwaysAllowOption
 } from '@shared/dshApproval'
 import { useStudioI18n } from '../composables/useStudioI18n'
+import { useWorkspaceFullscreen } from '../composables/useWorkspaceFullscreen'
+import { useChatColumns } from '../features/chat/chatColumns'
+import type { ChatPreviewFile } from '../features/chat/previewTabs'
 import {
   extractProjectFolderName,
   formatChatSessionRelativeAge,
@@ -76,11 +90,12 @@ import {
 } from '../features/chat/chatAssetDrop'
 import { buildActiveWorkspaceContext } from '../features/mcp/buildActiveWorkspaceContext'
 import { abortPendingMcpTasks, settleSessionMcpTasks } from '../features/mcp/mcpTaskRunner'
-import { setChatSidebarExpanded } from '../editor/workbench/sidePanelCollapse'
 import { promptConfirm } from '../composables/useStudioPrompt'
 import { estimateTokenCount } from '@shared/textTokens'
 import { isImageLikePath, renderChatMarkdown, renderInlineChatRefs } from '@shared/chatMarkdown'
+import { chatFileTarget } from '@shared/chatFileReferences'
 import { fingerprintMap, selectChangedFiles } from '@shared/git'
+import { insertRoundChanges } from '../features/chat/gitRound'
 import {
   MAX_ROUND_OUTPUT_FILES,
   groupRoundOutputs,
@@ -105,12 +120,15 @@ import { readGraphRunText } from '../features/graph/readGraphRunText'
 import { gameHtmlBrowserIssue } from '@shared/gamePlay'
 import { useDraftSave } from '../composables/useDraftSave'
 import ChatAssetPreview from './ChatAssetPreview.vue'
+import ChatColumnDivider from './ChatColumnDivider.vue'
+import ChatPreviewPane from './ChatPreviewPane.vue'
 import ChatChangesCard from './ChatChangesCard.vue'
 import ChatOneSentenceGameCard from './ChatOneSentenceGameCard.vue'
 import ChatAssetPicker from './ChatAssetPicker.vue'
 import ChatCopyIcon from './ChatCopyIcon.vue'
 import ChatModelPicker from './ChatModelPicker.vue'
 import ChatGoalBar from './ChatGoalBar.vue'
+import ChatRsiDialog from './ChatRsiDialog.vue'
 import ChatRunStatus from './ChatRunStatus.vue'
 import {
   completeWishShrineSession,
@@ -281,15 +299,29 @@ const localTimezoneLabel = computed(() => {
 
 let automationTimer: number | null = null
 
-/** Codex 风格左侧栏（Projects & Conversations）开合、筛选开合与搜索词 */
-const projectsPanelOpen = ref(false)
+/** 项目与会话栏常驻，两种视图分别保留列宽与预览开关。 */
+const { isChatFullscreen, exitChatFullscreen } = useWorkspaceFullscreen()
+const { panelRef, columns, previewOpen, resizeColumn, saveColumns, resetColumn } =
+  useChatColumns(isChatFullscreen)
+const previewHost = ref<HTMLElement>()
+const previewPane = ref<InstanceType<typeof ChatPreviewPane>>()
+const previewToggleLabel = computed(() =>
+  t(previewOpen.value ? 'studio.chat.previewPane.close' : 'studio.chat.previewPane.show')
+)
 const projectsFilterOpen = ref(false)
 const projectsFilterQuery = ref('')
 const conversationsSectionOpen = ref(true)
 
-watch(projectsPanelOpen, (open) => {
-  setChatSidebarExpanded(open)
-})
+function closePreviewOverlay(): void {
+  if (columns.value.preview.overlay) previewOpen.value = false
+}
+watch([activeId, activeChatScope], closePreviewOverlay)
+watch(
+  () => columns.value.preview.overlay,
+  (overlay) => {
+    if (overlay && automationsViewOpen.value) onCancelAutomationEditor()
+  }
+)
 
 const filteredSidebarSessions = computed(() => {
   const q = projectsFilterQuery.value.trim().toLowerCase()
@@ -324,14 +356,26 @@ const todoDoneCount = computed(
 
 /** 当前会话的自主目标状态（由 dsh goal 工具或 /goal 指令实时推送） */
 const sessionGoal = ref<HarnessGoalView | null>(null)
-const persistentMode = computed(() => activeSession.value?.persistentMode === true)
+const execution = computed(() => executionMode(activeSession.value))
+const rsiPage = ref<RsiPage | null>(null)
+watch([activeId, activeChatScope], () => {
+  rsiPage.value = null
+})
 
-function setPersistentMode(enabled: boolean): void {
+function setExecution(choice: ExecutionMode, config?: RsiConfig): void {
   if (running.value || mode.value !== 'craft' || !activeId.value) return
+  if (choice === 'rsi' && !config) {
+    rsiPage.value = 'settings'
+    return
+  }
+  rsiPage.value = null
+  const changed = execution.value !== choice
   updateSessionById(activeId.value, (session) => {
-    session.persistentMode = enabled
+    session.persistentMode = choice !== 'normal'
+    if (choice === 'rsi') session.rsi = config
+    else delete session.rsi
   })
-  if (!enabled && sessionGoal.value?.persistent && sessionGoal.value.phase === 'active') {
+  if (changed && sessionGoal.value?.persistent && sessionGoal.value.phase === 'active') {
     void onControlGoal('pause')
   }
 }
@@ -444,6 +488,8 @@ function saveCurrentActiveSessionState(): void {
   const prevId = activeId.value
   if (prevId) {
     const rt = getSessionRuntime(prevId)
+    const list = listRef.value
+    rt.readingPosition = rt.running && list && !isNearChatBottom(list) ? list.scrollTop : undefined
     rt.preparingTask = preparingTask
     rt.sessionStart = sessionStart
     rt.roundStartAt = roundStartAt
@@ -507,7 +553,7 @@ function onSessionChange(id: string): void {
   loadActiveMessages()
   // 切换可能打断输入法组合（compositionend 丢失时 composing 残留，导致 Enter 无法发送），复位之
   composing.value = false
-  scrollToBottom()
+  restoreChatPosition()
 }
 
 function onNewSession(): void {
@@ -548,7 +594,6 @@ async function onAddChatProjectFolder(): Promise<void> {
     loadActiveMessages()
     resetEditor()
     composing.value = false
-    projectsPanelOpen.value = true
     scrollToBottom()
     pushStatus(t('studio.chat.projectAddedStatus', { name: entry.name }), 'waiting')
     void nextTick(() => inputRef.value?.focus())
@@ -567,7 +612,7 @@ function onSelectProjectSession(targetScope: string, sessionId: string): void {
   activateProjectSession(targetScope, sessionId)
   loadActiveMessages()
   composing.value = false
-  scrollToBottom()
+  restoreChatPosition()
   if (scopeChanged && activeChatProject.value) {
     pushStatus(
       t('studio.chat.projectSwitchedStatus', { name: activeChatProject.value.name }),
@@ -1713,15 +1758,37 @@ async function resolveMediaUrl(path: string): Promise<string> {
 
 /** 助手气泡：Markdown 渲染（标题 / 列表 / 代码块 / 表格等），内联引用与图片卡片沿用既有语义 */
 function renderChatBody(text: string): string {
-  return renderChatMarkdown(text, { copyCode: t('studio.chat.copyCode') })
+  return renderChatMarkdown(text, {
+    copyCode: t('studio.chat.copyCode'),
+    previewFiles: true
+  })
 }
 
-/**
- * 气泡内代码块复制：节点由 v-html 注入且数量不定，统一用事件委托处理；
- * 代码原文直接取同组 <code> 的文本，不必把内容再塞进属性。
- */
-async function onCodeCopyClick(event: MouseEvent): Promise<void> {
+function onChatReferenceKey(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  const el = event.target
+  if (!(el instanceof HTMLElement) || !el.matches('span[data-chat-file]')) return
+  event.preventDefault()
+  el.click()
+}
+
+/** Delegate file previews and code copying for rendered message content. */
+async function onChatContentClick(event: MouseEvent, fromUser = false): Promise<void> {
   const target = event.target as HTMLElement | null
+  if (target?.closest('a')) return
+  const file = target?.closest<HTMLElement>('[data-chat-file]')?.dataset
+  const image = target
+    ?.closest('.chat-msg-card')
+    ?.querySelector<HTMLImageElement>('img[data-chat-src]')
+  if (file?.chatFile) {
+    const range = file.lineStart
+      ? { start: Number(file.lineStart), end: Number(file.lineEnd) }
+      : undefined
+    return previewChatFile(file.chatFile, workspace.value, range)
+  }
+  if (image?.dataset.chatSrc) {
+    return fromUser ? previewAsset(image.dataset.chatSrc) : previewChatFile(image.dataset.chatSrc)
+  }
   const inlineRef = target?.closest<HTMLElement>('.inline-ref')
   if (inlineRef) {
     const rawText = (inlineRef.dataset.chatImgFallback || inlineRef.textContent || '')
@@ -1729,8 +1796,9 @@ async function onCodeCopyClick(event: MouseEvent): Promise<void> {
       .replace(/^@+(?:image:\s*)?/i, '')
       .trim()
     if (rawText) {
-      await onOpenPresentFile(rawText, false)
-      return
+      const target = chatFileTarget(rawText)
+      if (target && target.range) return previewChatFile(target.path, workspace.value, target.range)
+      return fromUser ? previewAsset(rawText) : onOpenPresentFile(rawText)
     }
   }
   const button = target?.closest<HTMLElement>('[data-copy-code]')
@@ -2143,6 +2211,7 @@ interface QueueItem {
   text: string
   /** 来源消息下标（重发时用于按钮反馈）；手输的消息为 null */
   sourceIndex: number | null
+  automation?: boolean
   /** 用户点了「立即发送」：等当前轮真正停下来后必须发出去，不再回队 */
   forcing: boolean
 }
@@ -2150,6 +2219,7 @@ interface QueueItem {
 /** 每个会话独立的并行执行运行时状态，跨工程切换会话时互不覆盖、互不阻塞 */
 interface SessionRuntime {
   running: boolean
+  readingPosition?: number
   preparingTask: boolean
   sendQueue: QueueItem[]
   draining: boolean
@@ -2158,6 +2228,8 @@ interface SessionRuntime {
   sessionStart: number
   roundStartAt: number
   toolPreview?: Extract<HarnessEvent, { type: 'tool_preview' }>
+  replyChars?: number
+  rsiChars?: number
   pendingReasoning: string
   subagents: HarnessSubagentView[]
   schedules: HarnessScheduleView[]
@@ -2167,7 +2239,14 @@ interface SessionRuntime {
   justFinished: boolean
   waitingInput: boolean
   mode: ChatMode
+  rsi?: boolean
   workspace: string
+  gitRound?: {
+    workspace: string
+    startedAt: number
+    baseline: Promise<Map<string, string> | undefined>
+  }
+  gitUnavailableNotified?: boolean
 }
 
 const sessionRuntimes = reactive<Record<string, SessionRuntime>>({})
@@ -2321,6 +2400,7 @@ function findSessionMetaById(
 
 function beginSessionCanvasEffects(sessionId?: string, promptText?: string): void {
   const sid = (sessionId ?? activeId.value).trim()
+  if (sessionRuntimes[sid]?.rsi) return
   const weatherKey = weatherSourceForSession(sid)
   activeSessionWeatherKeys.add(weatherKey)
   notifyWeatherTaskStart(weatherKey)
@@ -2340,6 +2420,7 @@ function endSessionCanvasEffects(
   outcome: 'success' | 'error' | 'aborted'
 ): void {
   const sid = (sessionId ?? activeId.value).trim()
+  if (sessionRuntimes[sid]?.rsi) return
   if (sid) {
     settleSessionMcpTasks(sid, outcome === 'aborted' ? 'GRAPH_CANCELLED' : 'SESSION_ENDED')
   }
@@ -2412,7 +2493,8 @@ function queuePreview(text: string): string {
 function enqueueSend(
   text: string,
   sourceIndex: number | null = null,
-  targetSessionId: string = activeId.value
+  targetSessionId: string = activeId.value,
+  automation = false
 ): void {
   // 从检查点恢复不带新消息。主进程已在执行时不能将空白任务排到下一轮。
   if (!text.trim()) return
@@ -2421,6 +2503,7 @@ function enqueueSend(
     id: ++queueSeq,
     text,
     sourceIndex,
+    automation,
     forcing: false
   })
   if (!targetSessionId || targetSessionId === activeId.value) {
@@ -2636,11 +2719,33 @@ function scrollToBottom(): void {
 /** 消息流超出可视区且未贴底时显示「回到底部」箭头按钮 */
 const showScrollToBottom = ref(false)
 
+function isNearChatBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= 48
+}
+
 function onChatScroll(): void {
   const el = listRef.value
   if (!el) return
-  showScrollToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight > 48
+  showScrollToBottom.value = !isNearChatBottom(el)
 }
+
+function restoreChatPosition(): void {
+  const id = activeId.value
+  const rt = getSessionRuntime(id)
+  const position = rt.running ? rt.readingPosition : undefined
+  showScrollToBottom.value = position !== undefined
+  void nextTick(() => {
+    const el = listRef.value
+    if (!el || activeId.value !== id) return
+    el.scrollTop = position ?? el.scrollHeight
+    onChatScroll()
+  })
+}
+
+// The panel can resize before Vue renders the new column widths, so use the last scroll event.
+watch(columns, () => {
+  if (running.value && !showScrollToBottom.value) scrollToBottom()
+})
 
 function scrollToBottomSmooth(): void {
   listRef.value?.scrollTo({ top: listRef.value.scrollHeight, behavior: 'smooth' })
@@ -2798,6 +2903,7 @@ async function refreshStatus(): Promise<void> {
 }
 
 function appendAssistantDelta(list: ChatMsg[], rt: SessionRuntime, text: string): void {
+  if (text) rt.replyChars = (rt.replyChars ?? 0) + Array.from(text).length
   const last = list.at(-1)
   if (last?.kind === 'assistant' && !last.final) {
     last.text += text
@@ -2834,7 +2940,7 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
     case 'tool': {
       if (event.state === 'start' && inAbortCooldown) return
       if (event.state === 'start' && !rt.running) rt.running = true
-      if (event.state === 'start') {
+      if (event.state === 'start' && !rt.rsi) {
         if (!activeSessionWeatherKeys.has(weatherSourceForSession(targetSid))) {
           beginSessionCanvasEffects(targetSid)
         }
@@ -2965,6 +3071,7 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
         }
         rt.waitingInput = hasUnansweredPromptOrApproval(session.messages)
       })
+      void captureGitChanges(targetSid, rt)
       void refreshStatus()
       void refreshSessionSkills()
       void refreshInstalledWorkflows()
@@ -3019,6 +3126,13 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
 function onHarnessEvent(event: HarnessEvent): void {
   const targetSid = (event.sessionId ?? '').trim()
   const rt = getSessionRuntime(targetSid || activeId.value)
+  if (event.type === 'rsi_output') {
+    if (rt.running && rt.rsi) rt.rsiChars = event.chars
+    return
+  }
+  if (event.type === 'goal' || event.type === 'error' || event.type === 'done') rt.rsiChars = 0
+  if (['tool_preview', 'tool', 'reasoning', 'done', 'error', 'final'].includes(event.type))
+    rt.replyChars = 0
   // 参数生成阶段只提供短暂的进度提示，不创建工具记录，也不参与用量估算。
   if (event.type === 'tool_preview') {
     rt.toolPreview = rt.running && event.name ? event : undefined
@@ -3054,7 +3168,7 @@ function onHarnessEvent(event: HarnessEvent): void {
     case 'tool': {
       if (event.state === 'start' && inAbortCooldown) return
       if (event.state === 'start' && !running.value) running.value = true
-      if (event.state === 'start') {
+      if (event.state === 'start' && !rt.rsi) {
         if (!activeSessionWeatherKeys.has(weatherSourceForSession(effectiveSid))) {
           beginSessionCanvasEffects(effectiveSid)
         }
@@ -3071,7 +3185,7 @@ function onHarnessEvent(event: HarnessEvent): void {
         void refreshSessionSkills()
         void refreshInstalledWorkflows()
       }
-      scrollToBottom()
+      if (!showScrollToBottom.value) scrollToBottom()
       break
     }
     case 'reasoning':
@@ -3088,7 +3202,9 @@ function onHarnessEvent(event: HarnessEvent): void {
       sessionTodos.value = event.todos ?? []
       scheduleHistoryPersist()
       break
-    case 'goal':
+    case 'goal': {
+      // The goal bar changes the list height. Follow it only if the user was already at the bottom.
+      const follow = listRef.value && isNearChatBottom(listRef.value)
       sessionGoal.value = event.goal
       if (event.goal?.phase === 'active') {
         goalDismissed.value = false
@@ -3097,8 +3213,10 @@ function onHarnessEvent(event: HarnessEvent): void {
         commitGoal(event.goal)
         persistHistory()
       }
+      if (follow) scrollToBottom()
       scheduleHistoryPersist()
       break
+    }
     case 'present': {
       const key = `present:${event.callId}`
       const existing = messages.value.find(
@@ -3170,9 +3288,9 @@ function onHarnessEvent(event: HarnessEvent): void {
       expirePendingApprovals()
       rt.waitingInput = hasUnansweredPromptOrApproval(messages.value)
       // 运行结束：采集本轮 git 变更（有改动才追加预览卡）
-      void captureGitChanges()
+      void captureGitChanges(effectiveSid, rt)
       // 同时扫本轮直接落盘的产物（Output / Cache 下的媒体），逐条追加产物卡
-      void captureRoundOutputs()
+      if (!rt.rsi) void captureRoundOutputs()
       // 同步刷新已安装技能清单（本轮对话可能安装了 GitHub 或市场技能）
       void refreshSessionSkills()
       void refreshInstalledWorkflows()
@@ -3206,25 +3324,50 @@ function onHarnessEvent(event: HarnessEvent): void {
         }
       }
       // 失败前可能已经有产物落盘：同样扫一遍，别让「跑到一半报错」这一轮彻底没有卡
-      void captureRoundOutputs()
+      if (!rt.rsi) void captureRoundOutputs()
       break
     }
   }
 }
 
 /** 控制动作绑定到当前目标 ID，切换会话后不会把返回值写入另一条对话。 */
-async function onControlGoal(action: 'pause' | 'resume' | 'complete' | 'end'): Promise<void> {
+async function onControlGoal(
+  action: 'pause' | 'resume' | 'complete' | 'end',
+  budget?: RsiBudget
+): Promise<void> {
   const sid = activeId.value
   const goal = sessionGoal.value
   if (!goal || !sid) return
+  if (action === 'end') rsiPage.value = null
+  const pause = pausedRsiBudget(goal)
+  if (budget && (!pause || !validRsiExtension(pause.config, pause.progress, budget))) return
   if (goal.persistent && action === 'resume' && goal.id) {
     if (mode.value !== 'craft') {
       pushStatus(t('studio.chat.persistentCraftOnly'), 'warn')
       return
     }
     if (running.value) return
-    setPersistentMode(true)
-    await runTask('', { sessionId: sid, resume: { id: goal.id, reason: 'manual' } })
+    if (pause && !budget) {
+      rsiPage.value = 'budget'
+      return
+    }
+    rsiPage.value = null
+    const config = goal.resumeOptions?.rsi ?? (goal.rsi ? activeSession.value?.rsi : undefined)
+    if (goal.rsi && !config) {
+      pushStatus(t('studio.chat.persistentResumeFailed'), 'error')
+      return
+    }
+    // A resumed RSI task has its own locked configuration. Never copy a raised cap to future tasks.
+    if (!config && (!activeSession.value?.persistentMode || execution.value === 'rsi')) {
+      updateSessionById(sid, (session) => {
+        session.persistentMode = true
+        delete session.rsi
+      })
+    }
+    await runTask('', {
+      sessionId: sid,
+      resume: { id: goal.id, reason: 'manual', rsi: config, budget }
+    })
     return
   }
   try {
@@ -3266,7 +3409,7 @@ async function restorePersistentGoals(): Promise<void> {
       if (activeId.value === id) sessionGoal.value = goal
       commitGoal(goal, id)
       persistHistory()
-      if (goal.phase !== 'active' || goal.activation !== 'armed' || mode.value !== 'craft') continue
+      if (mode.value !== 'craft' || !canAutoResume(getSessionById(id), goal)) continue
       await runTask('', { sessionId: id, resume: { id: goal.id, reason: 'auto' } })
     } catch {
       if (activeId.value === id) pushStatus(t('studio.chat.persistentResumeFailed'), 'warn')
@@ -3290,14 +3433,36 @@ async function onCancelSchedule(scheduleId: string): Promise<void> {
   )
 }
 
-/** 打开或定位 present 工具交付的文件：定位文件在系统资源管理器打开，打开在工作区打开 */
+async function previewChatFile(
+  path: string,
+  root = workspace.value,
+  range?: ChatPreviewFile['range']
+): Promise<void> {
+  if (!path.trim()) return
+  previewOpen.value = true
+  await previewPane.value?.openFile({ path, workspace: root, range })
+}
+
+function previewAsset(path: string): void {
+  void previewChatFile(path, project.rootPath || workspace.value)
+}
+
+function openPreviewInWorkbench(file: ChatPreviewFile): Promise<void> {
+  return onOpenPresentFile(file.path, false, undefined, true)
+}
+
+/** The dedicated workbench action leaves fullscreen only after the file opens. */
 async function onOpenPresentFile(
   filePath: string,
   revealInFolder = false,
-  caption?: string
+  caption?: string,
+  inWorkbench = false
 ): Promise<void> {
   const cleanedPath = String(filePath ?? '').trim()
   if (!cleanedPath || typeof window.studio?.openHarnessFile !== 'function') return
+  if (!revealInFolder && !inWorkbench) {
+    return previewChatFile(cleanedPath)
+  }
   const extraWorkspaces = chatProjectTree.value
     .map((g) => g.rootPath?.trim())
     .filter((p): p is string => Boolean(p))
@@ -3337,10 +3502,12 @@ async function onOpenPresentFile(
   })
   if (
     matchedAsset &&
-    workspaceStore.canOpenEditorForAssetId(matchedAsset.id) &&
-    ['canvas', 'screenplay', 'world', 'beat', 'director'].includes(matchedAsset.type)
+    ((inWorkbench && ['model', 'model3d'].includes(matchedAsset.type)) ||
+      (workspaceStore.canOpenEditorForAssetId(matchedAsset.id) &&
+        ['canvas', 'screenplay', 'world', 'beat', 'director'].includes(matchedAsset.type)))
   ) {
     workspaceStore.openEditorForAssetId(matchedAsset.id)
+    if (inWorkbench && isChatFullscreen.value) exitChatFullscreen()
     return
   }
 
@@ -3373,6 +3540,7 @@ async function onOpenPresentFile(
     sizeBytes: res.sizeBytes,
     caption
   })
+  if (inWorkbench && isChatFullscreen.value) exitChatFullscreen()
 }
 
 /** 导出指定会话或当前会话为 dsh .zip 归档包 */
@@ -3403,6 +3571,7 @@ async function onExportCurrentSession(): Promise<void> {
 function onClickSidebarAutomations(): void {
   automationsViewOpen.value = !automationsViewOpen.value
   if (automationsViewOpen.value) {
+    closePreviewOverlay()
     if (!automationDraft.modelId && selectedKey.value) {
       automationDraft.modelId = selectedKey.value
     }
@@ -3515,7 +3684,7 @@ function onRunAutomationItemNow(item: ChatAutomationItem): void {
     selectedKey.value = item.modelId
   }
   pushStatus(t('studio.chat.automationTriggeredStatus', { title: item.title }), 'waiting')
-  void runTask(item.instructions)
+  void runTask(item.instructions, { automation: true })
 }
 
 function checkDueAutomations(): void {
@@ -3662,16 +3831,6 @@ function onSelectSearchHit(hit: HarnessSessionSearchHit): void {
   }
 }
 
-/**
- * Git 变更预览：只读拉取工程当前变更（vs HEAD），在对话中展示「这一轮 agent 改了什么」。
- * 基线指纹在发送前建立，运行结束时只筛出真正有变化的文件，因此每一轮最多出一张卡。
- */
-let gitBaseline = new Map<string, string>()
-/** 采集互斥：done 回调与卡片「刷新」可能同时触发 */
-let gitChangesBusy = false
-/** 工程不可预览时的原因只说明一次，避免每轮都刷提示 */
-let gitUnavailableNotified = false
-
 const currentProjectChatScope = computed(() =>
   resolveProjectChatScope(project.config?.id, project.rootPath)
 )
@@ -3679,11 +3838,9 @@ const currentProjectChatScope = computed(() =>
 // 切换 / 新建 / 关闭工程后：
 // 1. 先将旧工程的当前会话状态落盘到旧工程作用域；
 // 2. 切换会话作用域到新工程（新建工程因具有全新 config.id，自动初始化为空白新会话，绝不带入其它工程的 AI 会话）；
-// 3. 重置 Git 基线、引用资产与排队队列，并刷新工程级技能。
+// 3. 重置引用资产与排队队列，并刷新工程级技能。
 watch(currentProjectChatScope, (nextScope, prevScope) => {
   if (nextScope === prevScope) return
-  gitBaseline = new Map()
-  gitUnavailableNotified = false
   commitMessages([...messages.value])
   commitTodos([...sessionTodos.value])
   commitGoal(sessionGoal.value)
@@ -3716,26 +3873,32 @@ watch([() => project.sessionEpoch, () => project.rootPath, () => project.assets.
   void nextTick(() => retryUnresolvedChatImages())
 })
 
-/** 发送前静默记录基线（不插卡）；失败时退化为「下次采集视为首轮」 */
-async function resetGitBaseline(): Promise<void> {
+/** Never attribute pre-existing changes to a run whose initial scan failed. */
+async function readGitBaseline(root: string): Promise<Map<string, string> | undefined> {
   try {
-    const status = await window.studio.getGitStatus()
-    gitBaseline = status.isRepo ? fingerprintMap(status.files) : new Map()
+    const status = await window.studio.getGitStatus(root)
+    if (status.isRepo && !status.reason) return fingerprintMap(status.files)
   } catch {
-    gitBaseline = new Map()
+    // The optional git scan should not prevent running a task.
   }
+  return undefined
 }
 
-/** 运行结束：采集本轮变更，确有改动才插入预览卡（无改动不打扰） */
-async function captureGitChanges(): Promise<void> {
-  if (gitChangesBusy) return
-  gitChangesBusy = true
+/** Capture the originating session before any awaits, including queued and background runs. */
+async function captureGitChanges(sid: string, rt: SessionRuntime): Promise<void> {
+  const round = rt.gitRound
+  if (!round) return
+  rt.gitRound = undefined
+  const epoch = project.sessionEpoch
   try {
-    const status = await window.studio.getGitStatus()
+    const [baseline, status] = await Promise.all([
+      round.baseline,
+      window.studio.getGitStatus(round.workspace)
+    ])
+    if (project.sessionEpoch !== epoch) return
     if (!status.isRepo) {
-      // 不可预览（未装 git / 非仓库）时说明一次原因，否则用户会以为功能没生效
-      if (!gitUnavailableNotified && status.reason !== 'no-project') {
-        gitUnavailableNotified = true
+      if (activeId.value === sid && !rt.gitUnavailableNotified && status.reason !== 'no-project') {
+        rt.gitUnavailableNotified = true
         pushStatus(
           t(
             status.reason === 'no-git'
@@ -3747,47 +3910,45 @@ async function captureGitChanges(): Promise<void> {
       }
       return
     }
-    const changed = selectChangedFiles(gitBaseline, status.files)
-    gitBaseline = fingerprintMap(status.files)
+    if (!baseline || status.reason) return
+    const changed = selectChangedFiles(baseline, status.files)
     if (!changed.length) return
-    messages.value.push({
-      kind: 'changes',
-      key: `changes:${Date.now()}`,
-      files: changed,
-      at: Date.now(),
-      ...(status.branch ? { branch: status.branch } : {})
-    })
-    scrollToBottom()
-    commitMessages([...messages.value])
-    persistHistory()
+    const append = (list: ChatMsg[]) => {
+      const inserted = insertRoundChanges(list, round.startedAt, changed, status.branch)
+      if (inserted && rt.roundStartAt !== round.startedAt) {
+        rt.sessionStart++
+        if (activeId.value === sid) sessionStart = rt.sessionStart
+      }
+      return inserted
+    }
+    if (activeId.value === sid) {
+      if (!append(messages.value)) return
+      if (!showScrollToBottom.value) scrollToBottom()
+      commitMessages([...messages.value])
+      persistHistory()
+    } else {
+      updateSessionById(sid, (session) => {
+        append(session.messages)
+      })
+    }
   } catch {
     // 预览是旁路能力：读不到就跳过，不打断会话
-  } finally {
-    gitChangesBusy = false
   }
 }
 
-/** 卡片「刷新」：重采当前变更并原地更新该卡（无新变化时只刷新时间戳） */
+/** Refresh only files belonging to this card. Do not alter an in-flight run's baseline. */
 async function refreshGitChanges(target: Extract<ChatMsg, { kind: 'changes' }>): Promise<void> {
-  if (gitChangesBusy) return
-  gitChangesBusy = true
+  const sid = activeId.value
   try {
-    const status = await window.studio.getGitStatus()
-    if (!status.isRepo) return
-    const changed = selectChangedFiles(gitBaseline, status.files)
-    gitBaseline = fingerprintMap(status.files)
-    if (changed.length) {
-      const merged = new Map(target.files.map((file) => [file.path, file]))
-      for (const file of changed) merged.set(file.path, file)
-      target.files = [...merged.values()]
-    }
+    const status = await window.studio.getGitStatus(workspace.value)
+    if (!status.isRepo || status.reason || activeId.value !== sid) return
+    const current = new Map(status.files.map((file) => [file.path, file]))
+    target.files = target.files.map((file) => current.get(file.path) ?? file)
     target.at = Date.now()
     commitMessages([...messages.value])
     persistHistory()
   } catch {
     // 同上：失败静默，保留原有快照
-  } finally {
-    gitChangesBusy = false
   }
 }
 
@@ -4379,11 +4540,14 @@ function handleAskUser(question: AskUserQuestion): void {
     answered: null
   })
   getSessionRuntime(activeId.value).waitingInput = true
+  closePreviewOverlay()
   scrollToBottom()
 }
 
 /** prompt 卡的候选选项：缺省时提供默认按钮（继续 / 取消） */
 function promptOptions(msg: ChatMsg & { kind: 'prompt' }): string[] {
+  // RSI write-back accepts only a single, explicit decision from the host's choices.
+  if (isRsiApproval(msg)) return msg.options ?? []
   const base = msg.options?.length
     ? [...msg.options]
     : [t('studio.chat.promptContinue'), t('studio.chat.promptCancel')]
@@ -4407,7 +4571,9 @@ async function answerPrompt(
   if (msg.answered !== null && msg.answered !== undefined) return
   msg.answered = option
   getSessionRuntime(activeId.value).waitingInput = hasUnansweredPromptOrApproval(messages.value)
-  const sandboxIntent = resolvePromptSandboxModeIntent(msg.question, option)
+  const sandboxIntent = isRsiApproval(msg)
+    ? null
+    : resolvePromptSandboxModeIntent(msg.question, option)
   if (sandboxIntent) {
     setSandboxRestrictedMode(sandboxIntent !== 'danger-full-access', {
       steerLiveTurn: false,
@@ -4492,6 +4658,7 @@ function handleApprovalRequest(request: ApprovalRequestView): void {
     decision: null
   })
   getSessionRuntime(activeId.value).waitingInput = true
+  closePreviewOverlay()
   scrollToBottom()
 }
 
@@ -4556,6 +4723,7 @@ function pushSandboxBlockedPrompt(toolName?: string, reason?: string): void {
     decision: null
   })
   getSessionRuntime(activeId.value).waitingInput = true
+  closePreviewOverlay()
   scrollToBottom()
   scheduleHistoryPersist()
 }
@@ -4819,7 +4987,8 @@ async function runTask(
   options: {
     sourceIndex?: number
     sessionId?: string
-    resume?: { id: string; reason: 'manual' | 'auto' }
+    automation?: boolean
+    resume?: { id: string; reason: 'manual' | 'auto'; rsi?: RsiConfig; budget?: RsiBudget }
   } = {}
 ): Promise<void> {
   const targetSessionId = (options.sessionId ?? activeSession.value?.id ?? activeId.value).trim()
@@ -4827,7 +4996,22 @@ async function runTask(
   const isForeground = () => !targetSessionId || targetSessionId === activeId.value
 
   if (rt.running || rt.preparingTask || (isForeground() && preparingTask)) {
-    enqueueSend(text, options.sourceIndex ?? null, targetSessionId)
+    enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation)
+    return
+  }
+  const effectiveMode = options.resume ? 'craft' : isForeground() ? mode.value : rt.mode
+  const executionInput = executionOptions(
+    options.resume?.rsi
+      ? { persistentMode: true, rsi: options.resume.rsi }
+      : getSessionById(targetSessionId),
+    effectiveMode,
+    options.automation
+  )
+  if (!executionInput) {
+    if (isForeground()) {
+      pushStatus(t('studio.chat.rsi.invalid'), 'error')
+      rsiPage.value = 'settings'
+    }
     return
   }
   // 立即置为当前会话的 running 与 preparingTask，封闭异步间隙内同会话二次发送绕过队列的竞态窗口，
@@ -4835,6 +5019,8 @@ async function runTask(
   const myAbortSeq = rt.clientAbortSeq
   rt.abortIgnoreUntil = 0
   rt.toolPreview = undefined
+  rt.replyChars = 0
+  rt.rsiChars = 0
   rt.lastRoundOutcome = 'idle'
   rt.unreadDone = false
   rt.justFinished = false
@@ -4855,7 +5041,7 @@ async function runTask(
     // 仅当「该会话自身」在主进程中仍有在途轮次时转入该会话专属队列；其它会话在跑时直接并行放行
     if (isSessionRunningInMain(targetSessionId)) {
       rt.running = true
-      enqueueSend(text, options.sourceIndex ?? null, targetSessionId)
+      enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation)
       return
     }
     // 环境未就绪时不静默丢弃：把原因作为状态消息告知用户
@@ -4873,8 +5059,8 @@ async function runTask(
       const session = getSessionById(targetSessionId)
       if (
         mode.value !== 'craft' ||
-        !session?.persistentMode ||
-        session.goal?.id !== options.resume.id ||
+        (!session?.persistentMode && !options.resume.rsi) ||
+        session?.goal?.id !== options.resume.id ||
         getSessionScope(targetSessionId) !== activeChatScope.value
       ) {
         rt.running = false
@@ -4883,15 +5069,14 @@ async function runTask(
       rt.mode = 'craft'
       rt.workspace = workspace.value
     }
+    rt.rsi = !!executionInput.rsi
     const slashSkillMatch = /^\/([a-zA-Z0-9._-]+)(?:\s|$)/.exec(task.trim())
-    if (slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
+    if (!rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
     rt.pendingReasoning = ''
     rt.roundStartAt = Date.now()
     if (isForeground()) {
-      rt.mode = mode.value
+      rt.mode = effectiveMode
       rt.workspace = workspace.value
-      // 发送前记录 git 变更基线：运行结束后据此对比出「这一轮改了什么」
-      void resetGitBaseline()
       roundStartAt = rt.roundStartAt
       sessionStart = messages.value.length
       rt.sessionStart = sessionStart
@@ -4924,7 +5109,7 @@ async function runTask(
       targetSessionId,
       task || getSessionById(targetSessionId)?.goal?.objective
     )
-    if (!options.resume)
+    if (!options.resume && !rt.rsi)
       taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
   } finally {
     if (rt.clientAbortSeq === myAbortSeq) {
@@ -4943,7 +5128,13 @@ async function runTask(
   const effectiveWorkspace = fgNow
     ? workspace.value || rt.workspace
     : rt.workspace || workspace.value
-  const effectiveMode = fgNow ? mode.value : rt.mode
+  rt.gitRound = rt.rsi
+    ? undefined
+    : {
+        workspace: effectiveWorkspace,
+        startedAt: rt.roundStartAt,
+        baseline: readGitBaseline(effectiveWorkspace)
+      }
   const fgSandboxPatch = {
     sandboxMode: sandboxRestricted.value ? 'workspace-write' : 'danger-full-access'
   } as const
@@ -4953,7 +5144,7 @@ async function runTask(
       ? 'workspace-write'
       : 'danger-full-access'
   resolvingCanvasContextSessionId = targetSessionId
-  const canvasContext = options.resume ? undefined : buildActiveCanvasContext()
+  const canvasContext = options.resume || rt.rsi ? undefined : buildActiveCanvasContext()
   resolvingCanvasContextSessionId = ''
   let result: { started: boolean; message?: string }
   try {
@@ -4962,12 +5153,11 @@ async function runTask(
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
       model: modelId.trim() || undefined,
-      ...(effectiveMode === 'craft' && getSessionById(targetSessionId)?.persistentMode
-        ? { persistentMode: true }
-        : {}),
+      ...executionInput,
       ...(options.resume
         ? { persistentResume: options.resume.reason, persistentGoalId: options.resume.id }
         : {}),
+      ...(options.resume?.budget ? { rsiBudget: options.resume.budget } : {}),
       ...(thinkingLevel.value !== 'auto' ? { thinkingLevel: thinkingLevel.value } : {}),
       ...(providerId ? { providerId } : {}),
       ...(effectiveWorkspace ? { workspace: effectiveWorkspace } : {}),
@@ -5031,6 +5221,7 @@ async function onSend(): Promise<void> {
   if (!draft.value.trim()) syncDraftFromEditor()
   const raw = draft.value.trim()
   if (!raw) return
+  closePreviewOverlay()
   // 本地指令：不消耗模型、不依赖 MCP 就绪
   const slash = isLocalSlashCommand(raw)
   if (slash) {
@@ -5069,7 +5260,7 @@ function onLaunchZeroKeyDemo(): void {
 }
 
 async function onClickShowcaseStarter(card: ChatShowcaseStarter): Promise<void> {
-  if (!buildActiveWorkspaceContext()) {
+  if (!(mode.value === 'craft' && execution.value === 'rsi') && !buildActiveWorkspaceContext()) {
     createDraftAndOpen('canvas', {
       name: isEnChat.value ? card.titleEn : card.titleZh,
       genParams: {
@@ -5131,6 +5322,7 @@ async function abortCurrentRun(): Promise<void> {
   const rt = getSessionRuntime(targetSid)
   finishRun(messages.value, rt.sessionStart, 'stopped')
   rt.toolPreview = undefined
+  rt.replyChars = 0
   rt.clientAbortSeq++
   rt.abortIgnoreUntil = Date.now() + 600
   rt.preparingTask = false
@@ -5164,7 +5356,7 @@ async function abortCurrentRun(): Promise<void> {
     if (!targetSid || targetSid === activeId.value) {
       preparingTask = false
       running.value = false
-      void captureRoundOutputs()
+      if (!rt.rsi) void captureRoundOutputs()
     }
     void refreshStatus()
   }
@@ -5237,6 +5429,7 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   }
   if (!dequeued) return
   await runTask(dequeued.text, {
+    automation: dequeued.automation,
     ...(dequeued.sourceIndex === null ? {} : { sourceIndex: dequeued.sourceIndex }),
     ...(sid ? { sessionId: sid } : {})
   })
@@ -5270,6 +5463,7 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
       rt.draining = false
     }
     await runTask(item.text, {
+      automation: item.automation,
       ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
       ...(targetSid ? { sessionId: targetSid } : {})
     })
@@ -5305,6 +5499,7 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
     return
   }
   await runTask(item.text, {
+    automation: item.automation,
     ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
     ...(targetSid ? { sessionId: targetSid } : {})
   })
@@ -5334,6 +5529,7 @@ async function onSteerNow(): Promise<void> {
   if (composing.value || !running.value) return
   const raw = draft.value.trim()
   if (!raw) return
+  closePreviewOverlay()
   const task = buildTask(raw)
   referenced.value = []
   resetEditor()
@@ -5532,15 +5728,23 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="chat-panel"
-    :class="{ 'asset-drag-over': assetDragOver, 'sidebar-open': projectsPanelOpen }"
+    ref="panelRef"
+    class="chat-panel sidebar-open"
+    :class="{
+      'asset-drag-over': assetDragOver,
+      'is-compact': !isChatFullscreen,
+      'is-fullscreen': isChatFullscreen
+    }"
     @dragenter="onChatDragEnter"
     @dragover="onChatDragOver"
     @dragleave="onChatDragLeave"
     @drop="onChatDrop"
   >
     <!-- 左侧栏：Codex 风格 New Conversation + Automations/Customizations + Projects 工程树 + 下方重构后的 Conversations 历史会话 -->
-    <aside v-show="projectsPanelOpen" class="chat-sidebar codex-projects-panel">
+    <aside
+      class="chat-sidebar codex-projects-panel"
+      :style="{ width: columns.projects.width + 'px' }"
+    >
       <!-- 顶部主操作：+ New Conversation（在当前工作空间 Conversations 下新建对话） -->
       <button
         type="button"
@@ -6117,32 +6321,18 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <!-- 右侧主栏：AI 对话工作区 -->
+    <ChatColumnDivider
+      class="chat-projects-resizer"
+      :column="columns.projects"
+      :label="t('studio.chat.resizeProjects')"
+      @resize="resizeColumn('projects', $event)"
+      @commit="saveColumns"
+      @reset="resetColumn('projects')"
+    />
+
+    <!-- AI 对话工作区 -->
     <div class="chat-main">
       <div class="chat-status" :class="{ warn: statusWarn }">
-        <button
-          type="button"
-          class="chat-projects-toggle"
-          :class="{ active: projectsPanelOpen }"
-          :title="t('studio.chat.toggleSidebar')"
-          :aria-label="t('studio.chat.toggleSidebar')"
-          @click.stop="projectsPanelOpen = !projectsPanelOpen"
-        >
-          <svg
-            viewBox="0 0 16 16"
-            width="13"
-            height="13"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
-            <path d="M6.2 2.5v11" />
-          </svg>
-        </button>
         <!--
           当前会话标题放在面板最上方：它回答的是「我在看哪段对话」，
           属于整块面板的上下文，而不该被塞进输入框旁边一个小按钮里。
@@ -6175,6 +6365,34 @@ onBeforeUnmount(() => {
           {{ activity }}
         </span>
         <span v-if="workspace" class="chat-workspace" :title="workspace">{{ workspaceLabel }}</span>
+        <button
+          type="button"
+          class="chat-preview-toggle"
+          :aria-pressed="previewOpen"
+          :title="previewToggleLabel"
+          :aria-label="previewToggleLabel"
+          @click="previewOpen = !previewOpen"
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            aria-hidden="true"
+          >
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+            <path d="M10 2.5v11" />
+            <path
+              v-if="previewOpen"
+              d="M11 4h2v8h-2z"
+              fill="currentColor"
+              stroke="none"
+              opacity=".35"
+            />
+          </svg>
+        </button>
       </div>
 
       <!-- Codex 风格 Automations 定时任务创建与管理视图 -->
@@ -6399,7 +6617,20 @@ onBeforeUnmount(() => {
         :goal="sessionGoal"
         :running="running"
         @control="onControlGoal"
+        @details="rsiPage = 'progress'"
         @dismiss="goalDismissed = true"
+      />
+      <ChatRsiDialog
+        v-if="rsiPage"
+        :page="rsiPage"
+        :config="activeSession?.rsi"
+        :goal="sessionGoal"
+        :workspace="workspace"
+        :can-configure="mode === 'craft' && !running"
+        @save="setExecution('rsi', $event)"
+        @extend="onControlGoal('resume', $event)"
+        @end="onControlGoal('end')"
+        @close="rsiPage = null"
       />
 
       <!-- Todo 进度看板（dsh todo_write 工具实时驱动，可折叠） -->
@@ -6566,8 +6797,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="chat-messages-wrap">
-        <div ref="listRef" class="chat-messages" @scroll="onChatScroll">
+      <div ref="previewHost" class="chat-messages-wrap">
+        <div
+          ref="listRef"
+          class="chat-messages"
+          :class="{ 'follow-run': running && !showScrollToBottom }"
+          :inert="columns.preview.overlay"
+          @scroll="onChatScroll"
+        >
           <div v-if="!messages.length" class="chat-empty">
             <div class="chat-empty-hero">
               <div class="chat-empty-title">{{ t('studio.chat.empty') }}</div>
@@ -6720,17 +6957,33 @@ onBeforeUnmount(() => {
                   <span v-if="msg.steered" class="steered-badge">{{
                     t('studio.chat.steeredBadge')
                   }}</span>
-                  <div class="bubble-text" v-chat-img v-html="renderInlineChatRefs(msg.text)" />
+                  <div
+                    class="bubble-text"
+                    v-chat-img
+                    @click="onChatContentClick($event, true)"
+                    v-html="renderInlineChatRefs(msg.text)"
+                  />
                 </div>
               </div>
             </template>
             <ChatRunStatus
               v-else-if="msg.kind === 'activity'"
               :activity="msg"
+              :rsi-chars="
+                msg.state === 'running' ? getSessionRuntime(activeId).rsiChars : undefined
+              "
               :preview="
                 msg.state === 'running' ? getSessionRuntime(activeId).toolPreview : undefined
               "
               :waiting="msg.state === 'running' && waitingForInput"
+              :reply-chars="
+                msg.state === 'running' ? getSessionRuntime(activeId).replyChars : undefined
+              "
+              :rsi="
+                msg.state === 'running' && sessionGoal?.phase === 'active'
+                  ? sessionGoal.rsi
+                  : undefined
+              "
             />
             <div v-else-if="msg.kind === 'assistant'" class="msg-row assistant">
               <div class="bubble assistant">
@@ -6740,7 +6993,8 @@ onBeforeUnmount(() => {
                 <div
                   v-chat-img
                   class="md-body"
-                  @click="onCodeCopyClick"
+                  @click="onChatContentClick"
+                  @keydown="onChatReferenceKey"
                   v-html="renderChatBody(msg.text)"
                 />
               </div>
@@ -6766,11 +7020,18 @@ onBeforeUnmount(() => {
             <!-- 独立资产预览卡：生成完成（图片/视频/音频/3D/HTML）时追加到对话末尾，与任务清单的状态卡分离 -->
             <div v-else-if="msg.kind === 'asset'" class="msg-row asset">
               <div class="asset-card">
-                <ChatAssetPreview :relative-path="msg.relativePath" />
+                <ChatAssetPreview :relative-path="msg.relativePath" @preview="previewAsset" />
                 <!-- 同批次产物（矢量源 / 烘焙位图 / 帧序列等）折叠在同一张卡里：展开后逐份仍可单独入库 -->
                 <ul v-if="isAssetGroupOpen(msg.key)" class="asset-card-group">
                   <li v-for="path in msg.relatedPaths ?? []" :key="path">
-                    <span class="asset-group-name" :title="path">{{ assetFileName(path) }}</span>
+                    <button
+                      type="button"
+                      class="asset-group-name preview-file-link"
+                      :title="path"
+                      @click="previewAsset(path)"
+                    >
+                      {{ assetFileName(path) }}
+                    </button>
                     <template v-if="isHtmlMediaPath(path)">
                       <button type="button" class="save-btn" @click.stop="openHtmlSandbox(path)">
                         {{ t('studio.chat.gamePlay.previewWindow') }}
@@ -6802,6 +7063,14 @@ onBeforeUnmount(() => {
                 </ul>
                 <!-- 生成产物默认落 Cache/ 不进资产库：提供手动保存登记入口（HTML 提供浮窗预览与浏览器打开） -->
                 <div class="asset-card-actions">
+                  <button
+                    type="button"
+                    class="save-btn preview-asset"
+                    :title="msg.relativePath"
+                    @click.stop="previewAsset(msg.relativePath)"
+                  >
+                    {{ t('studio.chat.previewPane.preview') }}
+                  </button>
                   <button
                     v-if="msg.relatedPaths?.length"
                     class="group-btn"
@@ -6882,9 +7151,12 @@ onBeforeUnmount(() => {
             <!-- Git 变更预览卡：一轮运行结束且确有改动时追加，展示 agent 改了哪些文件 -->
             <div v-else-if="msg.kind === 'changes'" class="msg-row changes">
               <ChatChangesCard
+                :key="msg.key + ':' + msg.at"
                 :files="msg.files"
                 :at="msg.at"
                 :branch="msg.branch"
+                :workspace="workspace"
+                @preview="previewChatFile($event)"
                 @refresh="refreshGitChanges(msg)"
               />
             </div>
@@ -6916,7 +7188,7 @@ onBeforeUnmount(() => {
                         class="present-btn"
                         @click.stop="onOpenPresentFile(file.path, false, file.caption)"
                       >
-                        {{ t('studio.chat.presentOpenFile') }}
+                        {{ t('studio.chat.previewPane.preview') }}
                       </button>
                       <button
                         type="button"
@@ -6940,8 +7212,11 @@ onBeforeUnmount(() => {
             </div>
             <div v-else-if="msg.kind === 'prompt'" class="msg-prompt">
               <div class="prompt-question" v-chat-img v-html="renderInlineChatRefs(msg.question)" />
+              <pre v-if="isApprovalDiff(msg.hint)" class="prompt-diff" tabindex="0">{{
+                msg.hint
+              }}</pre>
               <div
-                v-if="msg.hint"
+                v-else-if="msg.hint"
                 class="prompt-hint"
                 v-chat-img
                 v-html="renderInlineChatRefs(msg.hint)"
@@ -6967,7 +7242,10 @@ onBeforeUnmount(() => {
               `@keydown.stop` 是必须的：面板上还有全局键盘处理（斜杠菜单、快捷键），
               回车与方向键在输入框里不该被它们截走。
             -->
-              <div v-if="msg.answered === null || msg.answered === undefined" class="prompt-custom">
+              <div
+                v-if="!isRsiApproval(msg) && (msg.answered === null || msg.answered === undefined)"
+                class="prompt-custom"
+              >
                 <input
                   v-model="msg.draft"
                   class="prompt-custom-input"
@@ -7097,12 +7375,13 @@ onBeforeUnmount(() => {
             <ChatAssetPreview
               v-else-if="msg.kind === 'tool' && msg.relativePath && !hasAssetCard(msg.key)"
               :relative-path="msg.relativePath"
+              @preview="previewAsset"
             />
           </template>
         </div>
 
         <button
-          v-show="showScrollToBottom"
+          v-show="showScrollToBottom && !columns.preview.overlay"
           type="button"
           class="chat-scroll-bottom"
           :title="t('studio.chat.scrollToBottom')"
@@ -7672,7 +7951,7 @@ onBeforeUnmount(() => {
             contenteditable="true"
             role="textbox"
             :aria-label="t('studio.chat.placeholder')"
-            :data-placeholder="t('studio.chat.placeholder')"
+            :data-placeholder="t('studio.chat.composerPlaceholder')"
             @input="onComposerInput"
             @paste="onComposerPaste"
             @compositionstart="composing = true"
@@ -7906,10 +8185,11 @@ onBeforeUnmount(() => {
               :options="modelOptions"
               :current="currentModel"
               :level="thinkingLevel"
-              :persistent="persistentMode"
+              :execution="execution"
               :can-persist="mode === 'craft'"
               :disabled="running"
-              @persistent="setPersistentMode"
+              @execution="setExecution"
+              @library="rsiPage = 'library'"
               @refresh="loadModels"
               @select="selectedKey = $event"
               @effort="selectLevel"
@@ -7959,6 +8239,30 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <ChatColumnDivider
+      v-if="previewOpen && !columns.preview.overlay"
+      class="chat-preview-resizer"
+      :column="columns.preview"
+      :label="t('studio.chat.resizePreview')"
+      right
+      @resize="resizeColumn('preview', $event)"
+      @commit="saveColumns"
+      @reset="resetColumn('preview')"
+    />
+    <Teleport v-if="previewHost" :to="previewHost" :disabled="!columns.preview.overlay">
+      <ChatPreviewPane
+        v-show="previewOpen"
+        :key="[project.sessionEpoch, activeChatScope, activeId].join(':')"
+        ref="previewPane"
+        :visible="previewOpen"
+        :class="{ 'column-overlay': columns.preview.overlay }"
+        :style="{ width: columns.preview.width + 'px' }"
+        @empty="closePreviewOverlay"
+        @open="openPreviewInWorkbench"
+        @reveal="onOpenPresentFile($event.path, true)"
+      />
+    </Teleport>
 
     <ChatAssetPicker
       :open="mentionOpen"
@@ -8201,6 +8505,7 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
+<style scoped src="../features/chat/chatLayout.css"></style>
 <style scoped>
 .chat-panel {
   position: relative;
@@ -8321,35 +8626,6 @@ onBeforeUnmount(() => {
   background: var(--bg-elevated);
   font-size: 11px;
   color: var(--text-muted);
-}
-
-.chat-projects-toggle {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    color 0.14s ease,
-    border-color 0.14s ease,
-    background 0.14s ease;
-}
-
-.chat-projects-toggle:hover,
-.chat-projects-toggle.active {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--text) 22%, var(--border));
-  background: var(--bg-hover);
 }
 
 /* Codex 风格左侧栏（New Conversation + Automations/Customizations + Projects + 下方 Conversations） */
@@ -9341,6 +9617,11 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
+.chat-messages.follow-run {
+  /* Reflow must not anchor the first visible message while following the running task. */
+  overflow-anchor: none;
+}
+
 .chat-messages {
   height: 100%;
   min-height: 0;
@@ -9726,6 +10007,20 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.prompt-diff {
+  margin: 0;
+  padding: 10px;
+  max-height: min(34vh, 360px);
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.55 var(--mono);
+  white-space: pre;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .prompt-options {

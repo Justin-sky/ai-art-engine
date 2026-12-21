@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { HarnessGoalView, HarnessRunInput } from '../src/shared/ipc'
+import { defaultRsiConfig, type RsiBudget } from '../src/shared/rsi'
 import {
   buildPersistentContinuationPrompt,
   buildPersistentStartPrompt,
@@ -140,5 +141,64 @@ describe('Pi 持续模式', () => {
         expect(goal.resumeOptions?.sandboxMode).toBe(saved)
       }
     }
+  })
+
+  it('预算不足只接受当前暂停目标的完整手动增额，不预先改动锁定配置', () => {
+    const config = {
+      ...defaultRsiConfig(),
+      maxTokens: 10000,
+      minutes: 30,
+      maxUsd: 2,
+      inputUsdPerMillion: 1,
+      outputUsdPerMillion: 5
+    }
+    const goal: HarnessGoalView = {
+      ...makePersistentGoal({ ...original, rsi: config }, workspace, original.task),
+      phase: 'paused',
+      activation: 'paused',
+      rsi: {
+        stage: 'verify',
+        score: 80,
+        round: 2,
+        stalls: 0,
+        tokens: 9900,
+        usd: 0.5,
+        elapsedMs: 1000,
+        files: [],
+        history: [],
+        budget: { kind: 'tokens', required: 12000 }
+      }
+    }
+    const budget = { maxTokens: 12000, minutes: 30, maxUsd: 2 }
+    const manual = { persistentResume: 'manual' as const, rsiBudget: budget }
+    const result = resume(goal, { ...manual, rsi: structuredClone(config) })
+    if (!result.ok) throw new Error(result.message)
+    expect(result.input.rsiBudget).toEqual(budget)
+    expect(result.input.rsiBudget).not.toBe(budget)
+    expect(result.input.rsi).toEqual(config)
+    expect(result.goal.resumeOptions?.rsi).toEqual(config)
+    expect(result.goal.rsi?.budget).toEqual(goal.rsi?.budget)
+    expect(goal.phase).toBe('paused')
+    expect(
+      resume(goal, { ...manual, rsiBudget: { maxTokens: -1, minutes: -1, maxUsd: -1 } }).ok
+    ).toBe(true)
+    for (const patch of [
+      { persistentResume: 'auto' as const },
+      { task: 'another objective' },
+      { persistentGoalId: 'old' },
+      { rsi: { ...config, allowEdits: true } },
+      { rsi: { ...config, inputUsdPerMillion: 0.001 } },
+      { rsiBudget: undefined },
+      { rsiBudget: { ...budget, maxTokens: 11999 } },
+      { rsiBudget: { ...budget, minutes: 29 } },
+      { rsiBudget: { ...budget, maxUsd: undefined } },
+      { rsiBudget: { maxTokens: 12000, maxUsd: 2 } as RsiBudget },
+      { rsiBudget: { ...budget, allowEdits: true } }
+    ]) {
+      expect(resume(goal, { ...manual, ...patch }).ok).toBe(false)
+    }
+    expect(resume({ ...goal, rsi: undefined }, manual).ok).toBe(false)
+    expect(resume({ ...goal, phase: 'ended' }, manual).ok).toBe(false)
+    expect(resume(makePersistentGoal(original, workspace, original.task), manual).ok).toBe(false)
   })
 })

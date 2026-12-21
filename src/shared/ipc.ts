@@ -3,6 +3,7 @@ import type { ApprovalAnswer, ApprovalRequestView } from './dshApproval'
 import type { ExternalMcpServer } from './externalMcp'
 import type { GitFileDiffInput, GitFileDiffResult, GitStatusResult } from './git'
 import type { PiThinkingLevel } from './piThinking'
+import type { RsiBudget, RsiConfig, RsiProgress, RsiLibraryInput, RsiLibrary } from './rsi'
 import type { ProjectOutputFile } from './outputScan'
 import type { SkillMarketManifest } from './skillMarket'
 import type { ScriptNodeSummary } from './graph/scriptNode'
@@ -432,6 +433,7 @@ export const IpcChannels = {
   HARNESS_SEARCH_SESSIONS: 'harness:search-sessions',
   /** Harness：控制当前会话长程目标（暂停 / 恢复 / 清除） */
   HARNESS_CONTROL_GOAL: 'harness:control-goal',
+  HARNESS_RSI_LIBRARY: 'harness:rsi-library',
   /** Harness：取消当前会话的一条定时提醒 */
   HARNESS_DELETE_SCHEDULE: 'harness:delete-schedule',
   /** Harness：打开或定位 present 交付产物文件 */
@@ -1147,6 +1149,8 @@ export interface HarnessRunInput {
   thinkingLevel?: PiThinkingLevel
   /** 仅在 Craft 对话中按本会话的显式选择创建或继续持续目标。 */
   persistentMode?: boolean
+  rsi?: RsiConfig
+  rsiBudget?: RsiBudget
   /** 恢复已保存的目标，不将原始任务作为新请求重复执行。 */
   persistentResume?: 'auto' | 'manual'
   /** 仅恢复用户当前看到的目标，避免过期的面板唤醒新目标。 */
@@ -1511,9 +1515,10 @@ export interface HarnessTodoItem {
 
 export interface HarnessGoalView {
   persistent?: boolean
+  rsi?: RsiProgress
   resumeOptions?: Pick<
     HarnessRunInput,
-    'model' | 'providerId' | 'thinkingLevel' | 'workspace' | 'sandboxMode'
+    'model' | 'providerId' | 'thinkingLevel' | 'workspace' | 'sandboxMode' | 'rsi'
   >
   id?: string
   goalId?: string
@@ -1636,7 +1641,7 @@ export interface OpenHarnessFileInput {
   filePath?: string
   revealInFolder?: boolean
   reveal?: boolean
-  mode?: 'open' | 'reveal' | 'read' | 'write'
+  mode?: 'open' | 'reveal' | 'read' | 'preview' | 'write'
   workspace?: string
   extraWorkspaces?: string[]
   writeContent?: string
@@ -1645,6 +1650,8 @@ export interface OpenHarnessFileInput {
 export interface OpenHarnessFileResult {
   ok: boolean
   error?: string
+  /** Workspace-relative choices for an ambiguous chat preview reference. */
+  matches?: string[]
   absPath?: string
   fileName?: string
   ext?: string
@@ -1733,6 +1740,8 @@ export interface HarnessCanvasEventResult {
 /** Harness：任务事件流核心载荷 */
 export type HarnessEventCore =
   | { type: 'assistant'; text: string }
+  /** Ephemeral JSON output length. Intermediate drafts and judge responses stay in main. */
+  | { type: 'rsi_output'; chars: number }
   /** 模型正在生成文件工具参数。仅作瞬时预览，不表示已执行，空名称清除预览。 */
   | { type: 'tool_preview'; name: string; args?: string }
   | {
@@ -2539,6 +2548,7 @@ export interface StudioApi {
 
   /** Harness：运行一次对话任务（事件通过 onHarnessEvent 推送） */
   runHarnessTask: (input: HarnessRunInput) => Promise<HarnessRunResult>
+  rsiLibrary: (input: RsiLibraryInput) => Promise<RsiLibrary>
 
   /** Harness：排队并等待本轮结束（图节点 Cook） */
   runHarnessJobWait: (input: HarnessJobWaitInput) => Promise<HarnessJobWaitResult>
@@ -2629,7 +2639,7 @@ export interface StudioApi {
   onHarnessEvent: (callback: (event: HarnessEvent) => void) => () => void
 
   /** Git：采集工程当前变更（AI 对话的变更预览用；只读，不写仓库） */
-  getGitStatus: () => Promise<GitStatusResult>
+  getGitStatus: (workspace?: string) => Promise<GitStatusResult>
 
   /** Git：读取单个文件的统一 diff（未跟踪文件返回合成的新增全文） */
   getGitFileDiff: (input: GitFileDiffInput) => Promise<GitFileDiffResult>

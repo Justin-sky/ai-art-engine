@@ -8,6 +8,7 @@ export interface RunActivity {
   tools: Tool[]
   state: 'running' | NonNullable<Run['outcome']>
   elapsedMs?: number
+  startedAt?: number
 }
 
 /** 保留原数组下标，复制、重发、回退与分叉仍针对原始消息。 */
@@ -125,6 +126,7 @@ export function chatRows(list: ChatMsg[], running: boolean): ChatRow[] {
       ? 'running'
       : (run?.outcome ?? (failed ? 'error' : run && answer < 0 ? 'stopped' : 'success'))
     const activity: RunActivity = { kind: 'activity', state, elapsedMs: run?.elapsedMs, tools }
+    if (live && run) activity.startedAt = run.startedAt
     let shown = false
     for (let i = start; i < end; i++) {
       const msg = list[i]

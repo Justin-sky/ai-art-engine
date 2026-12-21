@@ -7,7 +7,6 @@ import {
   pickChatImageSrc
 } from '../features/media/animatedImagePlayback'
 import { resolveAssetFileUrl, resolveAssetPreviewUrl } from '../features/media/assetUrlCache'
-import { openFullImagePreview } from '../features/media/openFullImagePreview'
 import {
   chatPreviewAssetType,
   chatPreviewKind,
@@ -19,6 +18,7 @@ import { useStudioI18n } from '../composables/useStudioI18n'
 import { useProjectStore } from '../stores/project'
 
 const props = defineProps<{ relativePath: string }>()
+const emit = defineEmits<{ preview: [path: string] }>()
 const project = useProjectStore()
 
 const { assetTypeLabel, locale } = useStudioI18n()
@@ -163,14 +163,6 @@ onBeforeUnmount(() => {
   stopObservingView = null
   releaseHtmlDoc()
 })
-
-/** 图片点击：复用资产全图预览弹窗 */
-async function onImageClick(): Promise<void> {
-  await openFullImagePreview({
-    relativePath: props.relativePath,
-    title: props.relativePath
-  })
-}
 </script>
 
 <template>
@@ -187,7 +179,7 @@ async function onImageClick(): Promise<void> {
         class="chat-asset-media"
         :src="imageSrc"
         alt=""
-        @click="onImageClick"
+        @click="emit('preview', props.relativePath)"
       />
       <span v-else-if="resolved" class="chat-asset-file">{{ props.relativePath }}</span>
     </template>

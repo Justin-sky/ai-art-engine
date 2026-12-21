@@ -1,0 +1,234 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, parse } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chatFileSpans } from '@shared/chatFileReferences'
+import { createPreviewSource, createPreviewTabs } from '@renderer/features/chat/previewTabs'
+import { openHarnessFile } from '../src/main/agent/piHarnessService'
+import { handleStudioMediaRequest } from '../src/main/studioMediaProtocol'
+import type { OpenHarnessFileInput } from '../src/shared/ipc'
+
+const desktop = vi.hoisted(() => ({ project: '', reveal: vi.fn(), open: vi.fn() }))
+vi.mock('electron', () => ({
+  app: { on: vi.fn(), getPath: () => tmpdir() },
+  shell: { showItemInFolder: desktop.reveal, openPath: desktop.open },
+  nativeImage: undefined
+}))
+vi.mock('../src/main/services/projectService', () => ({
+  projectService: {
+    isOpen: () => Boolean(desktop.project),
+    getRoot: () => desktop.project,
+    listAssets: () => [{ type: 'model', relativePath: 'registered.glb' }],
+    getOpenProjectState: () => (desktop.project ? { rootPath: desktop.project } : null)
+  }
+}))
+vi.mock('../src/main/broadcast', () => ({}))
+vi.mock('../src/main/services/mcpServerService', () => ({
+  setMcpToolSettledHook: vi.fn(),
+  setCanvasTaskSettledHook: vi.fn(),
+  setHarnessScheduleHandlers: vi.fn()
+}))
+vi.mock('../src/main/services/claudeSkillRuntime', () => ({}))
+vi.mock('../src/main/services/githubSkillInstaller', () => ({}))
+vi.mock('../src/main/services/webArticleExtractService', () => ({}))
+vi.mock('../src/main/services/webSearchService', () => ({}))
+vi.mock('../src/main/services/settingsService', () => ({}))
+
+let root: string
+let workspace: string
+let outside: string
+
+function preview(path: string, options?: OpenHarnessFileInput) {
+  return openHarnessFile({ path, workspace, ...options, mode: 'preview' })
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'pi-preview-'))
+  workspace = join(root, 'chat')
+  outside = join(root, 'chat-other')
+  desktop.project = join(root, 'studio')
+  for (const dir of [workspace, outside, desktop.project]) mkdirSync(dir)
+  writeFileSync(join(workspace, 'note.md'), '# chat')
+  writeFileSync(join(desktop.project, 'note.md'), '# studio')
+  writeFileSync(join(outside, 'note.md'), '# outside')
+})
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+  vi.clearAllMocks()
+})
+
+describe('read-only chat file previews', () => {
+  it('opens a unique short filename or directory suffix in the active Unity workspace', async () => {
+    const module = join(workspace, 'Assets', 'Scripts', 'FSCore', 'SnowAirDefense')
+    const editor = join(module, 'Editor')
+    const runtime = join(module, 'Runtime')
+    mkdirSync(editor, { recursive: true })
+    mkdirSync(runtime)
+    const file = 'SnowAirDefenseStageDataEditor.cs'
+    const source = Array.from({ length: 80 }, (_, i) => '// Line ' + (i + 1)).join('\n')
+    writeFileSync(join(editor, file), source)
+    writeFileSync(join(runtime, 'SnowWaveTables.cs'), source)
+    writeFileSync(join(desktop.project, file), 'other project')
+    mkdirSync(join(workspace, 'Library'))
+    writeFileSync(join(workspace, 'Library', file), 'generated copy')
+
+    const pane = createPreviewTabs(({ path, workspace }) => preview(path, { workspace }))
+    const references = chatFileSpans(file + ':24, SnowWaveTables.cs:73')
+    expect(references).toHaveLength(2)
+    for (const [index, { path, range }] of references.entries()) {
+      await pane.openFile({ path, range, workspace })
+      const tab = pane.active.value!
+      expect(tab.file.path).toBe(realpathSync.native(join(index ? runtime : editor, path)))
+      if (tab.content.kind !== 'text' || !tab.file.range) throw new Error('Missing source preview')
+      const view = createPreviewSource(tab.content.text, tab.file.range)!
+      const { rows } = view.visibleLines(view.targetTop(360), 360)
+      const number = index ? 73 : 24
+      expect(rows.filter((row) => row.highlighted)).toEqual([
+        { number, text: '// Line ' + number, highlighted: true }
+      ])
+    }
+    expect((await preview('Runtime/SnowWaveTables.cs')).content?.split('\n')[72]).toBe('// Line 73')
+    expect((await preview('time/SnowWaveTables.cs')).ok).toBe(false)
+    expect((await preview('Wrong/SnowWaveTables.cs')).ok).toBe(false)
+    expect((await preview(join(workspace, file))).ok).toBe(false)
+    expect((await preview('../chat/' + file)).ok).toBe(false)
+    expect((await openHarnessFile({ workspace, path: file, mode: 'read' })).ok).toBe(false)
+    expect(desktop.open).not.toHaveBeenCalled()
+    expect(desktop.reveal).not.toHaveBeenCalled()
+  })
+
+  it('lists ambiguous paths without guessing, and always prefers an exact path', async () => {
+    for (const folder of ['B', 'A']) {
+      mkdirSync(join(workspace, folder))
+      writeFileSync(join(workspace, folder, 'Same.cs'), folder)
+    }
+    const result = await preview('Same.cs')
+    expect(result).toMatchObject({ ok: false, matches: ['A/Same.cs', 'B/Same.cs'] })
+    expect(result.content).toBeUndefined()
+    expect((await preview(result.matches![1]!)).content).toBe('B')
+    writeFileSync(join(workspace, 'Same.cs'), 'root')
+    expect((await preview('Same.cs')).content).toBe('root')
+  })
+
+  it('does not find short names through junctions, other roots or unrelated projects', async () => {
+    writeFileSync(join(outside, 'Outside.cs'), 'outside')
+    writeFileSync(join(desktop.project, 'Other.cs'), 'other')
+    symlinkSync(outside, join(workspace, 'escape'), 'junction')
+    for (const name of ['Outside.cs', 'Other.cs', '../Outside.cs']) {
+      const result = await preview(name, { extraWorkspaces: [outside] })
+      expect(result).toEqual({ ok: false, error: expect.any(String) })
+    }
+  })
+
+  it('resolves relative paths in the active workspace, independently of the Studio project', async () => {
+    const result = await preview('note.md', { writeContent: 'other', revealInFolder: true })
+    expect(result).toMatchObject({
+      ok: true,
+      fileName: 'note.md',
+      ext: '.md',
+      kind: 'markdown',
+      content: '# chat',
+      sizeBytes: 6
+    })
+    expect(result.mediaUrl).toBeUndefined()
+    expect(readFileSync(join(workspace, 'note.md'), 'utf8')).toBe('# chat')
+    writeFileSync(join(workspace, 'guide.markdown'), '# guide')
+    expect((await preview('guide.markdown')).kind).toBe('markdown')
+    expect(desktop.reveal).not.toHaveBeenCalled()
+    expect(desktop.open).not.toHaveBeenCalled()
+    expect((await preview('note.md', { workspace: undefined })).content).toBe('# studio')
+    expect((await preview(join(desktop.project, 'note.md'))).content).toBe('# studio')
+  })
+
+  it('does not allow extra roots, sibling prefixes, drive roots, missing files or implicit fallback', async () => {
+    const other = join(outside, 'note.md')
+    const options = { extraWorkspaces: [outside] }
+    for (const path of [other, '../chat-other/note.md', 'missing.md', '.', '', 'file://' + other]) {
+      expect(await preview(path, options)).toEqual({ ok: false, error: expect.any(String) })
+    }
+    expect((await preview(other, { workspace: parse(other).root })).ok).toBe(false)
+    desktop.project = ''
+    expect((await preview(other, { workspace: '' })).ok).toBe(false)
+    expect((await preview('note.md', { workspace: '.' })).ok).toBe(false)
+    // The existing workspace viewer still accepts an explicitly provided additional workspace.
+    expect(
+      (await openHarnessFile({ path: other, workspace, ...options, mode: 'read' })).content
+    ).toBe('# outside')
+  })
+
+  it('rejects junctions leaving the root and supports a workspace opened via a link', async () => {
+    symlinkSync(outside, join(workspace, 'escape'), 'junction')
+    expect((await preview('escape/note.md')).ok).toBe(false)
+    const alias = join(root, 'alias')
+    symlinkSync(workspace, alias, 'junction')
+    expect(await preview('note.md', { workspace: alias })).toMatchObject({
+      absPath: realpathSync.native(join(workspace, 'note.md')),
+      content: '# chat'
+    })
+  })
+
+  it('returns only source for HTML and rejects large or binary text and unsupported formats', async () => {
+    const html = '<main>hello</main>'
+    writeFileSync(join(workspace, 'example.html'), html)
+    const result = await preview('example.html')
+    expect(result).toMatchObject({ ok: true, kind: 'html', content: html })
+    expect(result.mediaUrl).toBeUndefined()
+    writeFileSync(join(workspace, 'app.exe'), 'binary')
+    writeFileSync(join(workspace, 'binary.txt'), Buffer.from([0, 1]))
+    writeFileSync(join(workspace, 'large.txt'), Buffer.alloc(4 * 1024 * 1024 + 1, 65))
+    for (const path of ['app.exe', 'binary.txt', 'large.txt']) {
+      expect(await preview(path)).toEqual({ ok: false, error: expect.any(String) })
+    }
+  })
+
+  it.each([
+    ['photo.png', 'image'],
+    ['clip.mp4', 'video'],
+    ['clip.m4v', 'video'],
+    ['voice.wav', 'audio']
+  ])('streams media ranges for %s without decoding filenames twice', async (name, kind) => {
+    const path = '%2e%2e%2f' + name
+    writeFileSync(join(workspace, path), 'media')
+    const result = await preview(path)
+    expect(result).toMatchObject({ ok: true, kind, sizeBytes: 5 })
+    expect(result.content).toBeUndefined()
+    const request = new Request(result.mediaUrl!, { headers: { Range: 'bytes=0-2' } })
+    const response = handleStudioMediaRequest(request)
+    expect(response.status).toBe(206)
+    expect(await response.text()).toBe('med')
+  })
+
+  it('only returns metadata for a registered model within the open Studio project', async () => {
+    const model = join(desktop.project, 'registered.glb')
+    const unknown = join(desktop.project, 'unknown.glb')
+    const external = join(workspace, 'registered.glb')
+    for (const path of [model, unknown, external]) writeFileSync(path, 'binary')
+    const result = await preview(model)
+    expect(result).toMatchObject({ ok: true, kind: 'binary', fileName: 'registered.glb' })
+    expect(result.content).toBeUndefined()
+    expect(result.mediaUrl).toBeUndefined()
+    expect((await preview(unknown)).ok).toBe(false)
+    expect((await preview(external)).ok).toBe(false)
+  })
+
+  it('rejects a media path redirected after opening the preview', async () => {
+    const folder = join(workspace, 'media')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'photo.png'), 'safe')
+    writeFileSync(join(outside, 'photo.png'), 'other')
+    const result = await preview('media/photo.png')
+    renameSync(folder, join(workspace, 'original'))
+    symlinkSync(outside, folder, 'junction')
+    expect(handleStudioMediaRequest(new Request(result.mediaUrl!)).status).toBe(404)
+  })
+})

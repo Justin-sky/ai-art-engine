@@ -15,6 +15,8 @@ const copied = ref(false)
 const info = computed(() => describeToolCall(props.tool))
 const name = computed(() => stripMcpToolPrefix(props.tool.name))
 const action = computed(() => {
+  if (props.tool.id?.startsWith('rsi:') && ['edit', 'write'].includes(name.value))
+    return t('studio.chat.rsi.candidateEdit')
   if (info.value.target && ['read', 'write', 'edit', 'search', 'bash'].includes(name.value)) {
     return t(`studio.chat.toolAction.${name.value}`)
   }

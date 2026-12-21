@@ -2,13 +2,14 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { PiThinkingLevel } from '@shared/piThinking'
 import type { ChatModelChoice } from '../features/chat/modelThinking'
+import type { ExecutionMode } from '../features/chat/rsi'
 import { useStudioI18n } from '../composables/useStudioI18n'
 
 const props = defineProps<{
   options: ChatModelChoice[]
   current?: ChatModelChoice
   level: PiThinkingLevel
-  persistent: boolean
+  execution: ExecutionMode
   canPersist: boolean
   disabled: boolean
 }>()
@@ -17,13 +18,15 @@ const emit = defineEmits<{
   refresh: []
   select: [key: string]
   effort: [level: PiThinkingLevel]
-  persistent: [enabled: boolean]
+  execution: [mode: ExecutionMode]
+  library: []
 }>()
 const { t } = useStudioI18n()
 const trigger = ref<HTMLButtonElement>()
 const menu = ref<HTMLElement>()
 const adjustable = computed(() => (props.current?.levels.length ?? 0) > 1)
-const persistentOn = computed(() => props.canPersist && props.persistent)
+const executions: ExecutionMode[] = ['normal', 'persistent', 'rsi']
+const selected = computed(() => (props.canPersist ? props.execution : 'normal'))
 const hintId = useId()
 const label = (level: PiThinkingLevel) => t('studio.chat.thinkingLevels.' + level)
 const title = computed(() => {
@@ -33,7 +36,8 @@ const title = computed(() => {
     model.providerLabel,
     model.label,
     adjustable.value && t('studio.chat.thinkingLevel') + ' ' + label(props.level),
-    persistentOn.value && t('studio.chat.persistentMode')
+    selected.value === 'persistent' && t('studio.chat.persistentMode'),
+    selected.value === 'rsi' && t('studio.chat.rsi.title')
   ]
     .filter(Boolean)
     .join(' · ')
@@ -50,6 +54,14 @@ function chooseLevel(level: PiThinkingLevel): void {
   emit('effort', level)
   close()
 }
+function selectExecution(mode: ExecutionMode): void {
+  if (mode === 'rsi') close()
+  emit('execution', mode)
+}
+function showLibrary(): void {
+  close()
+  emit('library')
+}
 async function focusSelection(): Promise<void> {
   open.value = true
   await nextTick()
@@ -58,11 +70,13 @@ async function focusSelection(): Promise<void> {
 function moveFocus(event: KeyboardEvent): void {
   if (!(event.target instanceof HTMLButtonElement)) return
   const model = event.target.classList.contains('model-item')
-  if (!model && !event.target.closest('.levels')) return
+  if (!model && !event.target.closest('.effort .levels')) return
   const previous = event.key === (model ? 'ArrowUp' : 'ArrowLeft')
   if (!previous && event.key !== (model ? 'ArrowDown' : 'ArrowRight')) return
   const items = Array.from(
-    menu.value?.querySelectorAll<HTMLButtonElement>(model ? '.model-item' : '.levels button') ?? []
+    menu.value?.querySelectorAll<HTMLButtonElement>(
+      model ? '.model-item' : '.effort .levels button'
+    ) ?? []
   )
   if (!items.length) return
   event.preventDefault()
@@ -96,8 +110,9 @@ watch(open, async (visible) => {
     @keydown.down.prevent="focusSelection"
     @keydown.esc="open && close()"
   >
+    <span v-if="selected === 'rsi'" class="rsi-indicator">RSI</span>
     <svg
-      v-if="persistentOn"
+      v-else-if="selected === 'persistent'"
       class="persistent-indicator"
       viewBox="0 0 20 16"
       fill="none"
@@ -176,21 +191,51 @@ watch(open, async (visible) => {
       </div>
     </div>
     <div v-else class="caption effort">{{ t('studio.chat.thinkingUnavailable') }}</div>
-    <div class="persistent">
-      <button
-        class="persistent-switch"
-        type="button"
-        role="switch"
-        :aria-checked="persistentOn"
-        :aria-describedby="hintId"
-        :disabled="!canPersist"
-        @click.stop="emit('persistent', !persistent)"
-      >
-        {{ t('studio.chat.persistentMode') }}
-        <span class="switch-track" aria-hidden="true" />
-      </button>
+    <div class="persistent" v-if="canPersist">
+      <div class="execution-head">
+        <span>{{ t('studio.chat.rsi.execution') }}</span>
+        <button type="button" class="library-link" @click.stop="showLibrary">
+          {{ t('studio.chat.rsi.library') }}
+        </button>
+      </div>
+      <div class="levels execution" role="group" :aria-label="t('studio.chat.rsi.execution')">
+        <button
+          v-for="option in executions"
+          :key="option"
+          type="button"
+          :data-execution="option"
+          :aria-pressed="selected === option"
+          :aria-describedby="hintId"
+          :title="option === 'rsi' ? t('studio.chat.rsi.title') : undefined"
+          @click.stop="selectExecution(option)"
+        >
+          {{ t('studio.chat.rsi.' + option) }}
+          <svg
+            v-if="option === 'rsi'"
+            width="12"
+            height="12"
+            viewBox="0 0 16 16"
+            stroke="currentColor"
+            fill="none"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M2 4h3m3 0h6M2 12h6m3 0h3" />
+            <circle cx="6.5" cy="4" r="1.5" />
+            <circle cx="9.5" cy="12" r="1.5" />
+          </svg>
+        </button>
+      </div>
       <div :id="hintId" class="persistent-hint">
-        {{ t(canPersist ? 'studio.chat.persistentHint' : 'studio.chat.persistentCraftOnly') }}
+        {{
+          t(
+            selected === 'persistent'
+              ? 'studio.chat.persistentHint'
+              : selected === 'rsi'
+                ? 'studio.chat.rsi.hint'
+                : 'studio.chat.rsi.normalHint'
+          )
+        }}
       </div>
     </div>
   </div>
@@ -244,6 +289,12 @@ button:disabled {
   flex: none;
   color: var(--accent-fg);
 }
+.rsi-indicator {
+  flex: none;
+  color: var(--accent-fg);
+  font-size: 10px;
+  font-weight: 700;
+}
 .effort-value {
   flex: none;
   max-width: 44%;
@@ -256,7 +307,7 @@ button:disabled {
   padding-left: 6px;
 }
 @container model-button (max-width: 128px) {
-  .persistent-indicator ~ .effort-value {
+  :is(.persistent-indicator, .rsi-indicator) ~ .effort-value {
     display: none;
   }
 }
@@ -346,45 +397,28 @@ button:disabled {
   background: var(--accent-18);
   border-color: var(--accent-45);
 }
-.persistent-switch {
-  width: 100%;
+.execution-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   justify-content: space-between;
-  padding: 5px 8px;
-  font-weight: 500;
+  padding: 0 5px 5px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.library-link {
+  color: var(--accent-fg);
+  font-size: 11px;
+  padding: 3px;
+}
+.execution button {
+  gap: 3px;
+  padding-inline: 4px;
 }
 .persistent-hint {
   padding: 0 8px 5px;
   line-height: 1.45;
   font-size: 11px;
   color: var(--text-muted);
-}
-.switch-track {
-  flex: none;
-  width: 28px;
-  height: 16px;
-  padding: 2px;
-  box-sizing: border-box;
-  border-radius: 10px;
-  background: var(--wash-35);
-}
-.switch-track::before {
-  content: '';
-  display: block;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--on-accent);
-  box-shadow: 0 1px 2px var(--shadow);
-}
-[aria-checked='true'] .switch-track {
-  background: var(--accent);
-}
-[aria-checked='true'] .switch-track::before {
-  transform: translateX(12px);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .switch-track::before {
-    transition: transform 130ms ease-out;
-  }
 }
 </style>

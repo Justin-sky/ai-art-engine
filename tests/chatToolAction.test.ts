@@ -6,6 +6,22 @@ function tool(name: string, args: Record<string, unknown>) {
 }
 
 describe('describeToolAction', () => {
+  it('marks the last finished operation and distinguishes unapproved candidate edits', () => {
+    const read = { ...tool('read', { path: 'src/demo.ts' }), state: 'done' as const }
+    expect(describeToolAction(read, false).label).toBe('已读取 demo.ts')
+    expect(describeToolAction(read, true).label).toBe('Read demo.ts')
+    expect(describeToolAction({ ...read, state: 'error' }, false).label).toBe('操作失败 demo.ts')
+    const edit = { ...read, name: 'edit' }
+    expect(describeToolAction(edit, false).label).toBe('已修改 demo.ts')
+    const staged = { ...edit, id: 'rsi:test' }
+    expect(describeToolAction(staged, false).label).toBe('已暂存候选修改 demo.ts')
+    expect(describeToolAction({ ...staged, state: 'start' }, false).label).toBe(
+      '正在修改候选文件 demo.ts'
+    )
+    expect(describeToolAction({ ...staged, name: 'write' }, true).label).toBe(
+      'Staged candidate change demo.ts'
+    )
+  })
   it('uses the basename in the label and the full Windows path in the title', () => {
     const path = 'C:\\Source\\RemoteService.cs'
     const read = tool('read', { path, offset: 120 })

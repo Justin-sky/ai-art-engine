@@ -193,7 +193,12 @@
         floating-group-bounds="boundedWithinViewport"
         @ready="onReady"
       />
-      <StudioSideToolBar v-show="!isAnyFullscreen" :dock-api="dockApi" />
+      <StudioSideToolBar
+        v-show="!isAnyFullscreen"
+        :chat-open="chatPanelVisible"
+        @toggle-chat="toggleChatPanel"
+        @toggle-side="toggleSidePanel"
+      />
     </div>
     <SaveAssetDialog
       :open="saveDialogOpen"
@@ -256,9 +261,11 @@ import { useEditorPanelOpener } from '../editor/workbench/useEditorPanelOpener'
 import { isEditorPanelGraphRunning } from '../editor/workbench/canCloseEditorPanel'
 import { parseEditorPanelId } from '../editor/workbench/editorPanelIcon'
 import {
+  CHAT_PANEL_MIN_WIDTH,
   clearDockDropArtifacts,
   clearSidePanelDropTargetOverlays,
   configureSidePanelStackDropTargets,
+  defaultDockChatWidth,
   handleSidePanelLayoutMaybeStacked,
   handleSidePanelMoved,
   hasDockDropOverlayArtifacts,
@@ -275,6 +282,7 @@ import {
   sidePanelInitialWidth,
   syncSidePanelCollapseState,
   toggleSidePanelCollapsed,
+  withChatPanelMinimum,
   type SidePanelId
 } from '../editor/workbench/sidePanelCollapse'
 import { promptAlert } from '../composables/useStudioPrompt'
@@ -295,7 +303,6 @@ const PANEL_IDS = ['workspace', 'assets', 'inspector'] as const
 const CENTER_PANEL_ID = 'workspace'
 const WORKSPACE_TOOLS_PANEL_ID = 'workspace-tools'
 const CHAT_PANEL_ID = 'chat'
-const CHAT_PANEL_MIN_WIDTH = 240
 const dockTheme = computed(() => (themePreference.value === 'light' ? themeLight : themeDark))
 const LOCKED_PANEL_IDS = new Set([CENTER_PANEL_ID, WORKSPACE_TOOLS_PANEL_ID])
 /**
@@ -305,7 +312,6 @@ const LOCKED_PANEL_IDS = new Set([CENTER_PANEL_ID, WORKSPACE_TOOLS_PANEL_ID])
 const DEFAULT_LAYOUT_RATIO = {
   assets: 0.17,
   inspector: 0.18,
-  chat: 0.21,
   minSide: 220,
   maxSide: 420
 } as const
@@ -588,10 +594,16 @@ function defaultSideWidths(totalWidth = readDockWidth()): {
   inspector: number
   chat: number
 } {
+  const assets = clampRange(totalWidth * DEFAULT_LAYOUT_RATIO.assets, 220, 320)
+  const inspector = clampRange(totalWidth * DEFAULT_LAYOUT_RATIO.inspector, 240, 340)
   return {
-    assets: clampRange(totalWidth * DEFAULT_LAYOUT_RATIO.assets, 220, 320),
-    inspector: clampRange(totalWidth * DEFAULT_LAYOUT_RATIO.inspector, 240, 340),
-    chat: clampRange(totalWidth * DEFAULT_LAYOUT_RATIO.chat, CHAT_PANEL_MIN_WIDTH, 420)
+    assets,
+    inspector,
+    chat: defaultDockChatWidth(
+      totalWidth,
+      sidePanelCollapsed.assets ? 0 : assets,
+      sidePanelCollapsed.inspector ? 0 : inspector
+    )
   }
 }
 
@@ -816,6 +828,8 @@ function persistLayout(api: DockviewApi): void {
   if (layoutMutating || isAnyFullscreen.value || api.hasMaximizedGroup()) return
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
+    if (dockApi.value !== api || layoutMutating || isAnyFullscreen.value || api.hasMaximizedGroup())
+      return
     try {
       const data = api.toJSON() as unknown
       if (!isDockLayoutData(data)) return
@@ -861,7 +875,9 @@ function tryRestoreLayout(api: DockviewApi): boolean {
     const raw = JSON.stringify(healed)
     if (!isStoredLayoutCompatible(raw)) continue
     try {
-      api.fromJSON(healed as unknown as Parameters<DockviewApi['fromJSON']>[0])
+      api.fromJSON(
+        withChatPanelMinimum(healed as unknown as Parameters<DockviewApi['fromJSON']>[0])
+      )
       removeDocumentEditorPanels(api)
       ensureCorePanels(api)
       applyCorePanelTitles(api)
@@ -1113,6 +1129,18 @@ function relayoutDockToContainer(api: DockviewApi): void {
   }
 }
 
+let dockedChat:
+  { panel: IDockviewPanel; chat: number; assets?: number; inspector?: number } | undefined
+
+function restoreDockColumns(api: DockviewApi): void {
+  if (isAnyFullscreen.value || api.hasMaximizedGroup() || dockApi.value !== api) return
+  if (dockedChat && api.getPanel(CHAT_PANEL_ID) === dockedChat.panel) {
+    rebalanceHorizontalColumns(api, dockedChat)
+  }
+  dockedChat = undefined
+  applySidePanelCollapseSync(api)
+}
+
 watch(isWorkspaceFullscreen, (fs) => {
   const api = dockApi.value
   if (!api) return
@@ -1141,9 +1169,7 @@ watch(isWorkspaceFullscreen, (fs) => {
   }
   requestAnimationFrame(() => {
     relayoutDockToContainer(api)
-    if (!fs && !isChatFullscreen.value && dockApi.value === api) {
-      applySidePanelCollapseSync(api)
-    }
+    if (!fs) restoreDockColumns(api)
   })
 })
 
@@ -1184,6 +1210,15 @@ watch(isChatFullscreen, (fs) => {
       }
     }
     if (!api.hasMaximizedGroup()) {
+      // Capture the docked widths before hiding the tool rails changes the container size.
+      if (chatPanel.api.width >= CHAT_PANEL_MIN_WIDTH && chatPanel.group.panels.length === 1) {
+        dockedChat = {
+          panel: chatPanel,
+          chat: chatPanel.api.width,
+          assets: api.getPanel('assets')?.api.width,
+          inspector: api.getPanel('inspector')?.api.width
+        }
+      }
       try {
         api.maximizeGroup(chatPanel)
       } catch (err) {
@@ -1200,10 +1235,9 @@ watch(isChatFullscreen, (fs) => {
     }
   }
   requestAnimationFrame(() => {
+    if (fs !== isChatFullscreen.value || dockApi.value !== api) return
     relayoutDockToContainer(api)
-    if (!fs && !isWorkspaceFullscreen.value && dockApi.value === api) {
-      applySidePanelCollapseSync(api)
-    }
+    if (!fs) restoreDockColumns(api)
   })
 })
 
@@ -1355,6 +1389,7 @@ function getTabContextMenuItems(params: GetTabContextMenuItemsParams) {
 }
 
 function cleanupDockInstance(): void {
+  dockedChat = undefined
   registerSidePanelDockApi(null)
   if (saveTimer) {
     clearTimeout(saveTimer)

@@ -19,27 +19,12 @@ import {
   truncateShellOutput
 } from './piShellOutput'
 import { resolveWindowsPowerShell, WINDOWS_SHELL_SCRIPT } from './piWindowsShell'
+import { IGNORED_SEARCH_DIRS } from './piWorkspaceFiles'
 
 const MAX_READ_LINES = 2000
 const DEFAULT_READ_LINES = 500
 const MAX_READ_BYTES = 140 * 1024
 const MAX_BASH_OUTPUT_CHARS = 64_000
-
-const IGNORED_SEARCH_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'out',
-  'dist',
-  '.next',
-  '.nuxt',
-  '__pycache__',
-  '.venv',
-  'venv',
-  'Library',
-  'Temp',
-  'Obj',
-  'Logs'
-])
 
 const BINARY_EXTENSIONS = new Set([
   '.png',

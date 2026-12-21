@@ -144,7 +144,7 @@ export function inferChatModelReasoning(
 
 function positiveFiniteInt(value: unknown): number | null {
   const num = typeof value === 'number' ? value : Number.NaN
-  return Number.isFinite(num) && num >= 4_096 ? Math.round(num) : null
+  return Number.isSafeInteger(num) && num > 0 ? num : null
 }
 
 /** 已知窗口与聊天面板共用。未知模型的预算仅供 Pi 运行时使用。 */
@@ -177,7 +177,8 @@ export function resolveChatModelMaxTokens(
     positiveFiniteInt(capabilities?.max_completion_tokens) ??
     positiveFiniteInt(capabilities?.max_output_tokens)
   if (fromCatalog) {
-    return Math.min(halfWindow, Math.min(65_536, Math.max(8_192, fromCatalog)))
+    // An advertised output limit is a ceiling, including on small local models.
+    return Math.min(halfWindow, 65_536, fromCatalog)
   }
 
   const raw = modelId.trim().toLowerCase()

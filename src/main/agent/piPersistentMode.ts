@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { defErrSimple, formatBi } from '@shared/errors/appError'
 import type { HarnessGoalView, HarnessRunInput } from '@shared/ipc'
+import { validRsiExtension } from '@shared/rsi'
 
 type ResumeOptions = NonNullable<HarnessGoalView['resumeOptions']>
 type ResumeResult =
@@ -35,6 +37,7 @@ function excerpt(text: string, limit: number): string {
 function resumeOptions(input: ResumeOptions, workspace: string): ResumeOptions {
   return {
     workspace,
+    ...(input.rsi ? { rsi: structuredClone(input.rsi) } : {}),
     sandboxMode:
       input.sandboxMode === 'danger-full-access' ? 'danger-full-access' : 'workspace-write',
     ...(input.providerId?.trim() ? { providerId: input.providerId.trim() } : {}),
@@ -51,10 +54,11 @@ export function makePersistentGoal(
   return {
     id: randomUUID(),
     persistent: true,
-    objective: excerpt(objective, MAX_OBJECTIVE_CHARS),
+    objective: input.rsi ? objective : excerpt(objective, MAX_OBJECTIVE_CHARS),
     phase: 'active',
     activation: 'armed',
     round: 1,
+    ...(input.rsi ? { maxRounds: input.rsi.maxRounds } : {}),
     resumeOptions: resumeOptions(input, workspace)
   }
 }
@@ -91,7 +95,34 @@ export function buildPersistentContinuationPrompt(goal: HarnessGoalView): string
   ].join('\n')
 }
 
-/** 从已保存的目标恢复同一轮执行。面板只提供当前权限、工作区及手动补充的用户回复。 */
+/** A budget pause needs explicit new totals. Ordinary resumes must never grant more budget. */
+export function validResumeBudget(
+  goal: HarnessGoalView | null | undefined,
+  input: HarnessRunInput
+): boolean {
+  const next = input.rsiBudget
+  const progress = goal?.rsi
+  if (next === undefined) return progress?.budget === undefined
+  const config = goal?.resumeOptions?.rsi
+  return Boolean(
+    goal?.persistent &&
+    goal.id &&
+    input.persistentGoalId === goal.id &&
+    goal.phase === 'paused' &&
+    goal.activation === 'paused' &&
+    input.persistentResume === 'manual' &&
+    input.persistentMode !== false &&
+    typeof input.task === 'string' &&
+    !input.task.trim() &&
+    progress?.budget &&
+    progress.stage !== 'done' &&
+    config &&
+    (input.rsi === undefined || isDeepStrictEqual(input.rsi, config)) &&
+    validRsiExtension(config, progress, next)
+  )
+}
+
+/** 从已保存的目标恢复同一轮执行。面板可提供当前权限、工作区、用户回复或明确追加的预算。 */
 export function resolvePersistentResume(
   goal: HarnessGoalView | null | undefined,
   input: HarnessRunInput,
@@ -107,6 +138,8 @@ export function resolvePersistentResume(
     typeof goal.objective !== 'string' ||
     !goal.objective.trim() ||
     input.persistentGoalId !== goal.id ||
+    (goal.resumeOptions?.rsi && !manual) ||
+    !validResumeBudget(goal, input) ||
     (!isActivePersistentGoal(goal) &&
       !(manual && (goal.phase === 'blocked' || goal.phase === 'paused')))
   ) {
@@ -153,6 +186,7 @@ export function resolvePersistentResume(
       persistentMode: true,
       persistentResume: input.persistentResume,
       persistentGoalId: goal.id,
+      ...(input.rsiBudget ? { rsiBudget: structuredClone(input.rsiBudget) } : {}),
       task: reply ? `${continuation}\n\n[User reply]\n${reply}` : continuation
     }
   }

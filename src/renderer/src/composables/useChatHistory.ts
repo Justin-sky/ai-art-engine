@@ -7,6 +7,7 @@
  */
 import { computed, ref } from 'vue'
 import type { GitChangeFile } from '@shared/git'
+import type { RsiConfig } from '@shared/rsi'
 import type { ContextSource } from '../features/chat/contextUsage'
 import type {
   HarnessGoalView,
@@ -172,6 +173,8 @@ export interface ChatSession {
   goal?: HarnessGoalView | null
   /** 仅为本会话的 Craft 任务启用，默认关闭，分叉或清空时不继承。 */
   persistentMode?: boolean
+  /** RSI is an explicit per-session opt-in. Older persistent sessions remain unchanged. */
+  rsi?: RsiConfig
   /** 是否在左侧栏中置顶该会话 */
   pinned?: boolean
 }

@@ -1,23 +1,69 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import type { RsiProgress } from '@shared/rsi'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { runDuration, type RunActivity } from '../features/chat/runActivity'
 import { useLiveTool, type ToolPreview } from '../features/chat/liveTool'
 import { describeToolAction } from '../features/chat/toolAction'
 import ChatRunLog from './ChatRunLog.vue'
 
-const props = defineProps<{ activity: RunActivity; waiting: boolean; preview?: ToolPreview }>()
+const props = defineProps<{
+  activity: RunActivity
+  waiting: boolean
+  preview?: ToolPreview
+  replyChars?: number
+  rsi?: RsiProgress
+  rsiChars?: number
+}>()
 const { t, locale } = useStudioI18n()
 const logOpen = ref(false)
 const live = computed(() => props.activity.state === 'running')
+const clock = ref('')
+watch(
+  () => live.value && props.activity.startedAt,
+  (start, _, onCleanup) => {
+    clock.value = ''
+    if (typeof start !== 'number' || !Number.isFinite(start)) return
+    const tick = () => {
+      const elapsed = runDuration(Date.now() - start)
+      clock.value = elapsed.minutes + ':' + elapsed.seconds
+    }
+    tick()
+    const timer = setInterval(tick, 1000)
+    onCleanup(() => clearInterval(timer))
+  },
+  { immediate: true }
+)
 const tool = useLiveTool(
   () => (live.value && !props.waiting ? props.activity.tools : []),
   () => props.preview
 )
 const action = computed(() => {
+  const en = /^en/i.test(locale.value)
   const current = tool.value
-  if (!current) return
-  return describeToolAction(current, /^en/i.test(locale.value), current === props.preview)
+  const labelOnly = (label: string) => ({ label, title: label })
+  if (current && (!('state' in current) || current.state === 'start'))
+    return describeToolAction(current, en, current === props.preview)
+  if (props.replyChars)
+    return labelOnly(t('studio.chat.runGenerating', { count: props.replyChars }))
+  const progress = props.rsi
+  if (progress?.retry)
+    return labelOnly(t('studio.chat.runRetry', { limit: progress.retry.maxTokens }))
+  if (progress && !(current && progress.stage === 'propose')) {
+    const round = progress.round
+      ? t('studio.chat.goalRound', { round: progress.round }) + ' · '
+      : ''
+    const output = props.rsiChars
+      ? ' · ' + t('studio.chat.runGenerated', { count: props.rsiChars })
+      : ''
+    return labelOnly(round + t('studio.chat.rsi.stages.' + progress.stage) + output)
+  }
+  // Between calls retain a truthful summary, even after the short live preview has expired.
+  const last = current ?? props.activity.tools.at(-1)
+  if (!last) return
+  const done = describeToolAction(last, en)
+  const tail = ' · ' + t('studio.chat.runProcessing')
+  return { label: done.label + tail, title: done.title + tail }
 })
 const summary = computed(() => {
   const { state, elapsedMs } = props.activity
@@ -40,6 +86,7 @@ const summary = computed(() => {
       </template>
       <span v-else class="summary">{{ summary }}</span>
     </div>
+    <span v-if="live && clock && !waiting" class="run-clock" aria-hidden="true">{{ clock }}</span>
     <span class="rule" aria-hidden="true" />
     <button
       v-if="activity.tools.length"
@@ -75,6 +122,11 @@ const summary = computed(() => {
   align-items: center;
   min-width: 0;
   gap: 8px;
+}
+.run-clock {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
 }
 .run-status {
   flex: 0 0 24px;

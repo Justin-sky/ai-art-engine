@@ -2,15 +2,23 @@
 import { computed } from 'vue'
 import type { HarnessGoalView } from '@shared/ipc'
 import { useStudioI18n } from '../composables/useStudioI18n'
+import { pausedRsiBudget, rsiCost } from '../features/chat/rsi'
 
 const props = defineProps<{ goal: HarnessGoalView; running: boolean }>()
 const emit = defineEmits<{
   control: [action: 'pause' | 'resume' | 'end' | 'complete']
+  details: []
   dismiss: []
 }>()
 const { t } = useStudioI18n()
 const mode = computed(() =>
-  t(props.goal.persistent ? 'studio.chat.persistentMode' : 'studio.chat.goalTitle')
+  t(
+    props.goal.rsi
+      ? 'studio.chat.rsi.title'
+      : props.goal.persistent
+        ? 'studio.chat.persistentMode'
+        : 'studio.chat.goalTitle'
+  )
 )
 const state = computed(() => {
   const { phase, activation } = props.goal
@@ -22,22 +30,32 @@ const state = computed(() => {
 })
 const finished = computed(() => state.value === 'Completed' || state.value === 'Ended')
 const resumable = computed(() => state.value !== 'Active' && !finished.value)
+const budget = computed(() => pausedRsiBudget(props.goal))
 const roundLabel = computed(() => {
   const goal = props.goal
-  const round = goal.round || goal.roundsStarted || goal.roundsSinceUser
+  const round = goal.rsi?.round ?? (goal.round || goal.roundsStarted || goal.roundsSinceUser)
   if (!round) return ''
-  const max = goal.maxRounds || goal.maxGoalRounds
+  const max = goal.resumeOptions?.rsi?.maxRounds || goal.maxRounds || goal.maxGoalRounds
+  if (max === -1)
+    return t('studio.chat.goalRound', { round }) + ' · ' + t('studio.chat.rsi.unlimited')
   return max ? t('studio.chat.goalRoundMax', { round, max }) : t('studio.chat.goalRound', { round })
 })
 const objective = computed(() => props.goal.objective || props.goal.title)
 const reason = computed(() => {
   if (state.value !== 'Paused' && state.value !== 'Blocked') return ''
+  if (budget.value) return t('studio.chat.rsi.budgetReasons.' + budget.value.limit.kind)
   const goal = props.goal
   const message = goal.blockedReason?.message || goal.endedReason || goal.summary
   return message === objective.value ? '' : message
 })
 const toggleLabel = computed(() =>
-  t(resumable.value ? 'studio.chat.goalResume' : 'studio.chat.goalPause')
+  t(
+    budget.value
+      ? 'studio.chat.rsi.extendBudget'
+      : resumable.value
+        ? 'studio.chat.goalResume'
+        : 'studio.chat.goalPause'
+  )
 )
 const endLabel = computed(() =>
   t(props.goal.persistent ? 'studio.chat.goalEnd' : 'studio.chat.goalComplete')
@@ -55,9 +73,9 @@ const endLabel = computed(() =>
           <circle cx="8" cy="8" r="6" />
           <circle cx="8" cy="8" r="2.5" />
         </svg>
-        <span class="mode">{{ mode }}</span>
+        <span class="mode" :class="{ rsi: goal.rsi }">{{ goal.rsi ? 'RSI' : mode }}</span>
         <span>{{ t(`studio.chat.goalPhase${state}`) }}</span>
-        <span v-if="roundLabel" class="round">{{ roundLabel }}</span>
+        <span v-if="roundLabel" class="round" :title="roundLabel">{{ roundLabel }}</span>
       </div>
       <button
         v-if="finished"
@@ -71,7 +89,7 @@ const endLabel = computed(() =>
       <template v-else>
         <button
           type="button"
-          :class="{ resume: resumable }"
+          :class="{ resume: resumable, 'extend-budget': budget }"
           :title="toggleLabel"
           :aria-label="toggleLabel"
           @click="emit('control', resumable ? 'resume' : 'pause')"
@@ -96,6 +114,19 @@ const endLabel = computed(() =>
         </button>
       </template>
     </div>
+    <button
+      type="button"
+      v-if="goal.rsi"
+      class="rsi-summary"
+      @click="emit('details')"
+      :aria-label="t('studio.chat.rsi.progress')"
+    >
+      <span class="stage">{{ t('studio.chat.rsi.stages.' + goal.rsi.stage) }}</span>
+      <strong>{{ goal.rsi.score }}/100</strong>
+      <span class="tokens">{{ goal.rsi.tokens.toLocaleString() }} tokens</span>
+      <span v-if="goal.rsi.usd !== undefined">≈{{ rsiCost(goal.rsi.usd) }}</span>
+      <span class="details">{{ t('studio.chat.rsi.details') }} ›</span>
+    </button>
     <div v-if="objective" class="objective" :title="objective" dir="auto">{{ objective }}</div>
     <div
       v-if="state === 'Active' && goal.summary && goal.summary !== objective"
@@ -155,6 +186,25 @@ button {
 .mode {
   color: var(--text);
 }
+.rsi-summary {
+  width: 100%;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  padding: 0;
+}
+.rsi-summary .details {
+  margin-left: auto;
+  color: var(--accent-fg);
+}
+.rsi-summary .tokens {
+  color: var(--text-muted);
+}
+.rsi-summary .stage,
+.rsi-summary .tokens {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
 .round,
 .progress {
   color: var(--text-muted);
@@ -210,12 +260,15 @@ svg {
   stroke-linecap: round;
 }
 @container goal (max-width: 362px) {
-  .mode {
+  .mode:not(.rsi),
+  .rsi-summary .tokens {
     display: none;
   }
 }
 @container goal (max-width: 268px) {
-  button span {
+  .goal-row button:not(.extend-budget) span,
+  .goal-row:has(.extend-budget) .goal-status svg,
+  .goal-row .extend-budget svg {
     display: none;
   }
 }

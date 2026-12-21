@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync, type ReadStream } from 'fs'
+import { createReadStream, existsSync, realpathSync, statSync, type ReadStream } from 'fs'
 import { extname, resolve, sep } from 'path'
 import { Readable } from 'stream'
 
@@ -124,8 +124,16 @@ export function handleStudioMediaRequest(request: Request): Response {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS })
     }
-    const filePath = decodeURIComponent(url.searchParams.get('path') ?? '')
-    if (!filePath || !existsSync(filePath)) {
+    const preview = url.searchParams.get('preview') === '1'
+    const path = url.searchParams.get('path') ?? ''
+    // Preview URLs contain an already validated canonical path. Do not decode it twice
+    // or follow a replacement symlink on a later range request.
+    const filePath = preview ? path : decodeURIComponent(path)
+    if (
+      !filePath ||
+      !existsSync(filePath) ||
+      (preview && realpathSync.native(filePath) !== filePath)
+    ) {
       return new Response('Not Found', { status: 404, headers: CORS_HEADERS })
     }
 

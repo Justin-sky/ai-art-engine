@@ -1,8 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HarnessEvent, HarnessRunInput } from '../src/shared/ipc'
+import type { AskUserQuestion, HarnessEvent, HarnessRunInput } from '../src/shared/ipc'
+import { defaultRsiConfig } from '../src/shared/rsi'
 import { loadPiSession, savePiSession } from '../src/main/agent/piSessionStore'
 import { stringifyPiToolStartArgs } from '../src/main/agent/piToolPreview'
 
@@ -10,6 +11,7 @@ import { stringifyPiToolStartArgs } from '../src/main/agent/piToolPreview'
 const desktop = vi.hoisted(() => ({
   home: '',
   events: [] as HarnessEvent[],
+  questions: [] as AskUserQuestion[],
   quit: () => {}
 }))
 vi.mock('electron', () => ({
@@ -22,7 +24,10 @@ vi.mock('electron', () => ({
   nativeImage: undefined
 }))
 vi.mock('../src/main/broadcast', () => ({
-  broadcastToAllWindows: (_channel: string, event: HarnessEvent) => desktop.events.push(event)
+  broadcastToAllWindows: (_channel: string, event: HarnessEvent | AskUserQuestion) => {
+    if ('question' in event) desktop.questions.push(event)
+    else desktop.events.push(event)
+  }
 }))
 vi.mock('../src/main/services/dshPaths', () => ({
   dshHome: () => desktop.home,
@@ -117,6 +122,7 @@ function waitForIdle() {
 beforeEach(async () => {
   desktop.home = mkdtempSync(join(tmpdir(), 'pi-harness-'))
   desktop.events.length = 0
+  desktop.questions.length = 0
   request.mockReset().mockResolvedValueOnce(goalCall('update', '已核对目录'))
   vi.stubGlobal('fetch', request)
   vi.resetModules()
@@ -236,14 +242,14 @@ describe('Pi 文件工具预览', () => {
   })
 })
 
-describe('Pi 最终回复与事件顺序', () => {
-  function reply(content: string, finish_reason = 'stop') {
-    const choices = [{ delta: { content }, finish_reason }]
-    return new Response(`data: ${JSON.stringify({ choices })}\n\ndata: [DONE]\n\n`, {
-      headers: { 'Content-Type': 'text/event-stream' }
-    })
-  }
+function reply(content: string, finish_reason = 'stop', usage?: object) {
+  const choices = [{ delta: { content }, finish_reason }]
+  return new Response(`data: ${JSON.stringify({ choices, usage })}\n\ndata: [DONE]\n\n`, {
+    headers: { 'Content-Type': 'text/event-stream' }
+  })
+}
 
+describe('Pi 最终回复与事件顺序', () => {
   function expectFinal(text: string) {
     const terminal = desktop.events.filter((e) => e.type === 'final' || e.type === 'done')
     expect(terminal).toMatchObject([
@@ -427,6 +433,479 @@ describe('Pi 会话上下文事件', () => {
       }
     ])
   })
+})
+
+describe('Pi RSI 独立执行', () => {
+  const config = { ...defaultRsiConfig(), learn: false, evolve: false }
+  const workspace = () => join(desktop.home, 'project')
+  const saved = () => loadPiSession(desktop.home, sessionId)
+  const checkpoint = (id: string) => join(desktop.home, 'rsi-runs', id + '.json')
+  const output = () => join(workspace(), 'report.txt')
+  const waitForApproval = (count: number) =>
+    vi.waitFor(
+      () => expect(desktop.questions, JSON.stringify(desktop.events.slice(-2))).toHaveLength(count),
+      { timeout: 5_000 }
+    )
+
+  beforeEach(() => {
+    mkdirSync(workspace())
+    request.mockReset()
+  })
+
+  async function run(allowEdits = false) {
+    const answer = {
+      answer: 'RSI report',
+      ...(allowEdits ? { actions: [{ op: 'write', path: 'report.txt', content: 'verified' }] } : {})
+    }
+    const review = JSON.stringify({ pass: true, score: 95, reason: 'ok' })
+    request
+      .mockResolvedValueOnce(reply(JSON.stringify(answer)))
+      .mockResolvedValueOnce(reply(review))
+      .mockResolvedValueOnce(reply(review))
+    const result = await service.runHarnessTask({
+      ...start,
+      workspace: workspace(),
+      sandboxMode: 'danger-full-access',
+      rsi: { ...config, allowEdits }
+    })
+    expect(result.started).toBe(true)
+    if (allowEdits) await waitForApproval(1)
+  }
+
+  function fileTools() {
+    return desktop.events.filter(
+      (e): e is Extract<HarnessEvent, { type: 'tool' }> =>
+        e.type === 'tool' && e.name !== 'pi-agent'
+    )
+  }
+
+  const limited = { ...config, maxRounds: 3, maxStalls: 2, minutes: 20, maxTokens: 10000 }
+  const more = { minutes: 20, maxTokens: -1, maxUsd: -1 }
+  async function pauseAtBudget() {
+    request.mockResolvedValueOnce(
+      reply(JSON.stringify({ answer: 'Saved answer' }), 'stop', {
+        prompt_tokens: 9000,
+        completion_tokens: 2000
+      })
+    )
+    expect(
+      (await service.runHarnessTask({ ...start, workspace: workspace(), rsi: limited })).started
+    ).toBe(true)
+    await waitForIdle()
+    const goal = saved()!.goal!
+    expect(goal).toMatchObject({
+      phase: 'paused',
+      activation: 'paused',
+      resumeOptions: { rsi: limited },
+      rsi: { tokens: 11000, budget: { kind: 'tokens' } }
+    })
+    expect(goal.rsi!.stage).not.toBe('done')
+    expect(existsSync(checkpoint(goal.id!))).toBe(true)
+    expect(desktop.events.filter((e) => e.type === 'final' || e.type === 'done')).toMatchObject([
+      { type: 'final', text: expect.stringMatching(/\S/) },
+      { type: 'done' }
+    ])
+    return {
+      ...start,
+      task: '',
+      workspace: workspace(),
+      persistentResume: 'manual' as const,
+      persistentGoalId: goal.id!,
+      rsi: limited,
+      rsiBudget: more
+    }
+  }
+
+  it('预算暂停后重启，须显式提高上限才能继续同一目标并保留已用额度', async () => {
+    const resume = await pauseAtBudget()
+    vi.resetModules()
+    service = await import('../src/main/agent/piHarnessService')
+    const other = join(desktop.home, 'other')
+    mkdirSync(other)
+    for (const override of [
+      { persistentResume: 'auto' as const },
+      { persistentResume: undefined, task: 'new task' },
+      { persistentGoalId: 'stale' },
+      { workspace: other },
+      { rsiBudget: undefined },
+      { rsiBudget: { ...more, maxTokens: limited.maxTokens } },
+      { rsiBudget: { ...more, learn: true } },
+      { rsi: { ...limited, allowEdits: true } }
+    ])
+      expect((await service.runHarnessTask({ ...resume, ...override })).started).toBe(false)
+    expect(
+      (await service.runHarnessTask({ ...start, workspace: workspace(), task: '/goal resume' }))
+        .started
+    ).toBe(false)
+    expect((await service.controlHarnessGoal({ sessionId, action: 'resume' })).ok).toBe(false)
+    expect((await service.runHarnessJobWait({ ...resume, rsi: undefined, task: 'job' })).ok).toBe(
+      false
+    )
+    expect(saved()?.goal?.resumeOptions?.rsi).toEqual(limited)
+    expect(request).toHaveBeenCalledOnce()
+    const review = JSON.stringify({ pass: true, score: 95, reason: 'ok' })
+    request.mockResolvedValueOnce(reply(review)).mockResolvedValueOnce(reply(review))
+    expect((await service.runHarnessTask(resume)).started).toBe(true)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(String(request.mock.calls[1][1]?.body)).toContain('Saved answer')
+    const session = saved()!
+    expect(session.goal).toMatchObject({
+      id: resume.persistentGoalId,
+      phase: 'completed',
+      resumeOptions: { rsi: { ...limited, ...more } }
+    })
+    expect(session.goal!.rsi!.tokens).toBeGreaterThan(11000)
+    expect(session.goal!.rsi!.budget).toBeUndefined()
+    expect(session.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'assistant'])
+    expect(session.messages.at(-1)?.content).toMatchObject([
+      { type: 'text', text: expect.stringContaining('Saved answer') }
+    ])
+    expect(existsSync(checkpoint(resume.persistentGoalId))).toBe(false)
+  })
+
+  it('执行器未接受追加额度时保留原配置和暂停状态', async () => {
+    const resume = await pauseAtBudget()
+    rmSync(checkpoint(resume.persistentGoalId))
+    desktop.events.length = 0
+    await service.runHarnessTask(resume)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledOnce()
+    expect(desktop.events.some((e) => e.type === 'error')).toBe(true)
+    expect(saved()?.goal).toMatchObject({
+      phase: 'paused',
+      resumeOptions: { rsi: limited },
+      rsi: { budget: { kind: 'tokens' } }
+    })
+    expect(
+      desktop.events.some((e) => e.type === 'goal' && e.goal?.resumeOptions?.rsi?.maxTokens === -1)
+    ).toBe(false)
+  })
+
+  it('主动结束预算不足的任务会清理检查点，旧确认不能重放', async () => {
+    const resume = await pauseAtBudget()
+    const result = await service.controlHarnessGoal({
+      sessionId,
+      goalId: resume.persistentGoalId,
+      action: 'end'
+    })
+    expect(result.goal?.phase).toBe('ended')
+    expect(existsSync(checkpoint(resume.persistentGoalId))).toBe(false)
+    expect((await service.runHarnessTask(resume)).started).toBe(false)
+    expect(request).toHaveBeenCalledOnce()
+  })
+
+  it('按实际操作发出成对的脱敏事件，复核与审批前只修改候选文件', async () => {
+    const actions = [
+      { op: 'search', query: 'api_key=private-credential' },
+      { op: 'read', path: 'missing.txt' },
+      { op: 'write', path: 'report.txt', content: 'private-content' },
+      { op: 'read', path: 'report.txt', thinking: 'private-reasoning' },
+      { op: 'edit', path: 'report.txt', before: 'private-content', after: 'private-edit' },
+      { op: 'search', query: 'private-multiline\nquery' }
+    ]
+    request.mockResolvedValueOnce(reply(JSON.stringify({ actions })))
+    await run(true)
+    const tools = fileTools()
+    const names = [...actions.map((a) => a.op), 'write']
+    expect(tools).toHaveLength(names.length * 2)
+    const ids = new Set<string>()
+    names.forEach((name, index) => {
+      const start = tools[index * 2]
+      const end = tools[index * 2 + 1]
+      expect(start).toMatchObject({
+        name,
+        sessionId,
+        state: 'start',
+        id: expect.stringMatching(/^rsi:/)
+      })
+      expect(end).toMatchObject({
+        id: start.id,
+        runId: start.runId,
+        name,
+        sessionId,
+        state: index === 1 ? 'error' : 'done'
+      })
+      expect(end.args).toBeUndefined()
+      ids.add(start.id!)
+    })
+    expect(ids.size).toBe(names.length)
+    expect(JSON.parse(tools[0].args!)).toEqual({ query: 'api_key=***' })
+    expect(JSON.parse(tools[4].args!)).toEqual({ path: 'report.txt' })
+    expect(tools[10].args).toBeUndefined()
+    expect(JSON.stringify(tools)).not.toMatch(/private-|verified|thinking|output/)
+    const stages = desktop.events.flatMap((e) =>
+      e.type === 'goal' && e.goal?.rsi ? [e.goal.rsi.stage] : []
+    )
+    expect(stages).toContain('evaluate')
+    expect(stages.indexOf('verify')).toBeGreaterThan(stages.indexOf('evaluate'))
+    expect(stages.indexOf('approve')).toBeGreaterThan(stages.indexOf('verify'))
+    expect(existsSync(output())).toBe(false)
+    service.handleAskUserResponse({ requestId: desktop.questions[0].requestId, answer: null })
+    await waitForIdle()
+    expect(desktop.events.some((event) => event.type === 'present')).toBe(false)
+    expect(existsSync(output())).toBe(false)
+  })
+
+  it('暂停时立即关闭正在读取的操作，延迟完成不会再次关闭或泄露内容', async () => {
+    const { RsiWorkspace } = await import('../src/main/agent/rsiWorkspace')
+    let finishRead!: (value: string) => void
+    const deferred = new Promise<string>((resolve) => {
+      finishRead = resolve
+    })
+    const read = vi.spyOn(RsiWorkspace.prototype, 'read').mockReturnValueOnce(deferred)
+    request.mockResolvedValueOnce(
+      reply(JSON.stringify({ actions: [{ op: 'read', path: 'demo.txt' }] }))
+    )
+    try {
+      await service.runHarnessTask({ ...start, workspace: workspace(), rsi: config })
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+      expect(fileTools()).toMatchObject([{ name: 'read', state: 'start' }])
+      await service.controlHarnessGoal({ sessionId, action: 'pause' })
+      expect(fileTools()).toMatchObject([
+        { state: 'start' },
+        { id: fileTools()[0].id, state: 'error' }
+      ])
+    } finally {
+      finishRead('private-content')
+      read.mockRestore()
+    }
+    await waitForIdle()
+    expect(fileTools()).toHaveLength(2)
+    expect(JSON.stringify(fileTools())).not.toContain('private-content')
+    expect(request).toHaveBeenCalledOnce()
+    expect(saved()?.goal?.phase).toBe('paused')
+  })
+
+  it('只使用独立推理与复核，保留对话历史但不向模型发送旧消息或工具', async () => {
+    savePiSession(desktop.home, {
+      sessionId,
+      messages: [{ role: 'user', content: 'private history', timestamp: 1 }]
+    })
+    await run()
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(3)
+    for (const [, init] of request.mock.calls) {
+      const body = JSON.parse(String(init?.body))
+      expect(body.tools?.length ?? 0).toBe(0)
+      expect(String(init?.body)).not.toContain('private history')
+    }
+    expect(saved()).toMatchObject({
+      goal: { phase: 'completed', activation: 'disarmed', rsi: { stage: 'done', score: 95 } },
+      messages: [
+        { content: 'private history' },
+        { role: 'user', content: start.task },
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: expect.stringContaining('RSI report') }]
+        }
+      ]
+    })
+    expect(desktop.events.filter((e) => ['final', 'done'].includes(e.type))).toMatchObject([
+      { type: 'final', text: expect.stringContaining('RSI report') },
+      { type: 'done' }
+    ])
+    expect(existsSync(checkpoint(saved()!.goal!.id!))).toBe(false)
+    expect(desktop.questions).toHaveLength(0)
+    expect(service.manageRsiLibrary({ workspace: workspace(), action: 'disable' }).enabled).toBe(
+      false
+    )
+    expect(service.manageRsiLibrary({ workspace: workspace(), action: 'list' }).enabled).toBe(false)
+  })
+
+  it('拒绝无效配置、非工程路径和后台任务，不回落到普通对话', async () => {
+    const input = { ...start, rsi: config, workspace: workspace() }
+    for (const override of [
+      { workspace: undefined },
+      { workspace: '.' },
+      { workspace: desktop.home },
+      { workspace: join(desktop.home, 'missing') },
+      { mode: 'ask' as const },
+      { persistentMode: false },
+      { rsi: { ...config, maxRounds: 0 } }
+    ]) {
+      expect((await service.runHarnessTask({ ...input, ...override })).started).toBe(false)
+    }
+    expect((await service.runHarnessJobWait(input)).ok).toBe(false)
+    expect(() => service.manageRsiLibrary({ workspace: '.', action: 'clear' })).toThrow()
+    expect(request).not.toHaveBeenCalled()
+    expect(saved()).toBeNull()
+  })
+
+  it('通过实际 SDK 请求链路完成三阶段，保留项目经验和通过盲评的策略', async () => {
+    const review = { pass: true, score: 97, reason: 'Verified' }
+    const strategy = {
+      guidance: 'Check boundaries.',
+      steps: ['Find relevant examples.'],
+      toolOrder: ['search', 'read']
+    }
+    const lesson = {
+      title: 'Check reports',
+      skill: 'Review the reference.',
+      workflow: ['Locate the reference.']
+    }
+    for (const value of [{ answer: 'Verified report' }, review, review, { lesson, strategy }])
+      request.mockResolvedValueOnce(reply(JSON.stringify(value)))
+    request.mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      const task = JSON.parse(body.messages.at(-1).content)
+      return reply(
+        JSON.stringify(
+          task.rubric
+            ? { winner: task.A === 'with example' ? 'A' : 'B' }
+            : { answer: task.strategy ? 'with example' : 'without example' }
+        )
+      )
+    })
+    const input = { ...start, workspace: workspace(), rsi: defaultRsiConfig() }
+    expect((await service.runHarnessTask(input)).started).toBe(true)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(13)
+    expect(saved()?.goal?.rsi).toMatchObject({
+      stage: 'done',
+      learned: true,
+      evolution: { accepted: true, wins: 3, ties: 0, losses: 0 }
+    })
+    const lib = service.manageRsiLibrary({ workspace: workspace(), action: 'list' })
+    expect(lib.lessons[0]).toMatchObject(lesson)
+    expect(lib.versions[0]).toMatchObject({ ...strategy, id: lib.activeId })
+    expect(lib.activeId).toBeTruthy()
+    for (const [, init] of request.mock.calls.slice(4)) {
+      expect(String(init?.body)).not.toContain(start.task)
+      expect(String(init?.body)).not.toContain(lesson.skill)
+    }
+    expect(saved()?.messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    request.mockReset()
+    await run()
+    await waitForIdle()
+    expect(String(request.mock.calls[0][1]?.body)).toContain(strategy.guidance)
+    expect(String(request.mock.calls[0][1]?.body)).toContain(lesson.skill)
+    expect(
+      service.manageRsiLibrary({ workspace: workspace(), action: 'rollback' }).activeId
+    ).toBeUndefined()
+  })
+
+  it('中止正在推理的请求并锁定恢复工作区，不重复生成普通回复', async () => {
+    request.mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+        })
+    )
+    const input = { ...start, workspace: workspace(), rsi: config }
+    await service.runHarnessTask(input)
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
+    service.abortHarnessTask(sessionId)
+    await waitForIdle()
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(saved()?.goal).toMatchObject({ phase: 'paused', rsi: { stage: 'propose' } })
+    expect(desktop.events.find((e) => e.type === 'done')).toMatchObject({ aborted: true })
+    expect(desktop.events.some((e) => e.type === 'final')).toBe(false)
+    const other = join(desktop.home, 'other')
+    mkdirSync(other)
+    const resume = await service.runHarnessTask({
+      ...input,
+      workspace: other,
+      persistentResume: 'manual',
+      persistentGoalId: saved()?.goal?.id
+    })
+    expect(resume.started).toBe(false)
+    expect(request).toHaveBeenCalledOnce()
+  })
+
+  it('审批前只保存暂停快照，重启后须手动恢复原配置并重新批准才能写入', async () => {
+    await run(true)
+    const question = desktop.questions[0]
+    expect(question).toMatchObject({ sessionId, hint: expect.stringContaining('verified') })
+    expect(existsSync(output())).toBe(false)
+    const goal = saved()!.goal!
+    expect(goal).toMatchObject({ phase: 'paused', activation: 'paused', rsi: { stage: 'approve' } })
+    expect((await service.controlHarnessGoal({ sessionId, action: 'status' })).goal?.phase).toBe(
+      'active'
+    )
+    expect((await service.controlHarnessGoal({ sessionId, action: 'complete' })).ok).toBe(false)
+    desktop.quit()
+    await waitForIdle()
+    expect(existsSync(checkpoint(goal.id!))).toBe(true)
+    expect(existsSync(output())).toBe(false)
+    vi.resetModules()
+    service = await import('../src/main/agent/piHarnessService')
+    const resume = {
+      ...start,
+      workspace: workspace(),
+      task: '',
+      persistentGoalId: goal.id,
+      rsi: { ...config, allowEdits: false, maxRounds: 1 }
+    }
+    expect((await service.runHarnessTask({ ...resume, persistentResume: 'auto' })).started).toBe(
+      false
+    )
+    expect((await service.runHarnessTask({ ...resume, persistentResume: 'manual' })).started).toBe(
+      true
+    )
+    await waitForApproval(2)
+    service.handleAskUserResponse({ requestId: question.requestId, answer: question.options![1] })
+    expect(existsSync(output())).toBe(false)
+    const next = desktop.questions[1]
+    expect(next.requestId).not.toBe(question.requestId)
+    service.handleAskUserResponse({ requestId: next.requestId, answer: next.options![1] })
+    await waitForIdle()
+    expect(readFileSync(output(), 'utf8')).toBe('verified')
+    expect(saved()?.goal).toMatchObject({
+      id: goal.id,
+      phase: 'completed',
+      resumeOptions: { rsi: { ...config, allowEdits: true } }
+    })
+    expect(saved()?.messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(existsSync(checkpoint(goal.id!))).toBe(false)
+  })
+
+  it.each(['custom', 'decline', 'cancel'] as const)(
+    '自定义回答、拒绝与取消均不写入（%s）',
+    async (choice) => {
+      await run(true)
+      const question = desktop.questions[0]
+      service.handleAskUserResponse({
+        requestId: question.requestId,
+        answer: choice === 'cancel' ? null : question.options![choice === 'custom' ? 1 : 0],
+        fromCustom: choice === 'custom'
+      })
+      await waitForIdle()
+      expect(existsSync(output())).toBe(false)
+      expect(saved()?.goal?.phase).toBe('ended')
+      expect(existsSync(checkpoint(saved()!.goal!.id!))).toBe(false)
+      expect((await service.controlHarnessGoal({ sessionId, action: 'resume' })).ok).toBe(false)
+    }
+  )
+
+  it.each(['end', 'clear', 'delete'] as const)(
+    '暂停可保留进度，终止或删除后不得复活（%s）',
+    async (action) => {
+      await run(true)
+      const goalId = saved()!.goal!.id!
+      expect((await service.controlHarnessGoal({ sessionId, goalId, action: 'pause' })).ok).toBe(
+        true
+      )
+      await waitForIdle()
+      expect(existsSync(checkpoint(goalId))).toBe(true)
+      expect(saved()?.goal?.phase).toBe('paused')
+      expect(desktop.events.find((e) => e.type === 'done')).toMatchObject({ aborted: true })
+      expect((await service.controlHarnessGoal({ sessionId, goalId, action: 'resume' })).ok).toBe(
+        true
+      )
+      await waitForApproval(2)
+      if (action === 'delete') await service.deleteHarnessSession(sessionId)
+      else await service.controlHarnessGoal({ sessionId, goalId, action })
+      const stale = desktop.questions[1]
+      service.handleAskUserResponse({ requestId: stale.requestId, answer: stale.options![1] })
+      await waitForIdle()
+      expect(existsSync(output())).toBe(false)
+      expect(existsSync(checkpoint(goalId))).toBe(false)
+      if (action === 'delete') expect(saved()).toBeNull()
+      else expect(saved()?.goal?.phase).toBe(action === 'end' ? 'ended' : undefined)
+    }
+  )
 })
 
 describe('Pi 持续模式主进程', () => {

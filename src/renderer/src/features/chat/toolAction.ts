@@ -4,7 +4,14 @@ import enUS from '../../i18n/locales/en-US'
 import zhCN from '../../i18n/locales/zh-CN'
 import { parseToolArgs } from './toolOutput'
 
-type Tool = { name: string; args?: string; detail?: string; steps?: string[] }
+type Tool = {
+  name: string
+  args?: string
+  detail?: string
+  steps?: string[]
+  state?: 'start' | 'done' | 'error'
+  id?: string
+}
 type FileAction = 'read' | 'edit' | 'write' | 'search'
 
 function fileAction(name: string, command: unknown): FileAction | undefined {
@@ -45,6 +52,8 @@ export function describeToolAction(
   preparing = false
 ): { label: string; title: string } {
   const words = (en ? enUS : zhCN).studio.chat.runAction
+  const done = tool.state === 'done'
+  const verbs = done ? words.done : words
   const bare = stripMcpToolPrefix(tool.name)
   const name = bare
     .slice(bare.lastIndexOf('.') + 1)
@@ -72,6 +81,7 @@ export function describeToolAction(
   )
   const kind = fileAction(name, args.command)
   const action = (verb: string, target = '', short = target) => {
+    if (tool.state === 'error') verb = words.failed
     const label = [verb, short].filter(Boolean).join(' ')
     const title = [verb, target].filter(Boolean).join(' ')
     return {
@@ -80,7 +90,14 @@ export function describeToolAction(
     }
   }
   if (kind) {
-    const verb = preparing ? words.prepare[kind] : words[kind]
+    const candidate = tool.id?.startsWith('rsi:') && (kind === 'edit' || kind === 'write')
+    const verb = candidate
+      ? done
+        ? words.staged
+        : words.candidate
+      : preparing
+        ? words.prepare[kind]
+        : verbs[kind]
     if (kind === 'search') {
       const query = field(
         'query',
@@ -94,7 +111,7 @@ export function describeToolAction(
       return action(verb, query || path)
     }
     const target = path || (name === 'asset_write_text' ? field('assetId') : '')
-    if (!target) return action(verb + (en ? ' ' : '') + words.file)
+    if (!target) return action(candidate ? verb : verb + (en ? ' ' : '') + words.file)
     return action(verb, target, target.split(/[\\/]/).filter(Boolean).pop() || target)
   }
   if (
@@ -110,16 +127,17 @@ export function describeToolAction(
         '$1…'
       )
     }
-    return action(words.shell, command)
+    return action(verbs.shell, command)
   }
-  if (name === 'web_search') return action(words.webSearch, field('query', 'q'))
+  if (name === 'web_search') return action(verbs.webSearch, field('query', 'q'))
   if (name === 'web_fetch' || name === 'web_extract_article')
-    return action(words.webFetch, field('url'))
+    return action(verbs.webFetch, field('url'))
   const title = formatMcpToolDisplayName(tool.name, en)
   const display = singleLine(typeof title === 'string' ? title : bare)
   const target = path || field('name', 'assetId', 'nodeId')
   if (!en && /^\p{Script=Han}/u.test(display)) {
-    return action(display.startsWith(words.active) ? display : words.active + display, target)
+    const base = display.startsWith(words.active) ? display.slice(words.active.length) : display
+    return action(verbs.active + base, target)
   }
-  return action(words.shell + ' ' + display, target)
+  return action(verbs.shell + ' ' + display, target)
 }

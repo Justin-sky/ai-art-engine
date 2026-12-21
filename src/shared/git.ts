@@ -5,7 +5,7 @@
  * 纯函数放在这里，便于离线单测（不依赖本机是否装 git / 是否有仓库）。
  *
  * 数据来源：
- * - `git status --porcelain=v1 -z --relative`：变更文件集合与状态；
+ * - `git status --porcelain=v1 -z -- .`：变更文件集合与状态；
  * - `git diff --numstat HEAD --relative`：逐文件增删行数（二进制为 `-`）；
  * - 工作区文件内容指纹（主进程计算）：判断「这一轮运行到底改动了哪些文件」。
  */
@@ -70,6 +70,7 @@ export type GitReason = 'no-project' | 'no-git' | 'not-a-repo' | 'failed'
 /** diff 请求：只接受工程内相对路径（主进程再做一次越界校验） */
 export interface GitFileDiffInput {
   path: string
+  workspace?: string
 }
 
 export interface GitFileDiffResult {

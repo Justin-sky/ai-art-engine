@@ -1,7 +1,24 @@
 import { app, dialog, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve as resolvePath
+} from 'node:path'
 import { Agent, type AgentEvent, type AgentMessage } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, ImageContent } from '@earendil-works/pi-ai'
 import { calculateContextTokens, estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
@@ -9,6 +26,8 @@ import { contentText } from '@earendil-works/pi-ai/utils/text'
 import { catalogContextWindow, getChatContextWindow } from '@shared/chatModelContext'
 import { parseClaudeSkillMarkdown, parseGitHubSkillSourceUrl } from '@shared/claudeSkill'
 import { defErrSimple, formatBi } from '@shared/errors/appError'
+import { isModelFilePath } from '@shared/import'
+import { chatFileKind } from '@shared/chatFileReferences'
 import { modalityConfig } from '@shared/modelProvider'
 import type { ApprovalAnswer, ApprovalRequestView } from '@shared/dshApproval'
 import {
@@ -56,6 +75,12 @@ import { stripMcpToolPrefix, summarizeMcpToolOperation } from '@shared/mcpToolOp
 import { sniffImageMimeFromBytes } from '@shared/media/imageMimeSniff'
 import { sanitizeToolCardText } from '@shared/piToolCard'
 import { PROJECT_MEMORY_INJECT_LIMIT, PROJECT_MEMORY_RELATIVE_PATH } from '@shared/projectMemory'
+import {
+  extendRsiConfig,
+  validateRsiConfig,
+  type RsiLibrary,
+  type RsiLibraryInput
+} from '@shared/rsi'
 import { broadcastToAllWindows } from '../broadcast'
 import {
   buildStudioNodeCapabilitiesBridge,
@@ -122,6 +147,10 @@ import {
 } from './piPersona'
 import { compactImageBufferForAgentVision, VISION_HARD_MAX_RAW_BYTES } from './piPayloadGuard'
 import { createPiFinishTurnController, runPiAgentWithSelfHealing } from './piSelfHealing'
+import { RsiLearning } from './rsiLearning'
+import { clearRsiRun, runRsiLoop } from './rsiLoop'
+import { rsiInference } from './rsiModel'
+import { RsiWorkspace } from './rsiWorkspace'
 import {
   buildPiSessionExportZip,
   compactPiContextMessages,
@@ -138,8 +167,10 @@ import { createPiToolPreview, stringifyPiToolStartArgs } from './piToolPreview'
 import {
   buildPersistentStartPrompt,
   makePersistentGoal,
-  resolvePersistentResume
+  resolvePersistentResume,
+  validResumeBudget
 } from './piPersistentMode'
+import { findPreviewMatches } from './piWorkspaceFiles'
 import { createPiWorkspaceTools } from './piWorkspaceTools'
 
 export { listStudioDomainSubagents }
@@ -181,6 +212,7 @@ interface SessionRunnerState {
   abortRequested: boolean
   /** 仅在当前执行属于持续目标时设定，普通消息不应意外推进历史目标。 */
   persistentRunId?: string
+  rsiAbort?: AbortController
 }
 
 interface ScheduleTimerEntry {
@@ -218,6 +250,18 @@ const checkpointFailure = defErrSimple(
   'pi.goal.checkpointFailed',
   '无法保存持续任务进度，已暂停。请检查磁盘空间与目录权限。',
   'Progress could not be saved. Task paused. Check disk space and directory permissions.'
+)
+const invalidRsi = defErrSimple(
+  'pi.rsi.invalidRun',
+  '请检查 RSI 配置，并在工程工作区的持续模式会话中启动。',
+  'Check the RSI settings and start in a persistent project workspace chat.'
+)
+const rsiApproval = defErrSimple('pi.rsi.approve', '批准写入', 'Approve changes')
+const rsiDecline = defErrSimple('pi.rsi.decline', '不写入', 'Do not apply')
+const rsiCleanupFailure = defErrSimple(
+  'pi.rsi.cleanupFailed',
+  '结果已保存，未能移除 RSI 临时记录。请检查目录权限。',
+  'The result was saved, but the RSI checkpoint could not be removed. Check directory permissions.'
 )
 const latestMcpToolExecution = new Map<string, { detail: string; steps: string[]; at: number }>()
 
@@ -297,6 +341,28 @@ function resolveWorkspace(preferredWorkspace?: string): string {
   const root = projectService.getOpenProjectState()?.rootPath?.trim()
   if (root && existsSync(root)) return root
   return app.getPath('userData')
+}
+
+// RSI 只接受显式选择的工程，不能退回到最近一次会话或应用数据目录。
+function rsiWorkspace(workspace?: string): string | undefined {
+  if (typeof workspace !== 'string' || !isPreviewRoot(workspace.trim())) return
+  try {
+    const root = new RsiWorkspace(workspace.trim()).root
+    // Windows may expose the same directory via its short (8.3) and long names.
+    for (const dir of [app.getPath('userData'), dshHome()]) {
+      if (existsSync(dir) && !relative(root, realpathSync.native(dir))) return
+    }
+    return root
+  } catch {
+    // Missing, invalid, or unavailable project. Fail closed before starting any model call.
+  }
+  return
+}
+
+export function manageRsiLibrary(input: RsiLibraryInput): RsiLibrary {
+  const root = rsiWorkspace(input?.workspace)
+  if (!root) throw new Error(formatBi(invalidRsi))
+  return new RsiLearning(dshHome(), root).library(input.action)
 }
 
 async function readProjectMemoryForWorkspace(workspace: string): Promise<string | null> {
@@ -425,6 +491,21 @@ function publishGoal(runner: SessionRunnerState, goal: HarnessGoalView | null): 
   )
 }
 
+function isRsiGoal(goal: HarnessGoalView | null | undefined): boolean {
+  return goal?.resumeOptions?.rsi !== undefined || goal?.rsi !== undefined
+}
+
+function hasPendingRsi(goal: HarnessGoalView | null): boolean {
+  return isRsiGoal(goal) && goal?.activation !== 'disarmed'
+}
+
+function goalForDisk(goal: HarnessGoalView | null): HarnessGoalView | null {
+  // A restart must never replay an RSI run or an outstanding write approval.
+  return isRsiGoal(goal) && goal?.phase === 'active'
+    ? { ...goal, phase: 'paused', activation: 'paused' }
+    : goal
+}
+
 /** 在工具仍在执行时，只更新最近一个完整轮次的目标，不能落盘未配对的 toolCall。 */
 function saveGoalState(runner: SessionRunnerState, goal: HarnessGoalView | null): void {
   if (runner.sessionId === '__default__' || sessionRunners.get(runner.sessionId) !== runner) return
@@ -433,7 +514,7 @@ function saveGoalState(runner: SessionRunnerState, goal: HarnessGoalView | null)
   savePiSession(dshHome(), {
     sessionId: runner.sessionId,
     cwd: goal?.resumeOptions?.workspace ?? prev?.cwd ?? runner.workspace,
-    goal,
+    goal: goalForDisk(goal),
     messages: prev?.messages ?? []
   })
 }
@@ -446,6 +527,7 @@ function saveWaitingGoal(sessionId?: string): void {
   const runner = sessionId && sessionRunners.get(sessionId)
   if (
     !runner ||
+    runner.rsiAbort ||
     !runner.persistentRunId ||
     !runner.goal?.persistent ||
     runner.goal.phase !== 'active'
@@ -465,12 +547,13 @@ function stopForCheckpointFailure(runner: SessionRunnerState): void {
   publishGoal(runner, markGoalBlocked(runner.goal, 'checkpoint', message))
   emitHarnessEvent(runner.sessionId, runner.runId, { type: 'status', text: message, tone: 'error' })
   runner.abortRequested = true
+  runner.rsiAbort?.abort()
   runner.agent?.abort()
 }
 
 function syncGlobalActiveHarnessRun(): void {
   for (const runner of sessionRunners.values()) {
-    if (runner.running && runner.runId) {
+    if (runner.running && runner.runId && !runner.rsiAbort) {
       setActiveHarnessRun(
         runner.runId,
         runner.mode,
@@ -910,6 +993,7 @@ function buildNativeCoordinationTools(opts: {
       const maxRounds = Math.min(24, Math.max(1, Math.trunc(Number(params.maxRounds ?? 8) || 8)))
 
       if (
+        hasPendingRsi(runner.goal) ||
         (runner.persistentRunId &&
           (runner.goal?.phase !== 'active' || !['update', 'complete', 'pause'].includes(action))) ||
         (!runner.persistentRunId && runner.goal?.persistent && action !== 'start')
@@ -1361,6 +1445,150 @@ function broadcastSchedules(sessionId?: string, runId?: string): void {
   })
 }
 
+/** RSI runs with fresh inference contexts, never the session agent or its tool permissions. */
+async function executeRsiTask(
+  runner: SessionRunnerState,
+  input: HarnessRunInput,
+  resuming?: HarnessGoalView
+): Promise<string> {
+  const { sessionId, runId, sandboxMode } = runner
+  const workspace = rsiWorkspace(input.workspace)
+  if (
+    !workspace ||
+    sessionId === '__default__' ||
+    runner.mode !== 'craft' ||
+    input.persistentMode !== true ||
+    !input.rsi ||
+    !validateRsiConfig(input.rsi)
+  )
+    throw new Error(formatBi(invalidRsi))
+  const resolved = resolvePiModelFromProviders(settingsService.get().models?.providers ?? [], {
+    providerId: input.providerId,
+    modelId: input.model,
+    thinkingLevel: input.thinkingLevel,
+    hasTools: false
+  })
+  const model = input.model?.trim() || resolved?.model.id
+  if (
+    !resolved ||
+    (input.providerId && resolved.provider.id !== input.providerId) ||
+    !model ||
+    !modalityConfig(resolved.provider, 'text').selectedModelIds?.includes(model)
+  )
+    throw new Error(formatBi(unavailableModel))
+
+  const goal =
+    resuming ??
+    makePersistentGoal(
+      { ...input, sandboxMode, providerId: resolved.provider.id, model },
+      workspace,
+      input.task.trim()
+    )
+  if (!goal.id || !goal.resumeOptions?.rsi) throw new Error(formatBi(invalidRsi))
+  const home = dshHome()
+  const messages = loadPiSession(home, sessionId)?.messages ?? []
+  if (!resuming) messages.push({ role: 'user', content: goal.objective, timestamp: Date.now() })
+  const controller = new AbortController()
+  const { signal } = controller
+  runner.workspace = workspace
+  runner.rsiAbort = controller
+  runner.persistentRunId = runId
+  const checkpoint = (next: HarnessGoalView): void => {
+    signal.throwIfAborted()
+    try {
+      savePiSession(home, { sessionId, cwd: workspace, messages, goal: goalForDisk(next) })
+    } catch {
+      throw new Error(formatBi(checkpointFailure))
+    }
+    publishGoal(runner, next)
+  }
+  const budget = input.rsiBudget
+  // A rejected extension leaves the paused goal and the old limits untouched.
+  let acceptedGoal = goal
+  if (!budget) checkpoint(goal)
+  emitHarnessEvent(sessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
+  const config = goal.resumeOptions.rsi
+  const result = await runRsiLoop({
+    home,
+    workspace,
+    id: goal.id,
+    objective: goal.objective,
+    config: structuredClone(config),
+    ...(budget ? { budget: structuredClone(budget) } : {}),
+    resume: !!resuming,
+    signal,
+    infer: rsiInference(resolved, (chars) =>
+      emitHarnessEvent(sessionId, runId, { type: 'rsi_output', chars })
+    ),
+    tool(event) {
+      emitHarnessEvent(sessionId, runId, { type: 'tool', ...event })
+    },
+    progress(progress) {
+      if (budget && acceptedGoal === goal) {
+        acceptedGoal = {
+          ...goal,
+          resumeOptions: { ...goal.resumeOptions, rsi: extendRsiConfig(config, budget) }
+        }
+      }
+      checkpoint({ ...acceptedGoal, round: progress.round, rsi: structuredClone(progress) })
+    },
+    async approve(question, changes, approvalSignal) {
+      if (!config.allowEdits || signal.aborted || approvalSignal.aborted) return false
+      const apply = formatBi(rsiApproval)
+      const answer = await askUserBroker.ask({
+        sessionId,
+        question,
+        hint: changes,
+        options: [formatBi(rsiDecline), apply],
+        signal: approvalSignal
+      })
+      return (
+        !signal.aborted && !approvalSignal.aborted && !answer.fromCustom && answer.answer === apply
+      )
+    }
+  })
+  signal.throwIfAborted()
+  const { text, progress, completed } = result
+  // The final report is a transcript entry, not an additional inference. Usage is in RSI progress.
+  messages.push({
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    api: resolved.model.api,
+    provider: resolved.model.provider,
+    model: resolved.model.id,
+    stopReason: 'stop',
+    timestamp: Date.now(),
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+    }
+  })
+  const paused = !completed && !!progress.budget
+  checkpoint({
+    ...acceptedGoal,
+    phase: paused ? 'paused' : completed ? 'completed' : 'ended',
+    activation: paused ? 'paused' : 'disarmed',
+    round: progress.round,
+    rsi: progress,
+    summary: text.slice(0, 1200)
+  })
+  try {
+    if (!paused) clearRsiRun(home, goal.id)
+  } catch {
+    emitHarnessEvent(sessionId, runId, {
+      type: 'status',
+      text: formatBi(rsiCleanupFailure),
+      tone: 'error'
+    })
+  }
+  emitHarnessEvent(sessionId, runId, { type: 'assistant', text })
+  return text
+}
+
 async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunItem): Promise<void> {
   const { waiter } = item
   let input = item.input
@@ -1375,11 +1603,12 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   runner.activeWaiter = waiter
   runner.turnSeq = 0
 
-  if (typeof input.workspace === 'string') {
+  if (input.rsi === undefined && typeof input.workspace === 'string') {
     const candidate = input.workspace.trim()
     activeWorkspaceOverride = candidate && existsSync(candidate) ? candidate : ''
   }
-  const workspace = resolveWorkspace(input.workspace)
+  const workspace =
+    input.rsi === undefined ? resolveWorkspace(input.workspace) : (input.workspace ?? '')
   runner.workspace = workspace
 
   const settleWaiter = (res: HarnessJobWaitResult): void => {
@@ -1406,13 +1635,16 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   const cleanupAndPump = (): void => {
     runner.running = false
     runner.persistentRunId = undefined
+    runner.rsiAbort = undefined
     runner.agent = null
     runner.governance = null
     runner.activeSkill = null
-    clearWorkerSlotActiveHarnessRun(runner.slotId)
-    releaseHarnessRunAccess(runId)
-    syncGlobalActiveHarnessRun()
-    abortActiveMcpCanvasRuns('会话已结束', publicSessionId, { skipDetached: true })
+    if (input.rsi === undefined) {
+      clearWorkerSlotActiveHarnessRun(runner.slotId)
+      releaseHarnessRunAccess(runId)
+      syncGlobalActiveHarnessRun()
+      abortActiveMcpCanvasRuns('会话已结束', publicSessionId, { skipDetached: true })
+    }
     pumpQueues()
   }
 
@@ -1424,13 +1656,21 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   const slashResume = savedGoal?.persistent && /^\/goal\s+resume$/i.test(rawTask)
   const replyToBlocker =
     savedGoal?.persistent &&
+    !isRsiGoal(savedGoal) &&
+    input.rsi === undefined &&
     savedGoal.phase === 'blocked' &&
     input.persistentMode &&
     input.mode === 'craft' &&
     !rawTask.startsWith('/')
   let resuming: HarnessGoalView | undefined
   if (input.persistentResume || slashResume || replyToBlocker) {
-    if (waiter || !publicSessionId || (input.mode && input.mode !== 'craft')) {
+    if (
+      waiter ||
+      !publicSessionId ||
+      (input.mode && input.mode !== 'craft') ||
+      (input.rsi !== undefined && !isRsiGoal(savedGoal)) ||
+      (isRsiGoal(savedGoal) && !savedGoal?.resumeOptions?.rsi)
+    ) {
       rejectStart(formatBi(staleGoal))
       return
     }
@@ -1460,6 +1700,53 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     : runner.sandboxMode
   runner.mode = mode
   runner.sandboxMode = sandboxMode
+
+  if (
+    !resuming &&
+    hasPendingRsi(savedGoal) &&
+    (input.rsi !== undefined || (input.persistentMode && !rawTask.startsWith('/')))
+  ) {
+    rejectStart(formatBi(staleGoal))
+    return
+  }
+  if (input.rsi !== undefined) {
+    if (waiter) {
+      rejectStart(formatBi(invalidRsi))
+      return
+    }
+    try {
+      const text = await executeRsiTask(runner, input, resuming)
+      emitRunEnd(text)
+    } catch (error) {
+      if (runner.abortRequested || runner.rsiAbort?.signal.aborted) {
+        emitRunEnd()
+      } else {
+        let message = sanitizeToolCardText(
+          error instanceof Error ? error.message : String(error)
+        ).slice(0, 500)
+        if (runner.rsiAbort && runner.goal?.phase === 'active' && isRsiGoal(runner.goal)) {
+          publishGoal(runner, markGoalBlocked(runner.goal, 'rsi', message))
+          try {
+            saveGoalState(runner, runner.goal)
+          } catch {
+            message = formatBi(checkpointFailure)
+          }
+        }
+        if (runner.rsiAbort) {
+          emitHarnessEvent(publicSessionId, runId, {
+            type: 'tool',
+            name: 'pi-agent',
+            state: 'error',
+            detail: message
+          })
+        }
+        emitHarnessEvent(publicSessionId, runId, { type: 'error', message })
+      }
+    } finally {
+      cleanupAndPump()
+    }
+    return
+  }
 
   // 1) 原生斜杠指令：/export
   if (/^\/export(?=$|\s)/i.test(rawTask)) {
@@ -1579,16 +1866,24 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       return
     }
     if (/^(pause|resume|end|complete|clear)$/i.test(arg)) {
-      await controlHarnessGoal({
+      const control = await controlHarnessGoal({
         sessionId: publicSessionId,
         action: arg.toLowerCase() as ControlHarnessGoalInput['action']
       })
+      if (!control.ok) {
+        rejectStart(control.error ?? formatBi(staleGoal))
+        return
+      }
       const text = `已更新自主目标状态：${arg}`
       emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
       emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
       emitRunEnd(text)
       settleWaiter({ ok: true, finalText: text })
       cleanupAndPump()
+      return
+    }
+    if (hasPendingRsi(runner.goal)) {
+      rejectStart(formatBi(staleGoal))
       return
     }
     runner.goal = {
@@ -2249,7 +2544,17 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
 
   const key = input.sessionId?.trim() || '__default__'
   const runner = getOrCreateRunner(key)
-  const item: QueuedRunItem = { input }
+  const slashResume = /^\/goal\s+resume$/i.test(task)
+  const savedGoal =
+    input.persistentResume || input.rsi !== undefined || slashResume
+      ? readSessionGoal(runner)
+      : null
+  if (
+    (input.rsiBudget !== undefined || input.persistentResume || slashResume) &&
+    !validResumeBudget(savedGoal, input)
+  ) {
+    return { started: false, message: formatBi(invalidRsi) }
+  }
   // 重复挂载的面板、第二个窗口或重复点击都不能排队执行同一个恢复请求。
   if (input.persistentResume) {
     if (
@@ -2259,11 +2564,43 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
     ) {
       return { started: false, message: formatBi(staleGoal) }
     }
-    const goal = readSessionGoal(runner)
-    if (!goal?.persistent || goal.id !== input.persistentGoalId) {
+    if (
+      !savedGoal?.persistent ||
+      savedGoal.id !== input.persistentGoalId ||
+      (isRsiGoal(savedGoal) &&
+        (input.persistentResume !== 'manual' || !hasPendingRsi(savedGoal))) ||
+      (!isRsiGoal(savedGoal) && input.rsi !== undefined)
+    ) {
       return { started: false, message: formatBi(staleGoal) }
     }
   }
+  const resumeRsi = isRsiGoal(savedGoal) && (input.persistentResume || slashResume)
+  if (input.rsi !== undefined || resumeRsi) {
+    if (!resumeRsi && hasPendingRsi(savedGoal)) {
+      return { started: false, message: formatBi(staleGoal) }
+    }
+    const config = resumeRsi ? savedGoal?.resumeOptions?.rsi : input.rsi
+    const workspace = rsiWorkspace(input.workspace)
+    if (
+      !workspace ||
+      (resumeRsi && workspace !== savedGoal?.resumeOptions?.workspace) ||
+      key === '__default__' ||
+      !config ||
+      !validateRsiConfig(config) ||
+      (input.mode !== undefined && input.mode !== 'craft') ||
+      (!resumeRsi && input.persistentMode !== true)
+    ) {
+      return { started: false, message: formatBi(invalidRsi) }
+    }
+    // Lock settings even when this request has to wait behind another session.
+    input = {
+      ...input,
+      workspace,
+      rsi: structuredClone(config),
+      ...(input.rsiBudget ? { rsiBudget: structuredClone(input.rsiBudget) } : {})
+    }
+  }
+  const item: QueuedRunItem = { input }
 
   if (runner.running) {
     runner.queue.push(item)
@@ -2279,6 +2616,8 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
 }
 
 export async function runHarnessJobWait(input: HarnessJobWaitInput): Promise<HarnessJobWaitResult> {
+  if (input?.rsi !== undefined || input?.rsiBudget !== undefined)
+    return { ok: false, error: formatBi(invalidRsi) }
   const task = String(input?.task ?? '').trim()
   if (!task) return { ok: false, error: '任务内容为空' }
 
@@ -2338,6 +2677,7 @@ export function abortHarnessTask(sessionId?: string): void {
     if (runner) {
       interruptPersistentRun(runner)
       runner.abortRequested = true
+      runner.rsiAbort?.abort()
       runner.queue.length = 0
       askUserBroker.cancelSession(cleanId)
       approvalBroker.cancelSession(cleanId)
@@ -2356,6 +2696,7 @@ export function abortHarnessTask(sessionId?: string): void {
   for (const runner of sessionRunners.values()) {
     interruptPersistentRun(runner)
     runner.abortRequested = true
+    runner.rsiAbort?.abort()
     runner.queue.length = 0
     for (const sub of runner.subagents.values()) {
       sub.agent.abort()
@@ -2464,6 +2805,8 @@ export async function deleteHarnessSession(sessionId: string): Promise<void> {
   const clean = String(sessionId ?? '').trim()
   if (!clean) return
   abortHarnessTask(clean)
+  const goal = sessionRunners.get(clean)?.goal ?? loadPiSession(dshHome(), clean)?.goal
+  if (isRsiGoal(goal) && goal?.id) clearRsiRun(dshHome(), goal.id)
   sessionRunners.delete(clean)
   deletePiSession(dshHome(), clean)
 }
@@ -2515,8 +2858,16 @@ export async function exportHarnessSession(
 export async function rewindHarnessSession(
   input: RewindHarnessSessionInput
 ): Promise<RewindHarnessSessionResult> {
+  const target =
+    (input.forkSessionId ?? input.targetSessionId)?.trim() ||
+    (input.fork ? undefined : input.sessionId?.trim())
+  if (target && sessionRunners.get(target)?.rsiAbort) {
+    return { ok: false, error: formatBi(staleGoal) }
+  }
+  const previous = target && loadPiSession(dshHome(), target)?.goal
   const result = rewindPiSession(dshHome(), input)
   if (result.ok && result.sessionId) {
+    if (previous && isRsiGoal(previous) && previous.id) clearRsiRun(dshHome(), previous.id)
     const runner = sessionRunners.get(result.sessionId)
     if (runner && !runner.running && runner.goal?.persistent) publishGoal(runner, null)
   }
@@ -2539,12 +2890,19 @@ export async function controlHarnessGoal(
   if (input.goalId && previous?.id !== input.goalId) {
     return { ok: false, goal: previous, error: formatBi(staleGoal) }
   }
+  if (
+    isRsiGoal(previous) &&
+    (input.action === 'complete' ||
+      (!hasPendingRsi(previous) && (input.action === 'pause' || input.action === 'resume')))
+  ) {
+    return { ok: false, goal: previous, error: formatBi(staleGoal) }
+  }
   if (previous?.persistent && input.action === 'resume') {
     const result = await runHarnessTask({
       sessionId: sid,
       task: '',
       mode: 'craft',
-      workspace: runner.workspace,
+      workspace: isRsiGoal(previous) ? previous.resumeOptions?.workspace : runner.workspace,
       sandboxMode: runner.sandboxMode,
       persistentMode: true,
       persistentResume: 'manual',
@@ -2587,6 +2945,13 @@ export async function controlHarnessGoal(
   }
   try {
     saveGoalState(runner, runner.goal)
+    if (
+      (input.action === 'end' || input.action === 'clear') &&
+      isRsiGoal(previous) &&
+      previous?.id
+    ) {
+      clearRsiRun(dshHome(), previous.id)
+    }
   } catch {
     return { ok: false, goal: runner.goal, error: formatBi(checkpointFailure) }
   }
@@ -2615,46 +2980,7 @@ export async function deleteHarnessSchedule(
 }
 
 export function classifyHarnessFileKind(ext: string): HarnessFileViewerKind {
-  const lower = ext.toLowerCase()
-  if (lower === '.md' || lower === '.mdx') return 'markdown'
-  if (lower === '.html' || lower === '.htm') return 'html'
-  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg'].includes(lower)) return 'image'
-  if (['.mp4', '.webm', '.mov', '.mkv', '.avi'].includes(lower)) return 'video'
-  if (['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac'].includes(lower)) return 'audio'
-  if (
-    [
-      '.txt',
-      '.json',
-      '.jsonl',
-      '.yaml',
-      '.yml',
-      '.toml',
-      '.xml',
-      '.csv',
-      '.ts',
-      '.tsx',
-      '.js',
-      '.mjs',
-      '.cjs',
-      '.vue',
-      '.css',
-      '.scss',
-      '.py',
-      '.cs',
-      '.cpp',
-      '.h',
-      '.glsl',
-      '.shader',
-      '.lua',
-      '.sh',
-      '.ps1',
-      '.ini',
-      '.cfg'
-    ].includes(lower)
-  ) {
-    return 'text'
-  }
-  return 'binary'
+  return chatFileKind(ext)
 }
 
 function resolveAllowedHarnessFilePath(
@@ -2716,8 +3042,136 @@ export async function writeHarnessTextFile(rawPath: string, content: string): Pr
   }
 }
 
+const previewUnavailable = defErrSimple(
+  'pi.preview.unavailable',
+  '无法预览文件，请确认文件位于当前聊天工作区或已打开的工程内。',
+  'Unable to preview this file. Check that it is in the active chat workspace or open project.'
+)
+const previewMissing = defErrSimple(
+  'pi.preview.missing',
+  '当前聊天工作区中未找到该文件，请检查文件名或相对路径。',
+  'File not found in the current chat workspace. Check the filename or relative path.'
+)
+const previewSearchLimit = defErrSimple(
+  'pi.preview.searchLimit',
+  '搜索范围过大，请使用从项目根目录开始的完整相对路径。',
+  'The search was too broad. Use the full path relative to the workspace root.'
+)
+const previewUnsupported = defErrSimple(
+  'pi.preview.unsupported',
+  '此文件格式不支持预览。',
+  'This file format cannot be previewed.'
+)
+const previewTooLarge = defErrSimple(
+  'pi.preview.tooLarge',
+  '文本文件超过 4 MiB，无法预览。',
+  'Text files larger than 4 MiB cannot be previewed.'
+)
+
+function isLocalPreviewPath(path: string): boolean {
+  if (!path || /^[\\/]{2}/.test(path) || path.includes('\0')) return false
+  if (process.platform !== 'win32') return true
+  // Reject drive-relative paths, device paths, and alternate data streams.
+  return (
+    !/^[\\/]|^[a-z]:(?![\\/])/i.test(path) && !path.slice(parse(path).root.length).includes(':')
+  )
+}
+
+function isPreviewRoot(path: string): boolean {
+  if (!isAbsolute(path) || !isLocalPreviewPath(path)) return false
+  const normalized = resolvePath(path)
+  return normalized !== parse(normalized).root
+}
+
+function isProjectModelPreview(project: string, candidate: string, absPath: string): boolean {
+  if (
+    !isModelFilePath(absPath) ||
+    !isPreviewRoot(project) ||
+    !isPathInsideRoot(candidate, project)
+  ) {
+    return false
+  }
+  const realProject = realpathSync.native(project)
+  if (!isPreviewRoot(realProject) || !isPathInsideRoot(absPath, realProject)) return false
+  return projectService
+    .listAssets()
+    .some(
+      (asset) =>
+        (asset.type === 'model' || asset.type === 'model3d') &&
+        asset.relativePath &&
+        relative(candidate, resolvePath(project, asset.relativePath)) === ''
+    )
+}
+
+// Unlike external open/reveal, preview never grants access based on file existence.
+async function previewHarnessFile(
+  input: OpenHarnessFileInput,
+  path: string
+): Promise<OpenHarnessFileResult> {
+  const unavailable = { ok: false, error: formatBi(previewUnavailable) }
+  try {
+    const project = projectService.isOpen() ? projectService.getRoot() : ''
+    const workspace = input.workspace?.trim() || project
+    if (!isLocalPreviewPath(path) || (!isAbsolute(path) && !isPreviewRoot(workspace))) {
+      return unavailable
+    }
+    let candidate = resolvePath(workspace, path)
+    const root = [workspace, project].find(
+      (dir) => isPreviewRoot(dir) && isPathInsideRoot(candidate, dir)
+    )
+    if (!root) return unavailable
+    const realRoot = realpathSync.native(root)
+    if (!isPreviewRoot(realRoot) || !statSync(realRoot).isDirectory()) return unavailable
+    let absPath: string
+    try {
+      absPath = realpathSync.native(candidate)
+    } catch (error) {
+      // Citations such as "StageEditor.cs:24" omit the parent directories.
+      // Only missing relative paths may be expanded, and only within this chat.
+      if (
+        (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+        isAbsolute(path) ||
+        root !== workspace ||
+        !extname(path)
+      )
+        return unavailable
+      const matches = await findPreviewMatches(realRoot, path)
+      if (!matches) return { ok: false, error: formatBi(previewSearchLimit) }
+      if (!matches.length) return { ok: false, error: formatBi(previewMissing) }
+      if (matches.length > 1) return { ok: false, matches }
+      candidate = resolvePath(root, matches[0]!)
+      absPath = realpathSync.native(candidate)
+    }
+    if (!isPathInsideRoot(absPath, realRoot)) return unavailable
+    const stat = statSync(absPath)
+    if (!stat.isFile()) return unavailable
+    const ext = extname(absPath).toLowerCase()
+    const kind = classifyHarnessFileKind(ext)
+    const info = { ok: true, absPath, fileName: basename(absPath), ext, kind, sizeBytes: stat.size }
+    if (kind === 'image' || kind === 'video' || kind === 'audio') {
+      return {
+        ...info,
+        mediaUrl: 'studio-media://asset?path=' + encodeURIComponent(absPath) + '&preview=1'
+      }
+    }
+    // The model viewer resolves registered assets separately. Only send file metadata.
+    if (kind === 'binary') {
+      return isProjectModelPreview(project, candidate, absPath)
+        ? info
+        : { ok: false, error: formatBi(previewUnsupported) }
+    }
+    if (stat.size > 4 * 1024 * 1024) return { ok: false, error: formatBi(previewTooLarge) }
+    const bytes = readFileSync(absPath)
+    if (bytes.includes(0)) return { ok: false, error: formatBi(previewUnsupported) }
+    return { ...info, content: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+  } catch {
+    return unavailable
+  }
+}
+
 export async function openHarnessFile(input: OpenHarnessFileInput): Promise<OpenHarnessFileResult> {
   const rawPath = String(input?.path ?? input?.filePath ?? '').trim()
+  if (input?.mode === 'preview') return previewHarnessFile(input, rawPath)
   if (!rawPath) return { ok: false, error: '文件路径为空' }
   const isWrite = input?.mode === 'write'
   const absPath = resolveAllowedHarnessFilePath(rawPath, {

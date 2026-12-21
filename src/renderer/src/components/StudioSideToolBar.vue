@@ -22,26 +22,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { DockviewApi, IDockviewPanel } from 'dockview-vue'
+import { computed } from 'vue'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import {
-  rebalanceHorizontalColumns,
-  resolveSidePanelSizeOptions,
-  setChatPanelVisible,
   SIDE_PANEL_IDS,
   sidePanelCollapsed,
-  toggleSidePanelCollapsed,
   type SidePanelId
 } from '../editor/workbench/sidePanelCollapse'
 
 const CHAT_PANEL_ID = 'chat'
-const CHAT_PANEL_WIDTH = 320
-const CHAT_PANEL_MIN_WIDTH = 220
 
-const props = defineProps<{
-  dockApi: DockviewApi | null
-}>()
+const props = defineProps<{ chatOpen: boolean }>()
+const emit = defineEmits<{ toggleChat: []; toggleSide: [id: SidePanelId] }>()
 
 const { t } = useStudioI18n()
 
@@ -56,9 +48,6 @@ type RailItem = {
   label: string
 }
 
-/** chat 是普通 dock 面板，不参与侧栏收起体系；这里单独维护其开关状态 */
-const chatOpen = ref(false)
-
 const items = computed<RailItem[]>(() => [
   ...SIDE_PANEL_IDS.map((id) => ({
     id,
@@ -69,7 +58,7 @@ const items = computed<RailItem[]>(() => [
 ])
 
 function isActive(item: RailItem): boolean {
-  if (item.id === CHAT_PANEL_ID) return chatOpen.value
+  if (item.id === CHAT_PANEL_ID) return props.chatOpen
   return !sidePanelCollapsed[item.id]
 }
 
@@ -79,72 +68,9 @@ function buttonTitle(item: RailItem): string {
 }
 
 function onToggle(id: RailItem['id']): void {
-  if (id === CHAT_PANEL_ID) {
-    toggleChat()
-    return
-  }
-  const api = props.dockApi?.getPanel(id)?.api
-  if (!api) return
-  toggleSidePanelCollapsed(api, resolveSidePanelSizeOptions(id))
+  if (id === CHAT_PANEL_ID) emit('toggleChat')
+  else emit('toggleSide', id)
 }
-
-function chatPanel(api: DockviewApi): IDockviewPanel | undefined {
-  return api.getPanel(CHAT_PANEL_ID)
-}
-
-function syncChatState(api: DockviewApi): void {
-  const panel = chatPanel(api)
-  chatOpen.value = !!panel && panel.api.isVisible
-}
-
-function toggleChat(): void {
-  const api = props.dockApi
-  if (!api) return
-  const panel = chatPanel(api)
-  if (!panel) {
-    api.addPanel({
-      id: CHAT_PANEL_ID,
-      component: 'chat',
-      title: t('studio.panel.chat'),
-      position: {
-        referencePanel: api.getPanel('inspector')?.id ?? api.getPanel('assets')?.id ?? 'workspace',
-        direction: 'right'
-      },
-      initialWidth: CHAT_PANEL_WIDTH,
-      minimumWidth: CHAT_PANEL_MIN_WIDTH
-    })
-    rebalanceHorizontalColumns(api, { chat: CHAT_PANEL_WIDTH })
-    syncChatState(api)
-    return
-  }
-  const nextVisible = !panel.api.isVisible
-  setChatPanelVisible(api, nextVisible, CHAT_PANEL_WIDTH)
-  syncChatState(api)
-}
-
-let disposables: Array<{ dispose(): void }> = []
-
-watch(
-  () => props.dockApi,
-  (api) => {
-    for (const d of disposables) d.dispose()
-    disposables = []
-    if (!api) return
-    syncChatState(api)
-    disposables = [
-      api.onDidLayoutChange(() => syncChatState(api)),
-      api.onDidRemovePanel((panel) => {
-        if (panel.id === CHAT_PANEL_ID) chatOpen.value = false
-      })
-    ]
-  },
-  { immediate: true }
-)
-
-onBeforeUnmount(() => {
-  for (const d of disposables) d.dispose()
-  disposables = []
-})
 </script>
 
 <style scoped>

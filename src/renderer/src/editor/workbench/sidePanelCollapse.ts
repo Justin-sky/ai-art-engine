@@ -3,6 +3,9 @@ import type { DockviewApi, DockviewPanelApi, IDockviewPanel } from 'dockview-vue
 
 /** Collapsed panels leave the dock (Rider-style); the right rail owns the affordance. */
 export const SIDE_COLLAPSE_WIDTH = 0
+export const CHAT_PANEL_MIN_WIDTH = 168 + 240
+const CANVAS_PREFERRED_MIN = 320
+const CANVAS_COMPACT_MIN = 160
 export type SidePanelId = 'assets' | 'inspector'
 
 export const SIDE_PANEL_IDS: readonly SidePanelId[] = ['assets', 'inspector']
@@ -769,6 +772,24 @@ function readDockContainerWidth(dock: DockviewApi): number {
   return typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1600
 }
 
+export function defaultDockChatWidth(total: number, assets: number, inspector: number): number {
+  const preferred = Math.min(700, Math.max(640, Math.round(total * 0.4)))
+  const available = Math.floor(total - assets - inspector - CANVAS_PREFERRED_MIN)
+  return Math.max(CHAT_PANEL_MIN_WIDTH, Math.min(preferred, available))
+}
+
+// Let Dockview clamp older layouts to the new minimum without replacing existing grid sizes.
+export function withChatPanelMinimum(layout: Parameters<DockviewApi['fromJSON']>[0]) {
+  const chat = layout.panels.chat
+  if (!chat) return layout
+  const minimumWidth = Math.max(chat.minimumWidth ?? 0, CHAT_PANEL_MIN_WIDTH)
+  const locked = chat.maximumWidth !== undefined && chat.maximumWidth <= minimumWidth
+  if (chat.minimumWidth === minimumWidth && !locked) return layout
+  const panel = { ...chat, minimumWidth }
+  if (locked) delete panel.maximumWidth
+  return { ...layout, panels: { ...layout.panels, chat: panel } }
+}
+
 /**
  * 在四栏水平布局 `[ assets | workspace | inspector | chat ]` 中，
  * Dockview 的 `splitview.resizeView(index, width)` 默认推动 `index` 右侧的分割条：
@@ -782,7 +803,7 @@ export function rebalanceHorizontalColumns(
   dock: DockviewApi,
   overrides?: Partial<Record<'assets' | 'inspector' | 'chat', number>>
 ): void {
-  if (areSidePanelsTabbed(dock)) return
+  if (dock.hasMaximizedGroup?.() || areSidePanelsTabbed(dock)) return
   const assetsPanel = dock.getPanel('assets')
   const inspectorPanel = dock.getPanel('inspector')
   if (
@@ -799,30 +820,43 @@ export function rebalanceHorizontalColumns(
   if (!workspacePanel) return
   const chatPanel = dock.getPanel('chat')
 
-  const totalW = readDockContainerWidth(dock)
+  const totalW = Math.floor(readDockContainerWidth(dock))
   const assetsVisible =
     !!assetsPanel && !sidePanelCollapsed.assets && assetsPanel.api.isVisible !== false
   const inspectorVisible =
     !!inspectorPanel && !sidePanelCollapsed.inspector && inspectorPanel.api.isVisible !== false
   const chatVisible = !!chatPanel && chatPanel.api.isVisible !== false
 
-  const assetsW = assetsVisible
+  let assetsW = assetsVisible
     ? Math.round(
         overrides?.assets ?? resolveExpandedWidth('assets', resolveSidePanelSizeOptions('assets'))
       )
     : 0
-  const inspectorW = inspectorVisible
+  let inspectorW = inspectorVisible
     ? Math.round(
         overrides?.inspector ??
           resolveExpandedWidth('inspector', resolveSidePanelSizeOptions('inspector'))
       )
     : 0
+  // A small window can have two oversized remembered side panels. Only shrink them when
+  // even a two-column chat would leave no usable space for the canvas.
+  const reserve = (chatVisible ? CHAT_PANEL_MIN_WIDTH : 0) + CANVAS_COMPACT_MIN
+  const shortage = assetsW + inspectorW + reserve - totalW
+  if (shortage > 0) {
+    const assetsSlack = Math.max(0, assetsW - (assetsPanel?.minimumWidth ?? 220))
+    const inspectorSlack = Math.max(0, inspectorW - (inspectorPanel?.minimumWidth ?? 220))
+    const fraction = Math.min(1, shortage / (assetsSlack + inspectorSlack || 1))
+    assetsW -= Math.round(assetsSlack * fraction)
+    inspectorW -= Math.round(inspectorSlack * fraction)
+  }
+  const room = Math.max(0, totalW - assetsW - inspectorW)
   const rawChatW = overrides?.chat ?? (chatPanel ? readPanelWidth(chatPanel.api) : 0)
+  const desired =
+    rawChatW > 16 ? Math.round(rawChatW) : defaultDockChatWidth(totalW, assetsW, inspectorW)
   const chatW = chatVisible
-    ? Math.round(rawChatW > 16 ? rawChatW : Math.min(420, Math.max(240, totalW * 0.21)))
+    ? Math.min(room, Math.max(CHAT_PANEL_MIN_WIDTH, Math.min(desired, room - CANVAS_COMPACT_MIN)))
     : 0
-
-  const workspaceW = Math.max(320, Math.round(totalW - assetsW - inspectorW - chatW))
+  const workspaceW = room - chatW
 
   const prevUnlocking = unlockingConstraints
   unlockingConstraints = true
@@ -843,71 +877,8 @@ export function rebalanceHorizontalColumns(
   }
 }
 
-export const CHAT_SIDEBAR_WIDTH = 226
-
-let lastChatExpandedWidth = 0
-let chatSidebarExpanded = false
-let chatWidthBeforeSidebar = 0
-let chatExpandedTargetWidth = 0
-
-/**
- * 切换 AI 对话面板内左侧栏（工程/历史会话栏）展开态时，
- * 同步向左扩展或收缩 Dockview 的 `chat` 面板宽度（由中心 `workspace` 画布让出/回收空间，保持 `assets` 与 `inspector` 宽度不变），
- * 避免展开内侧栏时挤压右侧主对话区域。
- */
-export function setChatSidebarExpanded(expanded: boolean, sidebarWidth = CHAT_SIDEBAR_WIDTH): void {
-  const dock = dockApiRef
-  if (!dock) {
-    chatSidebarExpanded = expanded
-    return
-  }
-  const chatPanel = dock.getPanel('chat')
-  if (!chatPanel || chatPanel.api.isVisible === false) {
-    chatSidebarExpanded = expanded
-    return
-  }
-  if (expanded === chatSidebarExpanded) return
-
-  const assetsPanel = dock.getPanel('assets')
-  const inspectorPanel = dock.getPanel('inspector')
-  const assetsPreW = assetsPanel && !sidePanelCollapsed.assets ? readPanelWidth(assetsPanel.api) : 0
-  const inspectorPreW =
-    inspectorPanel && !sidePanelCollapsed.inspector ? readPanelWidth(inspectorPanel.api) : 0
-  const liveChatW = readPanelWidth(chatPanel.api)
-  const totalW = readDockContainerWidth(dock)
-  const fallbackBaseW = Math.min(420, Math.max(260, Math.round(totalW * 0.21)))
-
-  let targetChatW: number
-  if (expanded) {
-    const baseW = liveChatW >= 200 ? liveChatW : fallbackBaseW
-    chatWidthBeforeSidebar = baseW
-    targetChatW = Math.round(
-      Math.min(Math.max(totalW * 0.58, baseW + sidebarWidth), baseW + sidebarWidth)
-    )
-    // 在极窄窗口下给中心画布至少留出 320px
-    const maxAllowedChatW = Math.max(240 + sidebarWidth, totalW - assetsPreW - inspectorPreW - 320)
-    targetChatW = Math.round(Math.min(targetChatW, maxAllowedChatW))
-    chatExpandedTargetWidth = targetChatW
-  } else {
-    const userResizedWhileOpen =
-      chatExpandedTargetWidth > 0 && Math.abs(liveChatW - chatExpandedTargetWidth) > 6
-    if (!userResizedWhileOpen && chatWidthBeforeSidebar >= 200) {
-      targetChatW = Math.round(chatWidthBeforeSidebar)
-    } else {
-      targetChatW = Math.round(Math.max(240, liveChatW - sidebarWidth))
-    }
-    chatExpandedTargetWidth = 0
-  }
-
-  chatSidebarExpanded = expanded
-  lastChatExpandedWidth = targetChatW
-
-  rebalanceHorizontalColumns(dock, {
-    ...(assetsPreW > 16 ? { assets: assetsPreW } : {}),
-    ...(inspectorPreW > 16 ? { inspector: inspectorPreW } : {}),
-    chat: targetChatW
-  })
-}
+// Scope the hidden width to a single panel, so a new layout never inherits the previous one.
+const hiddenChatWidths = new WeakMap<IDockviewPanel, number>()
 
 /**
  * 切换右侧 AI 对话面板显隐：
@@ -917,31 +888,26 @@ export function setChatSidebarExpanded(expanded: boolean, sidebarWidth = CHAT_SI
 export function setChatPanelVisible(
   dock: DockviewApi,
   visible: boolean,
-  defaultChatWidth = 340
+  defaultChatWidth?: number
 ): void {
   const chatPanel = dock.getPanel('chat')
-  if (!chatPanel) return
+  if (!chatPanel || dock.hasMaximizedGroup?.()) return
   const assetsPanel = dock.getPanel('assets')
   const inspectorPanel = dock.getPanel('inspector')
   const assetsPreW = assetsPanel && !sidePanelCollapsed.assets ? readPanelWidth(assetsPanel.api) : 0
   const inspectorPreW =
     inspectorPanel && !sidePanelCollapsed.inspector ? readPanelWidth(inspectorPanel.api) : 0
-  const maxRememberedChatW = chatSidebarExpanded ? 480 + CHAT_SIDEBAR_WIDTH : 480
   if (!visible) {
     const liveChatW = readPanelWidth(chatPanel.api)
-    if (liveChatW >= 200) {
-      lastChatExpandedWidth = Math.round(Math.min(maxRememberedChatW, liveChatW))
-    }
+    if (liveChatW > 16) hiddenChatWidths.set(chatPanel, Math.round(liveChatW))
   }
-  const fallbackChatW = chatSidebarExpanded
-    ? Math.round(defaultChatWidth + CHAT_SIDEBAR_WIDTH)
-    : Math.round(defaultChatWidth)
-  const targetChatW = lastChatExpandedWidth >= 200 ? lastChatExpandedWidth : fallbackChatW
   const prevUnlocking = unlockingConstraints
   unlockingConstraints = true
   try {
     chatPanel.api.group?.api.setVisible(visible)
     if (visible) chatPanel.api.setActive()
+    const targetChatW =
+      hiddenChatWidths.get(chatPanel) ?? (readPanelWidth(chatPanel.api) || defaultChatWidth)
     rebalanceHorizontalColumns(dock, {
       ...(assetsPreW > 16 ? { assets: assetsPreW } : {}),
       ...(inspectorPreW > 16 ? { inspector: inspectorPreW } : {}),

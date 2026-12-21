@@ -15,8 +15,8 @@
  */
 import { execFile } from 'child_process'
 import { createHash } from 'crypto'
-import { readFileSync, statSync } from 'fs'
-import { resolve, sep } from 'path'
+import { lstat, open, realpath, stat } from 'fs/promises'
+import { isAbsolute, parse, relative, resolve, sep } from 'path'
 import { promisify } from 'util'
 import {
   buildUntrackedDiff,
@@ -28,6 +28,7 @@ import {
   type GitFileDiffResult,
   type GitNumstat,
   type GitReason,
+  type GitStatusEntry,
   type GitStatusResult
 } from '@shared/git'
 import { projectService } from './projectService'
@@ -47,7 +48,14 @@ const FINGERPRINT_INLINE_MAX_BYTES = 4 * 1024 * 1024
 let gitBinCache: string | null | undefined
 
 function gitArgs(args: string[]): string[] {
-  return ['-c', 'core.quotepath=false', ...args]
+  return [
+    '--literal-pathspecs',
+    '-c',
+    'core.quotepath=false',
+    '-c',
+    'core.fsmonitor=false',
+    ...args
+  ]
 }
 
 async function ensureGitBin(): Promise<string | null> {
@@ -83,6 +91,10 @@ async function runGit(
   const bin = await ensureGitBin()
   if (!bin) return { ok: false, stdout: '', stderr: 'git-not-found' }
   try {
+    const env = { ...process.env }
+    // A parent Git process must not redirect commands to another working tree or index.
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'])
+      delete env[key]
     const { stdout, stderr } = await execFileAsync(bin, args, {
       cwd,
       timeout: GIT_TIMEOUT_MS,
@@ -90,9 +102,10 @@ async function runGit(
       windowsHide: true,
       encoding: 'utf8',
       env: {
-        ...process.env,
+        ...env,
         GIT_TERMINAL_PROMPT: '0',
         GIT_OPTIONAL_LOCKS: '0',
+        GIT_NO_LAZY_FETCH: '1',
         GIT_PAGER: 'cat',
         GIT_EDITOR: 'true'
       }
@@ -108,59 +121,96 @@ async function runGit(
   }
 }
 
-/** 工程内相对路径 → 绝对路径；越界返回 null（第一道闸在调用方 isSafeRelativePath） */
-function resolveInside(root: string, relPath: string): string | null {
-  const rootAbs = resolve(root)
-  const abs = resolve(rootAbs, relPath)
-  if (abs !== rootAbs && !abs.startsWith(rootAbs + sep)) return null
-  return abs
-}
-
-/**
- * 工作区内容指纹：只用于判断「两次采集之间文件是否变化」。
- * 文本以内联 sha1 精确比对；超大文件（媒体）退化为体积 + mtime，避免读几十 MB。
- */
-function fingerprintFile(abs: string): string {
+async function gitWorkspaceRoot(workspace?: string): Promise<string | undefined> {
   try {
-    const stat = statSync(abs)
-    if (!stat.isFile()) return ''
-    if (stat.size > FINGERPRINT_INLINE_MAX_BYTES) {
-      return `big:${stat.size}:${Math.round(stat.mtimeMs)}`
-    }
-    return createHash('sha1').update(readFileSync(abs)).digest('hex')
+    const selected =
+      workspace === undefined && projectService.isOpen() ? projectService.getRoot() : workspace
+    if (!selected || !isAbsolute(selected) || /^[\\/]{2}/.test(selected)) return
+    if (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(selected)) return
+    const root = await realpath(selected)
+    if (root === parse(root).root || /^[\\/]{2}/.test(root) || !(await stat(root)).isDirectory())
+      return
+    return root
   } catch {
-    return ''
+    return undefined
   }
 }
 
-/** 读取文本文件（超限截断）；二进制（含 NUL）或不可读返回 null */
-function readTextFileLimited(abs: string, maxBytes: number): string | null {
+function safeGitPath(path: string): boolean {
+  return (
+    isSafeRelativePath(path) &&
+    !path.includes(':') &&
+    !path.split(/[\\/]/).some((part) => !part || part === '.' || part.toLowerCase() === '.git')
+  )
+}
+
+// Porcelain v1 always reports repository-relative names, even when the pathspec is ".".
+function workspaceEntries(stdout: string, prefix: string): GitStatusEntry[] {
+  const entries: GitStatusEntry[] = []
+  for (const entry of parseGitStatusPorcelain(stdout)) {
+    if (!entry.path.startsWith(prefix)) continue
+    const path = entry.path.slice(prefix.length)
+    if (!safeGitPath(path)) continue
+    const oldPath = entry.oldPath?.startsWith(prefix) ? entry.oldPath.slice(prefix.length) : ''
+    entries.push({ path, status: entry.status, ...(safeGitPath(oldPath) ? { oldPath } : {}) })
+  }
+  return entries
+}
+
+// Keep missing files eligible for a deletion diff, but reject directories and redirected paths.
+async function gitFileTarget(root: string, path: string) {
+  const abs = resolve(root, path)
+  if (!abs.startsWith(root + sep)) return
   try {
-    const stat = statSync(abs)
-    if (!stat.isFile()) return null
-    const buffer = readFileSync(abs)
-    const slice = buffer.subarray(0, maxBytes)
-    if (slice.includes(0)) return null
-    return slice.toString('utf8')
+    const info = await lstat(abs)
+    if (!info.isFile() || relative(abs, await realpath(abs)) !== '') return
+    return { abs, info }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing' as const
+    return undefined
+  }
+}
+
+// Read small files once, with a hard cap, and verify the opened file still matches.
+async function workingFile(root: string, path: string, limit: number) {
+  const target = await gitFileTarget(root, path)
+  if (!target || target === 'missing') return
+  const { abs, info } = target
+  try {
+    if (info.size > limit) return { hash: 'big:' + info.size + ':' + info.mtimeMs }
+    const file = await open(abs, 'r')
+    try {
+      const opened = await file.stat()
+      if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) return
+      const buffer = Buffer.alloc(info.size)
+      let offset = 0
+      while (offset < buffer.length) {
+        const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset)
+        if (!bytesRead) break
+        offset += bytesRead
+      }
+      return { bytes: buffer.subarray(0, offset) }
+    } finally {
+      await file.close()
+    }
   } catch {
-    return null
+    return undefined
   }
 }
 
 /** 未跟踪文件没有 numstat：按行数补一个「全部新增」的统计 */
-function untrackedStat(abs: string): GitNumstat {
-  const text = readTextFileLimited(abs, UNTRACKED_MAX_BYTES)
-  if (text === null) return { additions: 0, deletions: 0, binary: true }
-  const lines = text.split('\n')
+function untrackedStat(bytes?: Buffer): GitNumstat {
+  if (!bytes || bytes.includes(0)) return { additions: 0, deletions: 0, binary: true }
+  const lines = bytes.toString('utf8').split('\n')
   if (lines.length && lines[lines.length - 1] === '') lines.pop()
   return { additions: lines.length, deletions: 0, binary: false }
 }
 
 /**
  * 采集当前工程的 git 变更（相对 HEAD，含未跟踪文件，遵守 .gitignore）。
- * 路径以工程根为基准（`--relative`），因此工程位于仓库子目录时也能直接展示。
+ * status 按工作区路径筛选后剥离仓库前缀，diff 使用 --relative，二者均相对工作区根目录。
  */
-export async function readGitStatus(): Promise<GitStatusResult> {
+export async function readGitStatus(workspace?: string): Promise<GitStatusResult> {
   const base: GitStatusResult = {
     available: true,
     isRepo: false,
@@ -169,24 +219,22 @@ export async function readGitStatus(): Promise<GitStatusResult> {
     files: [],
     reason: 'no-project'
   }
-  if (!projectService.isOpen()) return base
-  const root = projectService.getRoot()
+  const root = await gitWorkspaceRoot(workspace)
+  if (!root) return base
   if (!(await ensureGitBin())) return { ...base, available: false, reason: 'no-git' }
 
-  const inside = await runGit(gitArgs(['rev-parse', '--is-inside-work-tree']), root)
-  if (!inside.ok || inside.stdout.trim() !== 'true') {
+  const topLevel = await runGit(gitArgs(['rev-parse', '--show-toplevel', '--show-prefix']), root)
+  if (!topLevel.ok) {
     return { ...base, available: true, reason: 'not-a-repo' }
   }
 
-  const topLevel = await runGit(gitArgs(['rev-parse', '--show-toplevel']), root)
-  const repoRoot = topLevel.ok ? topLevel.stdout.trim() || root : root
-  const head = await runGit(gitArgs(['rev-parse', '--abbrev-ref', 'HEAD']), root)
+  const [repoRoot, prefix = ''] = topLevel.stdout.split(/\r?\n/)
+  const [head, statusRes] = await Promise.all([
+    runGit(gitArgs(['rev-parse', '--abbrev-ref', 'HEAD']), root),
+    runGit(gitArgs(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']), root)
+  ])
   const branch = head.ok ? head.stdout.trim() : ''
 
-  const statusRes = await runGit(
-    gitArgs(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--relative']),
-    root
-  )
   if (!statusRes.ok) {
     return {
       ...base,
@@ -197,24 +245,43 @@ export async function readGitStatus(): Promise<GitStatusResult> {
       message: statusRes.stderr.trim()
     }
   }
-  const entries = parseGitStatusPorcelain(statusRes.stdout)
+  const entries = workspaceEntries(statusRes.stdout, prefix)
 
-  // numstat 只覆盖已跟踪文件；空仓库（无 HEAD）时整体失败，此时全部按未跟踪补统计
-  const statsRes = await runGit(gitArgs(['diff', '--numstat', 'HEAD', '--relative']), root)
-  const stats: Map<string, GitNumstat> = statsRes.ok ? parseGitNumstat(statsRes.stdout) : new Map()
+  let stats = new Map<string, GitNumstat>()
+  if (head.ok && entries.some((entry) => entry.status !== 'untracked')) {
+    const result = await runGit(
+      gitArgs([
+        'diff',
+        '--numstat',
+        '--relative',
+        '--no-ext-diff',
+        '--no-textconv',
+        'HEAD',
+        '--',
+        '.'
+      ]),
+      root
+    )
+    if (result.ok) stats = parseGitNumstat(result.stdout)
+  }
 
   const fingerprints = new Map<string, string>()
-  for (const entry of entries) {
-    if (entry.status === 'deleted') {
-      fingerprints.set(entry.path, '')
-      continue
-    }
-    const abs = resolveInside(root, entry.path)
-    if (!abs) continue
-    fingerprints.set(entry.path, fingerprintFile(abs))
-    if (entry.status === 'untracked' && !stats.has(entry.path)) {
-      stats.set(entry.path, untrackedStat(abs))
-    }
+  const inspect = async (entry: GitStatusEntry): Promise<void> => {
+    if (entry.status === 'deleted') return
+    const added = entry.status === 'untracked' || (entry.status === 'added' && !head.ok)
+    const limit = stats.get(entry.path)?.binary
+      ? 0
+      : added
+        ? UNTRACKED_MAX_BYTES
+        : FINGERPRINT_INLINE_MAX_BYTES
+    const file = await workingFile(root, entry.path, limit)
+    if (!file) return
+    fingerprints.set(entry.path, file.hash ?? createHash('sha1').update(file.bytes).digest('hex'))
+    if (added) stats.set(entry.path, untrackedStat(file.bytes))
+  }
+  // Bound concurrent file handles and in-flight buffers for large working trees.
+  for (let i = 0; i < entries.length; i += 8) {
+    await Promise.all(entries.slice(i, i + 8).map(inspect))
   }
 
   return {
@@ -222,7 +289,11 @@ export async function readGitStatus(): Promise<GitStatusResult> {
     isRepo: true,
     repoRoot,
     branch,
-    files: mergeGitChangeFiles(entries, stats, fingerprints),
+    files: mergeGitChangeFiles(
+      entries.filter((entry) => entry.status === 'deleted' || fingerprints.has(entry.path)),
+      stats,
+      fingerprints
+    ),
     reason: ''
   }
 }
@@ -233,24 +304,42 @@ export async function readGitStatus(): Promise<GitStatusResult> {
  * 这样对话卡里点开任何文件都能看到内容。
  */
 export async function readGitFileDiff(input: GitFileDiffInput): Promise<GitFileDiffResult> {
-  const path = String(input?.path ?? '').trim()
+  const path = String(input?.path ?? '').replace(/\\/g, '/')
   const empty: GitFileDiffResult = { path, diff: '', truncated: false, binary: false }
-  if (!projectService.isOpen() || !isSafeRelativePath(path)) return empty
-  const root = projectService.getRoot()
-  const abs = resolveInside(root, path)
-  if (!abs) return empty
+  if (!safeGitPath(path)) return empty
+  const root = await gitWorkspaceRoot(input?.workspace)
+  if (!root || !(await gitFileTarget(root, path))) return empty
   if (!(await ensureGitBin())) return empty
 
   const res = await runGit(
-    gitArgs(['diff', '--no-color', '--no-ext-diff', '-U3', 'HEAD', '--', path]),
+    gitArgs([
+      'diff',
+      '--relative',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-textconv',
+      '-U3',
+      'HEAD',
+      '--',
+      path
+    ]),
     root
   )
   let diff = res.ok ? res.stdout : ''
   const binary = /^Binary files .* differ$/m.test(diff)
   if (!diff.trim()) {
-    // HEAD 里没有该文件（未跟踪 / 尚未提交的新文件）：读工作区内容合成 diff
-    const text = readTextFileLimited(abs, UNTRACKED_MAX_BYTES)
-    if (text !== null && text.trim()) diff = buildUntrackedDiff(path, text)
+    // Never turn a clean, ignored, or non-repo file into a synthetic full-file diff.
+    const status = await runGit(
+      gitArgs(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', path]),
+      root
+    )
+    if (!status.ok) return empty
+    const [entry] = parseGitStatusPorcelain(status.stdout)
+    if (entry?.status !== 'untracked' && entry?.status !== 'added') return empty
+    const file = await workingFile(root, path, UNTRACKED_MAX_BYTES)
+    if (!file) return empty
+    if (!file.bytes || file.bytes.includes(0)) return { ...empty, binary: true }
+    diff = buildUntrackedDiff(path, file.bytes.toString('utf8'))
   }
 
   const truncated = diff.length > DIFF_MAX_CHARS

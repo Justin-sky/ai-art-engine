@@ -13,6 +13,7 @@
  * - 内联 `@路径` / `@image:路径` 沿用既有语义：图片出卡片，其它出文本 chip。
  */
 import { Marked, type Tokens } from 'marked'
+import { chatFileSpans, chatFileTarget, type ChatFileReference } from './chatFileReferences'
 
 /** 代码块复制按钮图标：默认复制，`.copied` 时由 CSS 换成对勾 */
 const COPY_ICON =
@@ -28,6 +29,8 @@ const DONE_ICON =
 export interface ChatMarkdownLabels {
   /** 代码块复制按钮的 title / aria-label；渲染器不含界面文案，由调用方按当前语言传入 */
   copyCode: string
+  /** Turn local references into actions when the host provides a file preview. */
+  previewFiles?: boolean
 }
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i
@@ -119,10 +122,39 @@ function isSafeHref(href: string): boolean {
 }
 
 /** 解析器按文案缓存：renderer 闭包捕获 labels，语言切换时才重建 */
-let cachedParser: { copyCode: string; parser: Marked } | null = null
+let cachedParser: (ChatMarkdownLabels & { parser: Marked }) | null = null
+
+function previewButton({ path, range }: ChatFileReference, label: string, inline = false): string {
+  const lines = range ? ` data-line-start="${range.start}" data-line-end="${range.end}"` : ''
+  const location = range ? `:${range.start}${range.end !== range.start ? '-' + range.end : ''}` : ''
+  const attrs = `class="md-file-ref" data-chat-file="${attrValue(path)}"${lines} title="${attrValue(path + location)}"`
+  // A button is an atomic box. Long source paths must be able to wrap along with
+  // the surrounding text so the next comma and line range stay on the same line.
+  return inline
+    ? `<span role="button" tabindex="0" ${attrs}>${label}</span>`
+    : `<button type="button" ${attrs}>${label}</button>`
+}
+
+function renderFileSpans(text: string, inlineCode: boolean): string {
+  const render = inlineCode ? escapeChatText : substituteInlineRefs
+  let out = ''
+  let last = 0
+  for (const span of chatFileSpans(text, inlineCode)) {
+    out += render(text.slice(last, span.from))
+    const label = escapeChatText(text.slice(span.from, span.to)).replace(/[/\\]/g, '$&<wbr>')
+    out += previewButton(span, label, true)
+    last = span.to
+  }
+  return out + render(text.slice(last))
+}
 
 function parserFor(labels: ChatMarkdownLabels): Marked {
-  if (cachedParser?.copyCode === labels.copyCode) return cachedParser.parser
+  if (
+    cachedParser?.copyCode === labels.copyCode &&
+    cachedParser.previewFiles === labels.previewFiles
+  )
+    return cachedParser.parser
+  let inLink = false
   const parser = new Marked({
     gfm: true,
     // 对话场景按「单个换行即换行」更贴近模型的书写习惯
@@ -133,10 +165,14 @@ function parserFor(labels: ChatMarkdownLabels): Marked {
       text(token: Tokens.Text | Tokens.Escape) {
         // 紧凑列表的 text 包含行内子节点。只对叶文本做转义和 @ 引用替换。
         if (token.type === 'text' && token.tokens) return this.parser.parseInline(token.tokens)
-        return substituteInlineRefs(token.text)
+        return labels.previewFiles && !inLink
+          ? renderFileSpans(token.text, false)
+          : substituteInlineRefs(token.text)
       },
       codespan({ text }: Tokens.Codespan) {
-        return `<code class="md-code-inline">${escapeChatText(text)}</code>`
+        const content =
+          labels.previewFiles && !inLink ? renderFileSpans(text, true) : escapeChatText(text)
+        return `<code class="md-code-inline">${content}</code>`
       },
       code({ text, lang }: Tokens.Code) {
         const language = (lang ?? '').trim().split(/\s+/)[0] ?? ''
@@ -156,8 +192,17 @@ function parserFor(labels: ChatMarkdownLabels): Marked {
       },
       link({ href, tokens }: Tokens.Link) {
         // 子 token 走本实例的 renderer，因此文本照常转义（this.parser 由 marked 注入）
-        const label = this.parser.parseInline(tokens)
-        if (!isSafeHref(href)) return label
+        let label: string
+        inLink = true
+        try {
+          label = this.parser.parseInline(tokens)
+        } finally {
+          inLink = false
+        }
+        if (!isSafeHref(href)) {
+          const file = labels.previewFiles && chatFileTarget(href)
+          return file ? previewButton(file, label) : label
+        }
         return (
           `<a class="md-link" href="${attrValue(href)}" target="_blank" rel="noopener noreferrer">` +
           `${label}</a>`
@@ -170,7 +215,7 @@ function parserFor(labels: ChatMarkdownLabels): Marked {
       }
     }
   })
-  cachedParser = { copyCode: labels.copyCode, parser }
+  cachedParser = { ...labels, parser }
   return parser
 }
 
@@ -222,7 +267,7 @@ export function renderChatMarkdown(
 ): string {
   const sanitized = stripChatDsmlMarkup(text)
   if (!sanitized) return ''
-  const key = `${labels.copyCode}\u0000${sanitized}`
+  const key = `${labels.previewFiles ? 1 : 0}\u0000${labels.copyCode}\u0000${sanitized}`
   if (cachedHtml?.key === key) return cachedHtml.html
   const html = parserFor(labels).parse(sanitized) as string
   cachedHtml = { key, html }
