@@ -28,6 +28,8 @@ const props = defineProps<{
   goal: HarnessGoalView | null
   workspace: string
   canConfigure: boolean
+  remote?: boolean
+  readOnly?: boolean
 }>()
 const emit = defineEmits<{
   save: [config: RsiConfig]
@@ -45,7 +47,7 @@ const available = computed<RsiPage[]>(() => {
   const tabs: RsiPage[] = []
   if (props.canConfigure) tabs.push('settings')
   if (props.goal?.rsi) tabs.push('progress')
-  tabs.push('library')
+  if (!props.remote) tabs.push('library')
   return tabs
 })
 watch(available, (tabs) => {
@@ -122,6 +124,7 @@ function addCheck(): void {
 function save(): void {
   if (!props.canConfigure) return
   const config = copyRsiConfig(draft.value)
+  if (props.readOnly) config.allowEdits = false
   config.criteria = config.criteria.trim()
   if (!hasPrice.value) {
     if (typeof config.maxUsd !== 'number') delete config.maxUsd
@@ -338,7 +341,8 @@ function save(): void {
               </div>
             </section>
             <div class="options">
-              <label
+              <span v-if="readOnly">{{ t('studio.chat.agents.readOnly') }}</span>
+              <label v-else
                 ><input v-model="draft.allowEdits" name="allowEdits" type="checkbox" />{{
                   tr('edits')
                 }}</label
@@ -371,7 +375,7 @@ function save(): void {
             :summary="goal.endedReason || goal.summary"
           />
         </div>
-        <div class="content" v-else>
+        <div class="content" v-else-if="!remote">
           <ChatRsiLibrary :key="workspace" :workspace="workspace" />
         </div>
       </div>

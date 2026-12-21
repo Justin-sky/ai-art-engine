@@ -86,5 +86,8 @@ export function isApprovalDiff(hint?: string): boolean {
 }
 
 export function isRsiApproval(prompt: { question: string; hint?: string }): boolean {
-  return prompt.question.startsWith('RSI ') && isApprovalDiff(prompt.hint)
+  return (
+    /^(RSI |Agent |Apply these proposed agent changes)/.test(prompt.question) &&
+    isApprovalDiff(prompt.hint)
+  )
 }

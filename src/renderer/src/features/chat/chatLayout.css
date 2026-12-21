@@ -263,6 +263,17 @@
   container: chat-main / inline-size;
 }
 
+/* Let a mixed Pi team share one row with the model picker and run controls. */
+@container chat-main (min-width: 421px) {
+  .chat-panel .chat-input:has(.agent-trigger.selected:not(.solo)) .chat-toolbar {
+    flex-grow: 0;
+  }
+
+  .chat-panel .chat-actions:has(> .agent-trigger.selected:not(.solo)) {
+    flex-wrap: nowrap;
+  }
+}
+
 .chat-panel .chat-toolbar .skills-menu {
   max-width: calc(100cqi - 36px);
 }
@@ -303,7 +314,7 @@
   }
 
   .chat-panel .chat-actions .model-select-wrap {
-    flex-basis: 100px;
-    min-width: 100px;
+    flex-basis: 76px;
+    min-width: 76px;
   }
 }

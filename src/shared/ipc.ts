@@ -401,6 +401,7 @@ export const IpcChannels = {
   MCP_ACTIVITY_LIST: 'mcp:activity-list',
   /** Harness：查询 DeepSeek Harness (dsh) 接入状态（Node / dsh / MCP / 密钥） */
   HARNESS_STATUS: 'harness:status',
+  AGENT_CATALOG: 'harness:agent-catalog',
   /** Harness：运行一次对话任务（main 进程 spawn dsh） */
   HARNESS_RUN: 'harness:run',
   /** Harness：排队并等到本轮 dsh 结束（图节点 Cook） */
@@ -1122,6 +1123,7 @@ export interface SetHarnessSandboxModeInput {
 
 /** Harness：一次对话任务输入（渲染层 → 主进程） */
 export interface HarnessRunInput {
+  agents?: import('./agents').AgentPlan
   /** 用户发给 agent 的任务文本 */
   task: string
   /**
@@ -1518,7 +1520,7 @@ export interface HarnessGoalView {
   rsi?: RsiProgress
   resumeOptions?: Pick<
     HarnessRunInput,
-    'model' | 'providerId' | 'thinkingLevel' | 'workspace' | 'sandboxMode' | 'rsi'
+    'model' | 'providerId' | 'thinkingLevel' | 'workspace' | 'sandboxMode' | 'rsi' | 'agents'
   >
   id?: string
   goalId?: string
@@ -2545,6 +2547,9 @@ export interface StudioApi {
 
   /** Harness：查询 DeepSeek Harness 接入状态 */
   getHarnessStatus: () => Promise<HarnessStatus>
+  agentCatalog: (
+    connection?: import('./agents').AgentConnection | null
+  ) => Promise<import('./agents').AgentCatalog>
 
   /** Harness：运行一次对话任务（事件通过 onHarnessEvent 推送） */
   runHarnessTask: (input: HarnessRunInput) => Promise<HarnessRunResult>

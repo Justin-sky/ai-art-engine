@@ -1,0 +1,261 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f2f5f6;
+  --ink: #1b2b36;
+  --muted: #596a78;
+  --accent: #116e63;
+  --line: #d5dfe3;
+  --panel: #fff;
+  --danger: #ac3030;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10161b;
+    --ink: #f0f5f7;
+    --muted: #adbdc9;
+    --accent: #82d9ca;
+    --line: #35444f;
+    --panel: #19242b;
+    --danger: #ffaba8;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+}
+header,
+main {
+  max-width: 1160px;
+  margin: auto;
+  padding: 18px;
+}
+header,
+header strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header {
+  justify-content: space-between;
+}
+header span {
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--panel);
+  padding: 6px 9px;
+}
+#console {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+aside {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.panel {
+  background: var(--panel);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  min-width: 0;
+}
+#login {
+  max-width: 440px;
+  margin: 7vh auto;
+}
+h1,
+h2,
+h3,
+p,
+pre,
+fieldset {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: 1.45rem;
+}
+h2 {
+  font-size: 1.15rem;
+}
+h3 {
+  font-size: 1rem;
+}
+small {
+  font-size: 0.76rem;
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+p,
+label,
+legend {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+input,
+select,
+textarea,
+button {
+  display: block;
+  color: inherit;
+  font: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  min-height: 42px;
+  padding: 9px 12px;
+}
+input,
+textarea,
+select {
+  width: 100%;
+  margin: 5px 0 14px;
+  font-size: 16px;
+  color: var(--ink);
+}
+textarea {
+  resize: vertical;
+}
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+button:hover,
+button[aria-current='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+button.primary {
+  background: var(--accent);
+  color: var(--panel);
+  border-color: var(--accent);
+  width: 100%;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  color: var(--ink);
+}
+input[type='checkbox'] {
+  width: 18px;
+  min-height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#submit > button,
+#login p,
+section > section,
+#resume {
+  margin-top: 16px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+pre {
+  white-space: pre-wrap;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--bg);
+  font:
+    14px/1.65 ui-monospace,
+    Consolas,
+    'Microsoft YaHei',
+    monospace;
+}
+summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+details[open] summary {
+  margin-bottom: 10px;
+}
+.added {
+  color: var(--accent);
+}
+.removed {
+  color: var(--danger);
+}
+#detail {
+  scroll-margin-top: 12px;
+}
+#log,
+#diff {
+  max-height: 45vh;
+  overflow: auto;
+}
+#history {
+  display: grid;
+  gap: 8px;
+  max-height: 45vh;
+  overflow: auto;
+}
+#history button {
+  text-align: left;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  min-width: 0;
+}
+#history small {
+  display: block;
+}
+#error,
+#cancel {
+  color: var(--danger);
+}
+#error {
+  padding: 10px;
+  background: var(--panel);
+  border-left: 3px solid var(--danger);
+}
+@media (max-width: 730px) {
+  #console {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  aside {
+    display: contents;
+  }
+  #detail {
+    grid-row: 2;
+  }
+  .panel {
+    padding: 16px;
+  }
+  main {
+    padding: 0 12px 20px;
+  }
+  #history {
+    max-height: none;
+  }
+}

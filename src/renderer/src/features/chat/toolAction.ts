@@ -54,6 +54,16 @@ export function describeToolAction(
   const words = (en ? enUS : zhCN).studio.chat.runAction
   const done = tool.state === 'done'
   const verbs = done ? words.done : words
+  const agent =
+    /^(Pi|Codex|Claude Code|Antigravity|OpenCode) · (propose|evaluate|verify|reflect|trial|compare)$/.exec(
+      tool.name
+    )
+  if (agent) {
+    const activity =
+      tool.state === 'error' ? words.failed : verbs.agent[agent[2] as keyof typeof verbs.agent]
+    const label = agent[1] + ' ' + activity
+    return { label, title: label }
+  }
   const bare = stripMcpToolPrefix(tool.name)
   const name = bare
     .slice(bare.lastIndexOf('.') + 1)

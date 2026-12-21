@@ -435,6 +435,122 @@ describe('Pi 会话上下文事件', () => {
   })
 })
 
+describe('Explicit agent delegation', () => {
+  it('keeps the default interactive Pi toolset single-agent', async () => {
+    request.mockReset().mockResolvedValueOnce(reply('ok'))
+    expect((await service.runHarnessTask({ ...start, persistentMode: false })).started).toBe(true)
+    await waitForIdle()
+    const body = String(request.mock.calls[0][1]?.body)
+    expect(body).toContain('single-agent mode')
+    expect(body).toContain('todo_write')
+    expect(body).not.toContain('spawn_subagent')
+  })
+  const single: HarnessRunInput['agents'] = { mode: 'single', members: [{ id: 'codex' }] }
+  const plan: HarnessRunInput['agents'] = {
+    mode: 'multi-rsi',
+    members: [{ id: 'codex' }, { id: 'claude' }]
+  }
+  const config = {
+    ...defaultRsiConfig(),
+    learn: false,
+    evolve: false,
+    maxRounds: 1,
+    maxTokens: 10000
+  }
+  const input = (): HarnessRunInput => ({
+    task: 'local assignment',
+    sessionId,
+    workspace: join(desktop.home, 'project'),
+    mode: 'craft',
+    agents: single
+  })
+  beforeEach(() => mkdirSync(join(desktop.home, 'project')))
+
+  async function fake() {
+    const transport = await import('../src/main/agent/externalTransport')
+    vi.spyOn(transport, 'hasAgent').mockResolvedValue(true)
+    return vi
+      .spyOn(transport, 'runExternal')
+      .mockResolvedValue({ text: JSON.stringify({ answer: 'delegated' }) })
+  }
+  it('uses an external member without Pi, isolates subsequent prompts across agent changes, and produces final/done', async () => {
+    const run = await fake()
+    for (const agents of [
+      single,
+      single,
+      { mode: 'single' as const, members: [{ id: 'claude' as const }] }
+    ]) {
+      expect((await service.runHarnessTask({ ...input(), agents })).started).toBe(true)
+      await waitForIdle()
+      expect(desktop.events.slice(-2)).toMatchObject([
+        { type: 'final', text: 'delegated' },
+        { type: 'done' }
+      ])
+    }
+    expect(run.mock.calls[1][0].prompt).toContain('Previous exchange')
+    expect(run.mock.calls[2][0].prompt).not.toContain('Previous exchange')
+    expect(request).not.toHaveBeenCalled()
+  })
+  it('does not let scheduled jobs, slash commands or a missing workspace fall through to Pi', async () => {
+    const run = await fake()
+    for (const change of [
+      { workspace: undefined },
+      { mode: 'plan' as const },
+      { mode: 'ask' as const },
+      { task: '/export' },
+      { agents: plan },
+      { rsi: config },
+      { canvasContext: 'private' }
+    ]) {
+      expect((await service.runHarnessTask({ ...input(), ...change })).started).toBe(false)
+    }
+    expect((await service.runHarnessJobWait(input())).ok).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  })
+  it('keeps the agent lineup across a budget pause and restart without a Pi provider', async () => {
+    const run = await fake()
+    run.mockResolvedValueOnce({ text: '{"answer":"saved candidate"}', input: 11000, output: 1 })
+    expect(
+      (
+        await service.runHarnessTask({
+          ...input(),
+          agents: plan,
+          persistentMode: true,
+          rsi: config
+        })
+      ).started
+    ).toBe(true)
+    await waitForIdle()
+    expect(run).toHaveBeenCalledTimes(1)
+    const goal = loadPiSession(desktop.home, sessionId)?.goal
+    expect(goal).toMatchObject({
+      phase: 'paused',
+      resumeOptions: { agents: plan },
+      rsi: { budget: { kind: 'tokens' } }
+    })
+    vi.resetModules()
+    service = await import('../src/main/agent/piHarnessService')
+    const resumed = await fake()
+    resumed.mockResolvedValue({ text: '{"score":98,"pass":true,"reason":"ok"}' })
+    const resume = {
+      ...input(),
+      task: '',
+      agents: plan,
+      persistentMode: true,
+      persistentGoalId: goal!.id,
+      persistentResume: 'manual' as const,
+      rsi: config,
+      rsiBudget: { minutes: -1, maxTokens: -1, maxUsd: -1 }
+    }
+    expect((await service.runHarnessTask(resume)).started).toBe(true)
+    await waitForIdle()
+    expect(resumed.mock.calls.map(([c]) => c.id)).toEqual(['claude', 'claude'])
+    expect(loadPiSession(desktop.home, sessionId)?.goal?.phase).toBe('completed')
+    expect(request).not.toHaveBeenCalled()
+  })
+})
+
 describe('Pi RSI 独立执行', () => {
   const config = { ...defaultRsiConfig(), learn: false, evolve: false }
   const workspace = () => join(desktop.home, 'project')

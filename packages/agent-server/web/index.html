@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Agent Console · AI Art Engine</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong><span>AI</span> Agent Console</strong
+      ><button id="logout" hidden data-en="Sign out">退出</button>
+    </header>
+    <main>
+      <p role="alert" id="error" hidden></p>
+      <form id="login" class="panel">
+        <small>AI ART ENGINE</small>
+        <h1 data-en="Connect to your workspace">连接个人工作区</h1>
+        <label for="token" data-en="Personal access token">个人访问令牌</label>
+        <input
+          id="token"
+          type="password"
+          autocomplete="off"
+          required
+          minlength="43"
+          maxlength="128"
+        />
+        <button class="primary" data-en="Connect">连接</button>
+        <p data-en="Your token stays in memory until you sign out or reload this page.">
+          令牌仅保存在内存中，退出或刷新页面后需要重新登录。
+        </p>
+      </form>
+      <div id="console" hidden>
+        <aside>
+          <form id="submit" class="panel">
+            <h2 data-en="New job">新建任务</h2>
+            <label for="project" data-en="Project">工程</label
+            ><select id="project"></select>
+            <label for="mode" data-en="Mode">模式</label>
+            <select id="mode">
+              <option value="single" data-en="Single agent">单 Agent</option>
+              <option value="multi" data-en="Team review">多 Agent 协作</option>
+              <option value="multi-rsi" data-en="Team RSI">多 Agent · RSI</option>
+            </select>
+            <fieldset>
+              <legend data-en="Agents · first selected proposes">
+                成员 · 列表中首个勾选项负责提案
+              </legend>
+              <div id="members"></div>
+            </fieldset>
+            <label for="task" data-en="Objective">任务目标</label>
+            <textarea id="task" required rows="4" maxlength="32000"></textarea>
+            <fieldset id="limits" hidden disabled>
+              <label for="criteria" data-en="Acceptance criteria">验收要求</label>
+              <textarea id="criteria" rows="2" maxlength="2000"></textarea>
+              <details id="advanced">
+                <summary data-en="Advanced limits and prices">高级设置 · 预算与单价</summary>
+                <p data-en="−1 means unlimited. Server limits still apply.">
+                  −1 表示不限，仍受服务器限额约束。
+                </p>
+                <div class="pair">
+                  <label
+                    ><span data-en="Max rounds">最多轮数</span
+                    ><input id="rounds" type="number" value="-1" min="-1" required
+                  /></label>
+                  <label
+                    ><span data-en="Stalled rounds">连续停滞轮数</span
+                    ><input id="stalls" type="number" value="-1" min="-1" required
+                  /></label>
+                  <label
+                    ><span>Tokens</span
+                    ><input id="tokens" type="number" value="-1" min="-1" required
+                  /></label>
+                  <label
+                    ><span data-en="Minutes">分钟</span
+                    ><input id="minutes" type="number" value="-1" min="-1" required
+                  /></label>
+                </div>
+                <label
+                  ><span data-en="Estimated cost limit (USD)">预估费用上限（美元）</span
+                  ><input type="number" id="usd" step="any" min="-1" required value="-1"
+                /></label>
+                <fieldset id="prices" hidden disabled>
+                  <label
+                    ><span data-en="Input USD / million tokens">输入单价（美元 / 百万 Token）</span
+                    ><input type="number" id="inputPrice" step="any" min="0" required
+                  /></label>
+                  <label
+                    ><span data-en="Output USD / million tokens">输出单价（美元 / 百万 Token）</span
+                    ><input type="number" id="outputPrice" step="any" min="0" required
+                  /></label>
+                </fieldset>
+              </details>
+            </fieldset>
+            <label class="choice"
+              ><input type="checkbox" id="edit" /><span data-en="Propose edits for approval"
+                >允许提出修改，写入前须确认</span
+              ></label
+            >
+            <button class="primary" data-en="Submit job">提交任务</button>
+          </form>
+          <section class="panel">
+            <h2 data-en="My jobs">我的任务</h2>
+            <p id="total"></p>
+            <nav id="history"></nav>
+          </section>
+        </aside>
+        <section id="detail" class="panel">
+          <small id="state">AI ART ENGINE</small>
+          <h2 id="title" data-en="Choose or submit a job">选择或提交任务</h2>
+          <p id="usage"></p>
+          <button id="cancel" hidden data-en="Cancel job">取消任务</button>
+          <section id="approval" hidden>
+            <h3 id="question"></h3>
+            <pre id="diff"></pre>
+            <div class="pair">
+              <button id="deny" data-en="Decline">拒绝</button
+              ><button id="approve" class="primary" data-en="Approve edits">批准写入</button>
+            </div>
+          </section>
+          <section id="result" hidden>
+            <h3 data-en="Result">任务结果</h3>
+            <pre id="answer"></pre>
+          </section>
+          <form id="resume" hidden>
+            <h3 data-en="Increase cumulative limits">追加累计预算</h3>
+            <p id="required"></p>
+            <label>Tokens<input id="nextTokens" type="number" min="-1" required /></label>
+            <label
+              ><span data-en="Minutes">分钟</span
+              ><input id="nextMinutes" type="number" min="-1" required
+            /></label>
+            <label>USD<input id="nextUsd" type="number" step="any" min="-1" required /></label>
+            <p data-en="−1 means unlimited. Confirm to resume this job.">
+              −1 表示不限。确认后将继续当前任务。
+            </p>
+            <button class="primary" data-en="Confirm and resume">确认并继续</button>
+          </form>
+          <section id="activity" hidden>
+            <h3 data-en="Recent activity">最近动态</h3>
+            <pre id="log"></pre>
+          </section>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

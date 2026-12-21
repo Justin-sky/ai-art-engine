@@ -1504,7 +1504,23 @@ export default {
       runRetry: 'Output truncated, retrying · {limit} token limit',
       runProcessing: 'Analyzing results',
       runAction: {
+        agent: {
+          propose: 'is drafting a proposal',
+          evaluate: 'is reviewing independently',
+          verify: 'is verifying the result',
+          reflect: 'is reflecting on lessons',
+          trial: 'is testing a strategy',
+          compare: 'is comparing proposals'
+        },
         done: {
+          agent: {
+            propose: 'drafted a proposal',
+            evaluate: 'finished the review',
+            verify: 'verified the result',
+            reflect: 'summarized lessons',
+            trial: 'tested the strategy',
+            compare: 'compared proposals'
+          },
           read: 'Read',
           edit: 'Edited',
           write: 'Wrote',
@@ -1554,6 +1570,61 @@ export default {
       persistentCraftOnly: 'Switch to Craft to enable persistent mode.',
       persistentResumeFailed: 'Could not resume the persistent task',
       persistentProgressRestored: 'Resumed from the last saved step',
+      agents: {
+        noSlash:
+          'Slash commands are available only with Pi in single mode. Describe your task in plain text.',
+        readOnly: 'This server only allows read-only tasks.',
+        title: 'Choose agents',
+        local: 'Local',
+        remote: 'Remote',
+        refresh: 'Refresh',
+        checking: 'Checking…',
+        single: 'Single',
+        multi: 'Team',
+        'multi-rsi': 'Team + RSI',
+        singleHint:
+          'Pi uses your chat model. Other agents use their own sign-in and model settings.',
+        multiHint:
+          'Choose at least two agents. The lead proposes a solution and the others review it.',
+        'multi-rsiHint':
+          'Choose at least two agents. The lead iterates on reviews. Set acceptance criteria and budgets next.',
+        builtin: 'Built in',
+        piSetup: 'Set up a model',
+        available: 'Detected',
+        unavailable: 'Not detected',
+        lead: 'Lead',
+        makeLead: 'Set lead',
+        model: 'Model',
+        modelHint: 'Optional model ID',
+        edits: 'Allow proposed edits. Confirm each write before applying.',
+        taskHint:
+          'Local tasks may send project files and the last exchange for this project and team to the selected agents. Attachments and canvas data stay local.',
+        rsiHint:
+          'RSI runs independently and may share project files with the selected agents. It excludes chat history, attachments and canvas data.',
+        textOnly: 'Text only. Remove attachments first.',
+        needWorkspace: 'Open a local project folder first.',
+        pickProject: 'Select a server project',
+        noProjects: 'No projects available on this server',
+        pickOne: 'Choose an available agent.',
+        pickTeam: 'Choose at least two available agents.',
+        replaceUnavailable: 'Remove or replace unavailable agents.',
+        invalid: 'Check the members, model IDs and project, then try again.',
+        failed: 'Unable to load agents. Check the connection and try again.',
+        server: 'Server URL',
+        token: 'Access token',
+        dashboard: 'Mobile dashboard',
+        remoteHint:
+          'Only this task and its settings go to the server project. Your workspace, attachments and canvas stay local. Use the mobile dashboard for progress and approvals.',
+        connect: 'Verify and save',
+        disconnect: 'Disconnect',
+        reset: 'Reset to Pi',
+        next: 'Set up RSI',
+        apply: 'Apply to chat',
+        placeholder: 'Describe the full task in plain text…',
+        craftOnly: 'Switch to Craft to choose agents.',
+        manualOnly: 'External agents only support manual tasks.',
+        remoteUnavailable: 'The server or project changed. Please select it again.'
+      },
       rsi: {
         title: 'RSI self-improvement',
         candidateEdit: 'Edit candidate file',

@@ -69,6 +69,7 @@ export function listStudioDomainSubagents(): ReadonlyArray<{
 }
 
 export interface BuildPiSystemPromptOptions {
+  singleAgent?: boolean
   mode: ChatMode
   sandboxMode: HarnessSandboxMode
   workspaceRoot: string
@@ -104,7 +105,8 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
       '=== On-Demand Lazy MCP Toolset Architecture (load_toolset) ===',
       'To keep your active tool definitions lean and strictly below the 128-tool API ceiling, tools are organized into:',
       '1. Always-Active Core Tools (immediately callable right now):',
-      '   - Workspace, Web & Coordination: `read`, `write`, `edit`, `search`, `web_search`, `web_fetch`, `bash`, `load_toolset`, `ask_user`, `todo_write`, `present_files`, `spawn_subagent`, `goal_manage`, `schedule_manage`',
+      '   - Workspace, Web & Coordination: `read`, `write`, `edit`, `search`, `web_search`, `web_fetch`, `bash`, `load_toolset`, `ask_user`, `todo_write`, `present_files`, `goal_manage`, `schedule_manage`' +
+        (opts.singleAgent ? '' : ', `spawn_subagent`'),
       '   - Studio Core (`studio_core`): `app_status`, `project_list`, `project_memory_read`, `asset_list`, `asset_create`, `models_list`, `graph_node_types`, `graph_read`, `graph_edit`, `task_run`, `task_status`, `render_svg`',
       '2. On-Demand Domain & External MCP Toolsets (call `load_toolset({ toolsets: ["<id>"], query?: "..." })` whenever a task needs tools from an `[UNLOADED]` toolset below; they mount immediately on your next turn):'
     )
@@ -165,7 +167,10 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
     '- NEVER use `read`, `write`, `edit`, `search`, or `bash` on `.canvas.asset.json` or `$DSH_HOME/skills`! Use `graph_read` / `graph_edit` (including 3D Director Stage `ops`: `object_update`, `hide_object`, `show_object`, `camera_update`, `lighting_preset`, `environment_update`, `anim_control`, etc.) and `skill_install` (via `load_toolset({ toolsets: ["skills_web_vision"] })`).',
     '- Headless/local browser (`msedge.exe` / `chrome.exe`) is disabled in `bash`: use `render_svg` to inspect SVG/HTML, `web_extract_article` for web pages/articles, and `web_fetch_video` for Bilibili clips.',
     '- Generated media must never be written into workspace root via `bash` or `write`; always run canvas nodes via `task_run` so outputs land in `Cache/*`.',
-    '- Visual Self-Critique & Coordination: Inspect attached preview images returned by `task_run`, `render_svg`, `timeline_preview`, and `get_viewport_screenshot`; use `todo_write` for multi-step progress, `present_files` for deliverable cards, `goal_manage` for multi-round objectives, `schedule_manage` for session reminders, and `spawn_subagent` (`storyboard-director`, `visual-asset-artist`, `blender-3d-director`, `timeline-audio-editor`) for parallel production.',
+    '- Visual Self-Critique & Coordination: Inspect attached preview images returned by `task_run`, `render_svg`, `timeline_preview`, and `get_viewport_screenshot`. Use `todo_write` for multi-step progress, `present_files` for deliverable cards, `goal_manage` for multi-round objectives and `schedule_manage` for session reminders.',
+    opts.singleAgent
+      ? '- This chat is in single-agent mode. Do the work yourself. Do not launch other agents through tools or commands.'
+      : '- Use `spawn_subagent` (`storyboard-director`, `visual-asset-artist`, `blender-3d-director`, `timeline-audio-editor`) for parallel production.',
     ''
   )
 

@@ -272,6 +272,8 @@ npm run dist     # Package desktop installers
 
 ---
 
+AI Chat starts with Pi as a single agent. Use the agent picker below the Craft composer to [connect an external agent](./docs/AGENT_CLIENTS.md), [coordinate a team or turn on team RSI](./docs/PI_AGENT.md), or [connect a self-hosted team server with a mobile console](./docs/AGENT_SERVER.md).
+
 ## ❓ Frequently Asked Questions (FAQ)
 
 <details>

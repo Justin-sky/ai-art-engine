@@ -272,6 +272,8 @@ npm run dist     # 构建生产环境安装包
 
 ---
 
+AI 对话默认使用 Pi 单 Agent。在 Craft 输入框下方可手动选择[外部 Agent](./docs/AGENT_CLIENTS.md)、切换到[多 Agent 协作或多 Agent + RSI](./docs/PI_AGENT.md#44-选择单-agent多-agent-协作或多-agent--rsi)，也可连接[自托管多用户服务和手机控制台](./docs/AGENT_SERVER.md)。
+
 ## ❓ 常见问题（FAQ）
 
 <details>

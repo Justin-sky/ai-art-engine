@@ -740,6 +740,11 @@ export function registerIpcHandlers(): void {
   }))
 
   handle(IpcChannels.HARNESS_STATUS, () => getHarnessStatus())
+  handle(
+    IpcChannels.AGENT_CATALOG,
+    async (input?: import('@shared/agents').AgentConnection | null) =>
+      (await import('./agent/teamConnection')).agentCatalog(input)
+  )
   handle(IpcChannels.HARNESS_RUN, (input: import('@shared/ipc').HarnessRunInput) =>
     runHarnessTask(input)
   )

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { defErrSimple, formatBi } from '@shared/errors/appError'
 import type { HarnessGoalView, HarnessRunInput } from '@shared/ipc'
 import { validRsiExtension } from '@shared/rsi'
+import { validAgentPlan } from '@shared/agents'
 
 type ResumeOptions = NonNullable<HarnessGoalView['resumeOptions']>
 type ResumeResult =
@@ -37,6 +38,7 @@ function excerpt(text: string, limit: number): string {
 function resumeOptions(input: ResumeOptions, workspace: string): ResumeOptions {
   return {
     workspace,
+    ...(input.agents ? { agents: structuredClone(input.agents) } : {}),
     ...(input.rsi ? { rsi: structuredClone(input.rsi) } : {}),
     sandboxMode:
       input.sandboxMode === 'danger-full-access' ? 'danger-full-access' : 'workspace-write',
@@ -156,10 +158,21 @@ export function resolvePersistentResume(
     return { ok: false, message: formatBi(differentWorkspace) }
   }
   if (
-    typeof saved.model !== 'string' ||
-    !saved.model.trim() ||
-    typeof saved.providerId !== 'string' ||
-    !saved.providerId.trim()
+    (saved.agents !== undefined &&
+      (!validAgentPlan(saved.agents) ||
+        saved.agents.remote ||
+        saved.agents.mode !== 'multi-rsi' ||
+        !saved.rsi)) ||
+    (input.agents !== undefined && !isDeepStrictEqual(input.agents, saved.agents))
+  ) {
+    return { ok: false, message: formatBi(invalidGoal) }
+  }
+  if (
+    (!saved.agents || saved.agents.members.some((m) => m.id === 'pi')) &&
+    (typeof saved.model !== 'string' ||
+      !saved.model.trim() ||
+      typeof saved.providerId !== 'string' ||
+      !saved.providerId.trim())
   ) {
     return { ok: false, message: formatBi(missingModel) }
   }

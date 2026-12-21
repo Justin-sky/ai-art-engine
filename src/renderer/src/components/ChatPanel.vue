@@ -11,6 +11,8 @@ import {
   type Directive
 } from 'vue'
 import type { AssetInfo, AssetType } from '@shared/domain'
+import { validAgentPlan, type AgentCatalog, type AgentPlan } from '@shared/agents'
+import { agentDashboard, agentNames, agentRunOptions, needsPi } from '../features/chat/agents'
 import type {
   ApprovalRequestView,
   AskUserQuestion,
@@ -127,6 +129,7 @@ import ChatOneSentenceGameCard from './ChatOneSentenceGameCard.vue'
 import ChatAssetPicker from './ChatAssetPicker.vue'
 import ChatCopyIcon from './ChatCopyIcon.vue'
 import ChatModelPicker from './ChatModelPicker.vue'
+import ChatAgentDialog from './ChatAgentDialog.vue'
 import ChatGoalBar from './ChatGoalBar.vue'
 import ChatRsiDialog from './ChatRsiDialog.vue'
 import ChatRunStatus from './ChatRunStatus.vue'
@@ -356,14 +359,84 @@ const todoDoneCount = computed(
 
 /** 当前会话的自主目标状态（由 dsh goal 工具或 /goal 指令实时推送） */
 const sessionGoal = ref<HarnessGoalView | null>(null)
-const execution = computed(() => executionMode(activeSession.value))
+const agents = computed(() => activeSession.value?.agents)
+const agentDialog = ref(false)
+const pendingTeam = ref<AgentPlan>()
+const remoteServer = ref<AgentCatalog['remote']>()
+const dashboard = computed(() => agentDashboard(remoteServer.value, agents.value?.remote?.serverId))
+const agentHint = computed(() =>
+  t(
+    agents.value?.remote
+      ? 'studio.chat.agents.remoteHint'
+      : agents.value?.mode === 'multi-rsi'
+        ? 'studio.chat.agents.rsiHint'
+        : 'studio.chat.agents.taskHint'
+  )
+)
+const agentLabel = computed(
+  () => agents.value?.members.map((member) => agentNames[member.id]).join(' · ') || 'Pi'
+)
+const execution = computed(() =>
+  agents.value
+    ? agents.value.mode === 'multi-rsi'
+      ? 'rsi'
+      : 'normal'
+    : executionMode(activeSession.value)
+)
 const rsiPage = ref<RsiPage | null>(null)
 watch([activeId, activeChatScope], () => {
-  rsiPage.value = null
+  agentDialog.value = false
+  closeRsi()
 })
+watch(
+  () => agents.value?.remote?.serverId,
+  async (id) => {
+    if (!id || remoteServer.value?.serverId === id) return
+    const result = await window.studio.agentCatalog().catch(() => null)
+    if (agents.value?.remote?.serverId === id && result?.remote?.serverId === id)
+      remoteServer.value = result.remote
+  },
+  { immediate: true }
+)
+
+function closeRsi(): void {
+  rsiPage.value = null
+  pendingTeam.value = undefined
+}
+
+function saveAgents(plan?: AgentPlan, config?: RsiConfig): void {
+  if (running.value || mode.value !== 'craft' || !activeId.value) return
+  agentDialog.value = false
+  if (plan?.mode === 'multi-rsi' && !config) {
+    pendingTeam.value = plan
+    rsiPage.value = 'settings'
+    return
+  }
+  if (sessionGoal.value?.persistent && sessionGoal.value.phase === 'active')
+    void onControlGoal('pause')
+  updateSessionById(activeId.value, (session) => {
+    if (plan) session.agents = plan
+    else delete session.agents
+    if (config) session.agentRsi = config
+    else delete session.agentRsi
+  })
+  closeRsi()
+  closeSlashMenu()
+  mentionOpen.value = false
+  skillsOpen.value = false
+  modeOpen.value = false
+  modelOpen.value = false
+  if (plan) automationsViewOpen.value = false
+}
+
+function saveRsi(config: RsiConfig): void {
+  const team = pendingTeam.value ?? agents.value
+  if (team?.mode === 'multi-rsi') saveAgents(team, config)
+  else setExecution('rsi', config)
+}
 
 function setExecution(choice: ExecutionMode, config?: RsiConfig): void {
-  if (running.value || mode.value !== 'craft' || !activeId.value) return
+  if (agents.value || running.value || mode.value !== 'craft' || !activeId.value) return
   if (choice === 'rsi' && !config) {
     rsiPage.value = 'settings'
     return
@@ -799,9 +872,12 @@ async function onAnalyzeChatProject(
   const group = chatProjectTree.value.find((g) => g.scope === targetScope.trim())
   const activeInGroup = group?.sessions.find((s) => s.id === group.activeSessionId)
   const emptySession =
-    activeInGroup && activeInGroup.messages.length === 0 && !isSessionBusy(activeInGroup.id)
+    activeInGroup &&
+    !activeInGroup.agents &&
+    activeInGroup.messages.length === 0 &&
+    !isSessionBusy(activeInGroup.id)
       ? activeInGroup
-      : group?.sessions.find((s) => s.messages.length === 0 && !isSessionBusy(s.id))
+      : group?.sessions.find((s) => !s.agents && s.messages.length === 0 && !isSessionBusy(s.id))
   if (emptySession) {
     activateProjectSession(targetScope, emptySession.id)
   } else {
@@ -983,7 +1059,7 @@ function matchSlashInput(before: string): { filter: string } | null {
 }
 
 function updateSlashMenuFromCursor(): void {
-  if (composing.value || mentionOpen.value) {
+  if (agents.value || composing.value || mentionOpen.value) {
     closeSlashMenu()
     return
   }
@@ -1177,7 +1253,7 @@ function onComposerInput(): void {
   if (referenced.value.some((r) => !text.includes(`@${r.path}`))) {
     referenced.value = referenced.value.filter((r) => text.includes(`@${r.path}`))
   }
-  if (composing.value) return
+  if (composing.value || agents.value) return
   const before = textBeforeCursor()
   // `/` 指令菜单优先于 @（互斥）
   if (matchSlashInput(before)) {
@@ -1278,6 +1354,13 @@ function editorText(): string {
 /** 编辑区 → draft 同步（编辑区是唯一数据源，发送/构建任务以 draft 文本为准） */
 function syncDraftFromEditor(): void {
   draft.value = editorText()
+}
+
+function hasAgentAttachments(): boolean {
+  return (
+    !!referenced.value.length ||
+    !!inputRef.value?.querySelector('.editor-mention, .editor-workflow-chip, img')
+  )
 }
 
 /** 清空编辑区与草稿 */
@@ -1499,6 +1582,7 @@ function insertPlainText(text: string): void {
  * 以内联引用节点插入光标处，并维护 referenced 列表；dsh 会直接解析文本中的内联引用。
  */
 function onMentionConfirm(paths: string[]): void {
+  if (agents.value) return
   mentionOpen.value = false
   const el = inputRef.value
   if (!el) return
@@ -1551,6 +1635,12 @@ async function onComposerPaste(event: ClipboardEvent): Promise<void> {
   if (composing.value) return
   const clipboard = event.clipboardData
   if (!clipboard) return
+  if (agents.value) {
+    event.preventDefault()
+    if (clipboard.files.length) pushStatus(t('studio.chat.agents.textOnly'), 'warn')
+    else insertPlainText(clipboard.getData('text/plain'))
+    return
+  }
   const images: File[] = []
   for (let i = 0; i < clipboard.items.length; i++) {
     const item = clipboard.items[i]
@@ -1596,6 +1686,7 @@ function isCurrentStudioAssetDrag(event: DragEvent): boolean {
 }
 
 function canAcceptCurrentChatDrop(event: DragEvent): boolean {
+  if (agents.value) return false
   return canAcceptChatDropTransfer({
     transfer: event.dataTransfer,
     draggingAsset: workspaceStore.draggingAsset,
@@ -1655,6 +1746,11 @@ function onChatDragLeave(event: DragEvent): void {
  */
 async function onChatDrop(event: DragEvent): Promise<void> {
   assetDragOver.value = false
+  if (agents.value) {
+    event.preventDefault()
+    pushStatus(t('studio.chat.agents.textOnly'), 'warn')
+    return
+  }
   if (composing.value) return
 
   // 1) 优先处理应用内资产窗口拖拽（Chromium 拖动缩略图卡片时可能同时附带 Files 类型）
@@ -1894,8 +1990,16 @@ function buildTask(text: string): string {
 const messages = ref<ChatMsg[]>([])
 /** 当前 agent 模式：craft（完整执行）/ ask（纯问答）/ plan（先规划后执行），持久化到本地 */
 const savedMode = localStorage.getItem(CHAT_MODE_KEY) as ChatMode | null
-const mode = ref<ChatMode>(savedMode && CHAT_MODES.includes(savedMode) ? savedMode : 'craft')
-watch(mode, (value) => {
+const preferredMode = ref<ChatMode>(
+  savedMode && CHAT_MODES.includes(savedMode) ? savedMode : 'craft'
+)
+const mode = computed<ChatMode>({
+  get: () => (agents.value ? 'craft' : preferredMode.value),
+  set: (value) => {
+    preferredMode.value = value
+  }
+})
+watch(preferredMode, (value) => {
   localStorage.setItem(CHAT_MODE_KEY, value)
 })
 const modeOptions = computed(() => [
@@ -2240,6 +2344,7 @@ interface SessionRuntime {
   waitingInput: boolean
   mode: ChatMode
   rsi?: boolean
+  agents?: boolean
   workspace: string
   gitRound?: {
     workspace: string
@@ -2400,7 +2505,7 @@ function findSessionMetaById(
 
 function beginSessionCanvasEffects(sessionId?: string, promptText?: string): void {
   const sid = (sessionId ?? activeId.value).trim()
-  if (sessionRuntimes[sid]?.rsi) return
+  if (sessionRuntimes[sid]?.rsi || sessionRuntimes[sid]?.agents) return
   const weatherKey = weatherSourceForSession(sid)
   activeSessionWeatherKeys.add(weatherKey)
   notifyWeatherTaskStart(weatherKey)
@@ -2420,7 +2525,7 @@ function endSessionCanvasEffects(
   outcome: 'success' | 'error' | 'aborted'
 ): void {
   const sid = (sessionId ?? activeId.value).trim()
-  if (sessionRuntimes[sid]?.rsi) return
+  if (sessionRuntimes[sid]?.rsi || sessionRuntimes[sid]?.agents) return
   if (sid) {
     settleSessionMcpTasks(sid, outcome === 'aborted' ? 'GRAPH_CANCELLED' : 'SESSION_ENDED')
   }
@@ -2688,20 +2793,20 @@ const ready = computed(
   () => !!status.value?.nodeOk && !!status.value?.mcpRunning && !!status.value?.hasDeepseekKey
 )
 const statusText = computed(() => {
+  if (!needsPi(agents.value))
+    return agents.value?.remote ? t('studio.chat.agents.remote') : t('studio.chat.agents.local')
   const s = status.value
   if (!s) return t('studio.chat.checking')
   if (ready.value) return t('studio.chat.ready')
   return s.message ?? t('studio.chat.unavailable')
 })
-const statusWarn = computed(() => !!status.value && !ready.value)
+const statusWarn = computed(() => needsPi(agents.value) && !!status.value && !ready.value)
 /** dsh 工作区：优先当前在 Projects 树中选中的项目根目录，其次当前打开的 Studio 工程根目录 */
-const workspace = computed(
-  () =>
-    activeChatProject.value?.rootPath?.trim() ||
-    project.rootPath?.trim() ||
-    status.value?.workspace?.trim() ||
-    ''
+// The harness status may fall back to the application data folder. Teams need an explicit project.
+const agentWorkspace = computed(
+  () => activeChatProject.value?.rootPath?.trim() || project.rootPath?.trim() || ''
 )
+const workspace = computed(() => agentWorkspace.value || status.value?.workspace?.trim() || '')
 const workspaceLabel = computed(() => {
   const custom = activeChatProject.value?.name?.trim()
   if (custom) return custom
@@ -2940,7 +3045,7 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
     case 'tool': {
       if (event.state === 'start' && inAbortCooldown) return
       if (event.state === 'start' && !rt.running) rt.running = true
-      if (event.state === 'start' && !rt.rsi) {
+      if (event.state === 'start' && !rt.rsi && !rt.agents) {
         if (!activeSessionWeatherKeys.has(weatherSourceForSession(targetSid))) {
           beginSessionCanvasEffects(targetSid)
         }
@@ -3168,7 +3273,7 @@ function onHarnessEvent(event: HarnessEvent): void {
     case 'tool': {
       if (event.state === 'start' && inAbortCooldown) return
       if (event.state === 'start' && !running.value) running.value = true
-      if (event.state === 'start' && !rt.rsi) {
+      if (event.state === 'start' && !rt.rsi && !rt.agents) {
         if (!activeSessionWeatherKeys.has(weatherSourceForSession(effectiveSid))) {
           beginSessionCanvasEffects(effectiveSid)
         }
@@ -3290,7 +3395,7 @@ function onHarnessEvent(event: HarnessEvent): void {
       // 运行结束：采集本轮 git 变更（有改动才追加预览卡）
       void captureGitChanges(effectiveSid, rt)
       // 同时扫本轮直接落盘的产物（Output / Cache 下的媒体），逐条追加产物卡
-      if (!rt.rsi) void captureRoundOutputs()
+      if (!rt.rsi && !rt.agents) void captureRoundOutputs()
       // 同步刷新已安装技能清单（本轮对话可能安装了 GitHub 或市场技能）
       void refreshSessionSkills()
       void refreshInstalledWorkflows()
@@ -3324,7 +3429,7 @@ function onHarnessEvent(event: HarnessEvent): void {
         }
       }
       // 失败前可能已经有产物落盘：同样扫一遍，别让「跑到一半报错」这一轮彻底没有卡
-      if (!rt.rsi) void captureRoundOutputs()
+      if (!rt.rsi && !rt.agents) void captureRoundOutputs()
       break
     }
   }
@@ -3352,7 +3457,10 @@ async function onControlGoal(
       return
     }
     rsiPage.value = null
-    const config = goal.resumeOptions?.rsi ?? (goal.rsi ? activeSession.value?.rsi : undefined)
+    const team = goal.resumeOptions?.agents
+    const config =
+      goal.resumeOptions?.rsi ??
+      (goal.rsi ? (team ? activeSession.value?.agentRsi : activeSession.value?.rsi) : undefined)
     if (goal.rsi && !config) {
       pushStatus(t('studio.chat.persistentResumeFailed'), 'error')
       return
@@ -3366,7 +3474,7 @@ async function onControlGoal(
     }
     await runTask('', {
       sessionId: sid,
-      resume: { id: goal.id, reason: 'manual', rsi: config, budget }
+      resume: { id: goal.id, reason: 'manual', rsi: config, budget, agents: team }
     })
     return
   }
@@ -3392,9 +3500,14 @@ let subscribed = false
 let restoreGeneration = 0
 async function restorePersistentGoals(): Promise<void> {
   const generation = ++restoreGeneration
-  if (!subscribed || !ready.value) return
+  if (!subscribed) return
   const scope = activeChatScope.value
-  const candidates = sessions.value.filter((session) => session.persistentMode)
+  const candidates = sessions.value.filter(
+    (session) =>
+      (session.persistentMode && ready.value) ||
+      (session.agents?.mode === 'multi-rsi' && !session.agents.remote) ||
+      session.goal?.resumeOptions?.agents
+  )
   for (const { id } of candidates) {
     if (generation !== restoreGeneration || activeChatScope.value !== scope) return
     const rt = getSessionRuntime(id)
@@ -3402,14 +3515,19 @@ async function restorePersistentGoals(): Promise<void> {
     try {
       const result = await window.studio.controlHarnessGoal({ sessionId: id, action: 'status' })
       if (generation !== restoreGeneration || activeChatScope.value !== scope) return
-      if (!result.ok || rt.running || rt.preparingTask || !getSessionById(id)?.persistentMode)
-        continue
+      if (!result.ok || rt.running || rt.preparingTask || !getSessionById(id)) continue
       const goal = result.goal
       if (!goal?.persistent || !goal.id) continue
       if (activeId.value === id) sessionGoal.value = goal
       commitGoal(goal, id)
       persistHistory()
-      if (mode.value !== 'craft' || !canAutoResume(getSessionById(id), goal)) continue
+      if (
+        mode.value !== 'craft' ||
+        getSessionById(id)?.agents ||
+        goal.resumeOptions?.agents ||
+        !canAutoResume(getSessionById(id), goal)
+      )
+        continue
       await runTask('', { sessionId: id, resume: { id: goal.id, reason: 'auto' } })
     } catch {
       if (activeId.value === id) pushStatus(t('studio.chat.persistentResumeFailed'), 'warn')
@@ -3667,7 +3785,7 @@ function onCreateAutomation(): void {
 }
 
 function onRunAutomationItemNow(item: ChatAutomationItem): void {
-  if (running.value || preparingTask) return
+  if (running.value || preparingTask || agents.value) return
   markAutomationTriggered(item.id)
   automationsViewOpen.value = false
   const targetScope = item.projectScope?.trim() || currentProjectChatScope.value
@@ -3676,6 +3794,10 @@ function onRunAutomationItemNow(item: ChatAutomationItem): void {
     persistHistory()
     loadHistory(targetScope)
     loadActiveMessages()
+  }
+  if (agents.value) {
+    pushStatus(t('studio.chat.agents.manualOnly'), 'warn')
+    return
   }
   if (
     item.modelId &&
@@ -3695,7 +3817,7 @@ function checkDueAutomations(): void {
   ) {
     void refreshStatus()
   }
-  if (running.value) return
+  if (running.value || agents.value) return
   const now = Date.now()
   const due = chatAutomations.value.find((item) => item.enabled && now >= item.nextRunAt)
   if (due) {
@@ -4729,6 +4851,7 @@ function pushSandboxBlockedPrompt(toolName?: string, reason?: string): void {
 }
 
 function checkRecentAssistantSandboxBlock(): void {
+  if (agents.value) return
   if (!sandboxRestricted.value || mode.value === 'ask') return
   for (let i = messages.value.length - 1; i >= sessionStart; i--) {
     const m = messages.value[i]
@@ -4988,7 +5111,13 @@ async function runTask(
     sourceIndex?: number
     sessionId?: string
     automation?: boolean
-    resume?: { id: string; reason: 'manual' | 'auto'; rsi?: RsiConfig; budget?: RsiBudget }
+    resume?: {
+      id: string
+      reason: 'manual' | 'auto'
+      rsi?: RsiConfig
+      budget?: RsiBudget
+      agents?: AgentPlan
+    }
   } = {}
 ): Promise<void> {
   const targetSessionId = (options.sessionId ?? activeSession.value?.id ?? activeId.value).trim()
@@ -5000,13 +5129,29 @@ async function runTask(
     return
   }
   const effectiveMode = options.resume ? 'craft' : isForeground() ? mode.value : rt.mode
-  const executionInput = executionOptions(
-    options.resume?.rsi
-      ? { persistentMode: true, rsi: options.resume.rsi }
-      : getSessionById(targetSessionId),
-    effectiveMode,
-    options.automation
-  )
+  const session = getSessionById(targetSessionId)
+  const team = options.resume ? options.resume.agents : session?.agents
+  if (team && (options.automation || options.resume?.reason === 'auto' || !validAgentPlan(team))) {
+    if (isForeground())
+      pushStatus(
+        t(options.automation ? 'studio.chat.agents.manualOnly' : 'studio.chat.agents.invalid'),
+        'warn'
+      )
+    return
+  }
+  if (team && isForeground() && !canSendAgentTask(team, text)) return
+  const executionInput = team
+    ? agentRunOptions(
+        team,
+        options.resume ? options.resume.rsi : session?.agentRsi,
+        effectiveMode,
+        options.automation
+      )
+    : executionOptions(
+        options.resume?.rsi ? { persistentMode: true, rsi: options.resume.rsi } : session,
+        effectiveMode,
+        options.automation
+      )
   if (!executionInput) {
     if (isForeground()) {
       pushStatus(t('studio.chat.rsi.invalid'), 'error')
@@ -5045,7 +5190,7 @@ async function runTask(
       return
     }
     // 环境未就绪时不静默丢弃：把原因作为状态消息告知用户
-    if (!ready.value) {
+    if (!ready.value && needsPi(team)) {
       rt.running = false
       const unavailMsg = status.value?.message ?? t('studio.chat.unavailable')
       pushStatus(unavailMsg, 'error')
@@ -5070,8 +5215,9 @@ async function runTask(
       rt.workspace = workspace.value
     }
     rt.rsi = !!executionInput.rsi
+    rt.agents = !!team
     const slashSkillMatch = /^\/([a-zA-Z0-9._-]+)(?:\s|$)/.exec(task.trim())
-    if (!rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
+    if (!team && !rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
     rt.pendingReasoning = ''
     rt.roundStartAt = Date.now()
     if (isForeground()) {
@@ -5109,7 +5255,7 @@ async function runTask(
       targetSessionId,
       task || getSessionById(targetSessionId)?.goal?.objective
     )
-    if (!options.resume && !rt.rsi)
+    if (!options.resume && !team && !rt.rsi)
       taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
   } finally {
     if (rt.clientAbortSeq === myAbortSeq) {
@@ -5128,13 +5274,14 @@ async function runTask(
   const effectiveWorkspace = fgNow
     ? workspace.value || rt.workspace
     : rt.workspace || workspace.value
-  rt.gitRound = rt.rsi
-    ? undefined
-    : {
-        workspace: effectiveWorkspace,
-        startedAt: rt.roundStartAt,
-        baseline: readGitBaseline(effectiveWorkspace)
-      }
+  rt.gitRound =
+    rt.rsi || team?.remote
+      ? undefined
+      : {
+          workspace: effectiveWorkspace,
+          startedAt: rt.roundStartAt,
+          baseline: readGitBaseline(effectiveWorkspace)
+        }
   const fgSandboxPatch = {
     sandboxMode: sandboxRestricted.value ? 'workspace-write' : 'danger-full-access'
   } as const
@@ -5144,7 +5291,7 @@ async function runTask(
       ? 'workspace-write'
       : 'danger-full-access'
   resolvingCanvasContextSessionId = targetSessionId
-  const canvasContext = options.resume || rt.rsi ? undefined : buildActiveCanvasContext()
+  const canvasContext = options.resume || team || rt.rsi ? undefined : buildActiveCanvasContext()
   resolvingCanvasContextSessionId = ''
   let result: { started: boolean; message?: string }
   try {
@@ -5152,18 +5299,22 @@ async function runTask(
       task: taskForHarness,
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
-      model: modelId.trim() || undefined,
+      ...(needsPi(team)
+        ? {
+            model: modelId.trim() || undefined,
+            ...(thinkingLevel.value !== 'auto' ? { thinkingLevel: thinkingLevel.value } : {}),
+            ...(providerId ? { providerId } : {})
+          }
+        : {}),
       ...executionInput,
       ...(options.resume
         ? { persistentResume: options.resume.reason, persistentGoalId: options.resume.id }
         : {}),
       ...(options.resume?.budget ? { rsiBudget: options.resume.budget } : {}),
-      ...(thinkingLevel.value !== 'auto' ? { thinkingLevel: thinkingLevel.value } : {}),
-      ...(providerId ? { providerId } : {}),
-      ...(effectiveWorkspace ? { workspace: effectiveWorkspace } : {}),
+      ...(!team?.remote && effectiveWorkspace ? { workspace: effectiveWorkspace } : {}),
       // 当前会话的 agent 模式：main 进程按槽位隔离 craft/ask/plan 的权限与 system-prompt
       mode: effectiveMode,
-      sandboxMode: effectiveSandboxMode,
+      sandboxMode: team ? 'workspace-write' : effectiveSandboxMode,
       ...(canvasContext ? { canvasContext } : {})
     })
   } catch (err) {
@@ -5216,14 +5367,42 @@ async function runTask(
   }
 }
 
+function canSendAgentTask(plan: AgentPlan, text: string): boolean {
+  if (text.trimStart().startsWith('/')) {
+    pushStatus(t('studio.chat.agents.noSlash'), 'warn')
+    return false
+  }
+  if (!plan.remote && !agentWorkspace.value) {
+    pushStatus(t('studio.chat.agents.needWorkspace'), 'warn')
+    return false
+  }
+  if (
+    plan.remote &&
+    (!dashboard.value ||
+      !remoteServer.value?.projects.includes(plan.remote.project) ||
+      (remoteServer.value.allowEdits === false &&
+        (plan.allowEdits || activeSession.value?.agentRsi?.allowEdits)))
+  ) {
+    pushStatus(t('studio.chat.agents.remoteUnavailable'), 'warn')
+    if (!running.value) agentDialog.value = true
+    return false
+  }
+  return true
+}
+
 async function onSend(): Promise<void> {
   if (composing.value) return
   if (!draft.value.trim()) syncDraftFromEditor()
   const raw = draft.value.trim()
   if (!raw) return
+  if (agents.value && !canSendAgentTask(agents.value, raw)) return
+  if (agents.value && hasAgentAttachments()) {
+    pushStatus(t('studio.chat.agents.textOnly'), 'warn')
+    return
+  }
   closePreviewOverlay()
   // 本地指令：不消耗模型、不依赖 MCP 就绪
-  const slash = isLocalSlashCommand(raw)
+  const slash = agents.value ? null : isLocalSlashCommand(raw)
   if (slash) {
     resetEditor()
     if (slash === 'clear') await onClearCommand()
@@ -5412,7 +5591,7 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   try {
     await refreshStatus()
     if (rt.running || rt.preparingTask || (fg && preparingTask)) return
-    if (!ready.value) {
+    if (!ready.value && needsPi(getSessionById(sid)?.agents)) {
       pushStatus(status.value?.message ?? t('studio.chat.unavailable'), 'error')
       return
     }
@@ -5526,6 +5705,7 @@ function forceQueuedSend(id: number): void {
  * 在 Agent 运行期间，不中断当前轮次与已启动工具，将用户新指令直接通过 IPC 注入给当前会话正在运行的 Agent。
  */
 async function onSteerNow(): Promise<void> {
+  if (agents.value) return
   if (composing.value || !running.value) return
   const raw = draft.value.trim()
   if (!raw) return
@@ -5556,6 +5736,7 @@ async function onSteerNow(): Promise<void> {
  * 将发送队列中的一条消息立即提升为盘中实时转向（不中断当前轮次，直接注入）。
  */
 async function onSteerQueued(id: number): Promise<void> {
+  if (agents.value) return
   const item = sendQueue.value.find((q) => q.id === id)
   if (!item) return
   if (running.value && typeof window.studio?.steerHarnessTurn === 'function') {
@@ -5774,6 +5955,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="codex-nav-item"
+          :disabled="!!agents"
+          :title="agents ? t('studio.chat.agents.manualOnly') : undefined"
           :class="{ active: automationsViewOpen || totalActiveAutomationsCount > 0 }"
           @click.stop="onClickSidebarAutomations"
         >
@@ -6356,7 +6539,10 @@ onBeforeUnmount(() => {
         </span>
         <!-- 瞬时状态：正在启动 / 已提交给模型 / 仍在等待…，只在状态栏出现，不进消息流 -->
         <span
-          v-if="activity && (!running || activityPhase === 'error' || activityPhase === 'warn')"
+          v-if="
+            activity &&
+            (!running || agents || activityPhase === 'error' || activityPhase === 'warn')
+          "
           class="chat-activity"
           :class="activityPhase"
           :title="activity"
@@ -6364,7 +6550,12 @@ onBeforeUnmount(() => {
         >
           {{ activity }}
         </span>
-        <span v-if="workspace" class="chat-workspace" :title="workspace">{{ workspaceLabel }}</span>
+        <span v-if="agents?.remote" class="chat-workspace" :title="agents.remote.project">{{
+          agents.remote.project
+        }}</span>
+        <span v-else-if="workspace" class="chat-workspace" :title="workspace">{{
+          workspaceLabel
+        }}</span>
         <button
           type="button"
           class="chat-preview-toggle"
@@ -6396,7 +6587,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Codex 风格 Automations 定时任务创建与管理视图 -->
-      <div v-if="automationsViewOpen" class="codex-automations-view">
+      <div v-if="automationsViewOpen && !agents" class="codex-automations-view">
         <div class="codex-auto-header">
           <input
             ref="automationTitleInputRef"
@@ -6612,7 +6803,7 @@ onBeforeUnmount(() => {
       </div>
 
       <ChatGoalBar
-        v-if="sessionGoal && !goalDismissed"
+        v-if="sessionGoal && !goalDismissed && !agents?.remote"
         class="harness-goal-bar"
         :goal="sessionGoal"
         :running="running"
@@ -6620,21 +6811,35 @@ onBeforeUnmount(() => {
         @details="rsiPage = 'progress'"
         @dismiss="goalDismissed = true"
       />
+      <ChatAgentDialog
+        v-if="agentDialog"
+        :plan="agents"
+        :workspace="agentWorkspace"
+        :pi-ready="ready"
+        :has-attachments="hasAgentAttachments()"
+        @save="saveAgents"
+        @connection="remoteServer = $event"
+        @close="agentDialog = false"
+      />
       <ChatRsiDialog
         v-if="rsiPage"
         :page="rsiPage"
-        :config="activeSession?.rsi"
-        :goal="sessionGoal"
+        :config="pendingTeam || agents ? activeSession?.agentRsi : activeSession?.rsi"
+        :remote="!!(pendingTeam ?? agents)?.remote"
+        :read-only="!!(pendingTeam ?? agents)?.remote && remoteServer?.allowEdits === false"
+        :goal="(pendingTeam ?? agents)?.remote ? null : sessionGoal"
         :workspace="workspace"
-        :can-configure="mode === 'craft' && !running"
-        @save="setExecution('rsi', $event)"
+        :can-configure="
+          mode === 'craft' && !running && (!agents || !!pendingTeam || agents.mode === 'multi-rsi')
+        "
+        @save="saveRsi"
         @extend="onControlGoal('resume', $event)"
         @end="onControlGoal('end')"
-        @close="rsiPage = null"
+        @close="closeRsi"
       />
 
       <!-- Todo 进度看板（dsh todo_write 工具实时驱动，可折叠） -->
-      <div v-if="sessionTodos.length" class="harness-todo-board">
+      <div v-if="!agents && sessionTodos.length" class="harness-todo-board">
         <button type="button" class="todo-board-head" @click="todoBoardOpen = !todoBoardOpen">
           <span class="todo-board-title">{{ t('studio.chat.todoBoardTitle') }}</span>
           <span class="todo-board-progress">
@@ -6674,7 +6879,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Stage 3：子代理并发实时监控看板（Subagent Concurrency Board） -->
-      <div v-if="sessionSubagents.length" class="harness-subagent-board">
+      <div v-if="!agents && sessionSubagents.length" class="harness-subagent-board">
         <button
           type="button"
           class="subagent-board-head"
@@ -6807,11 +7012,12 @@ onBeforeUnmount(() => {
         >
           <div v-if="!messages.length" class="chat-empty">
             <div class="chat-empty-hero">
-              <div class="chat-empty-title">{{ t('studio.chat.empty') }}</div>
+              <div class="chat-empty-title">{{ agents ? agentLabel : t('studio.chat.empty') }}</div>
+              <div v-if="agents" class="chat-empty-hint">{{ agentHint }}</div>
               <div v-if="statusWarn && status?.message" class="chat-empty-hint">
                 {{ status.message }}
               </div>
-              <div class="zero-key-demo-banner">
+              <div v-if="!agents" class="zero-key-demo-banner">
                 <div class="zero-key-demo-info">
                   <span class="zero-key-demo-badge">⚡ ZERO-KEY LIVE DEMO</span>
                   <strong class="zero-key-demo-title">
@@ -6835,7 +7041,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div class="showcase-starter-section">
+            <div v-if="!agents" class="showcase-starter-section">
               <div class="showcase-starter-header">
                 <span>{{
                   isEnChat
@@ -6980,7 +7186,7 @@ onBeforeUnmount(() => {
                 msg.state === 'running' ? getSessionRuntime(activeId).replyChars : undefined
               "
               :rsi="
-                msg.state === 'running' && sessionGoal?.phase === 'active'
+                msg.state === 'running' && !agents?.remote && sessionGoal?.phase === 'active'
                   ? sessionGoal.rsi
                   : undefined
               "
@@ -7131,7 +7337,7 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
                 <!-- 上下文追击胶囊（Next-Action Pills）：一键拆 PSD / 2x 超分 / 3D 打光 / 动效延展 -->
-                <div v-if="nextActionsForAsset(msg).length" class="asset-next-pills">
+                <div v-if="!agents && nextActionsForAsset(msg).length" class="asset-next-pills">
                   <button
                     v-for="pill in nextActionsForAsset(msg)"
                     :key="pill.id"
@@ -7437,7 +7643,7 @@ onBeforeUnmount(() => {
               <span class="send-queue-actions">
                 <!-- Stage 1：盘中实时转向（不中断当前轮次，直接注入） -->
                 <button
-                  v-if="running"
+                  v-if="running && !agents"
                   type="button"
                   class="queue-btn steer"
                   :disabled="item.forcing"
@@ -7493,9 +7699,27 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </div>
+        <div v-if="agents" class="agent-banner">
+          <button
+            type="button"
+            :title="agentLabel + ' · ' + agentHint"
+            :disabled="running || sendQueue.length > 0"
+            @click="agentDialog = true"
+          >
+            <strong>{{ t('studio.chat.agents.' + agents.mode) }}</strong>
+            <span>{{ agentLabel }}</span>
+          </button>
+          <div v-if="agents.remote" class="agent-server">
+            <span :title="agents.remote.project">{{ agents.remote.project }}</span>
+            <a v-if="dashboard" :href="dashboard" target="_blank" rel="noopener noreferrer"
+              >{{ t('studio.chat.agents.dashboard') }} ↗</a
+            >
+          </div>
+        </div>
         <div class="chat-toolbar">
           <!-- 统一技能面板：展示已安装的市场技能（含画布工作流模板）、GitHub 技能、项目技能与自定义技能 -->
           <div
+            v-if="!agents"
             ref="skillsDropdownRef"
             class="skills-dropdown workflows-dropdown"
             :class="{ open: skillsOpen }"
@@ -7631,7 +7855,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="mode-trigger"
-              :disabled="running"
+              :disabled="running || !!agents"
               @click.stop="modeOpen = !modeOpen"
             >
               <span class="mode-icon-box" :class="`mode-icon-${mode}`">
@@ -7764,7 +7988,7 @@ onBeforeUnmount(() => {
             </ul>
           </div>
           <button
-            v-if="mode !== 'ask'"
+            v-if="!agents && mode !== 'ask'"
             type="button"
             class="sandbox-mode-btn"
             :class="{ unrestricted: !sandboxRestricted, 'just-switched': sandboxJustSwitched }"
@@ -7819,7 +8043,7 @@ onBeforeUnmount(() => {
           <div class="toolbar-end">
             <!-- 会话定时提醒：当 dsh schedule 插件创建了会话内提醒时展示，支持查看与取消 -->
             <div
-              v-if="sessionSchedules.length > 0"
+              v-if="!agents && sessionSchedules.length > 0"
               ref="scheduleDropdownRef"
               class="schedule-dropdown"
             >
@@ -7867,7 +8091,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div
-              v-if="contextUsageText"
+              v-if="!agents && contextUsageText"
               class="context-usage"
               :class="{ warn: usageRatio >= 0.85, unknown: !currentContext?.total }"
               :title="contextUsageText"
@@ -7877,6 +8101,7 @@ onBeforeUnmount(() => {
               <div class="ctx-ring" :style="{ '--ctx-pct': ringPct }" aria-hidden="true" />
             </div>
             <button
+              v-if="!agents"
               class="tool-btn mention"
               :title="t('studio.chat.mentionTitle')"
               @click="mentionOpen = true"
@@ -7951,7 +8176,9 @@ onBeforeUnmount(() => {
             contenteditable="true"
             role="textbox"
             :aria-label="t('studio.chat.placeholder')"
-            :data-placeholder="t('studio.chat.composerPlaceholder')"
+            :data-placeholder="
+              t(agents ? 'studio.chat.agents.placeholder' : 'studio.chat.composerPlaceholder')
+            "
             @input="onComposerInput"
             @paste="onComposerPaste"
             @compositionstart="composing = true"
@@ -8179,14 +8406,55 @@ onBeforeUnmount(() => {
               <path d="M3 13 H13" />
             </svg>
           </button>
-          <div ref="modelDropdownRef" class="model-select-wrap">
+          <button
+            type="button"
+            class="agent-trigger"
+            :class="{ selected: !!agents, solo: !needsPi(agents) }"
+            aria-haspopup="dialog"
+            :aria-label="t('studio.chat.agents.title') + ' · ' + agentLabel"
+            :title="
+              mode !== 'craft'
+                ? t('studio.chat.agents.craftOnly')
+                : t('studio.chat.agents.title') + ' · ' + agentLabel
+            "
+            :disabled="running || sendQueue.length > 0 || mode !== 'craft'"
+            @click.stop="agentDialog = true"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="5.5" width="14" height="11" rx="3" />
+              <path d="M10 2v3M1 10v2M19 10v2M7.5 10v2M12.5 10v2" />
+            </svg>
+            <span>{{ agents ? agentLabel : 'Pi' }}</span>
+            <svg
+              class="caret"
+              viewBox="0 0 12 12"
+              width="10"
+              height="10"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              aria-hidden="true"
+            >
+              <path d="M2 4l4 4 4-4" />
+            </svg>
+          </button>
+          <div v-if="needsPi(agents)" ref="modelDropdownRef" class="model-select-wrap">
             <ChatModelPicker
               v-model:open="modelOpen"
               :options="modelOptions"
               :current="currentModel"
               :level="thinkingLevel"
               :execution="execution"
-              :can-persist="mode === 'craft'"
+              :can-persist="mode === 'craft' && !agents"
               :disabled="running"
               @execution="setExecution"
               @library="rsiPage = 'library'"
@@ -8206,7 +8474,7 @@ onBeforeUnmount(() => {
             </svg>
           </button>
           <button
-            v-if="running && draft.trim()"
+            v-if="running && !agents && draft.trim()"
             type="button"
             class="btn steer-btn"
             :title="t('studio.chat.steerNowTitle')"
@@ -11239,6 +11507,104 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.agent-banner {
+  display: flex;
+  flex: 1 0 100%;
+  min-width: 0;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.agent-banner button,
+.agent-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 7px;
+  min-width: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.agent-banner button {
+  padding: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.agent-server {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 50%;
+  color: var(--text-muted);
+}
+.agent-banner button strong {
+  background: var(--accent-18);
+  color: var(--accent-fg);
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 550;
+}
+.agent-banner a {
+  color: var(--accent-fg);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.agent-banner a:hover {
+  text-decoration: underline;
+}
+.agent-banner button span,
+.agent-server span,
+.agent-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-trigger {
+  font-size: 12px;
+  padding: 5px 6px;
+  max-width: 110px;
+}
+.agent-trigger.solo {
+  flex: 1;
+  max-width: none;
+}
+.agent-trigger svg {
+  flex: none;
+}
+.agent-trigger:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.agent-trigger.selected {
+  color: var(--accent-fg);
+}
+.agent-trigger:hover:not(:disabled),
+.agent-banner button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+@container chat-main (max-width:420px) {
+  .agent-banner {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .agent-server {
+    flex-basis: 100%;
+    max-width: none;
+    justify-content: space-between;
+  }
+  .agent-trigger:not(.solo) {
+    padding-inline: 3px;
+  }
+  .agent-trigger:not(.solo) :is(span, .caret) {
+    display: none;
+  }
 }
 
 .model-select-wrap {

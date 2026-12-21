@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto'
 import type { RsiConfig, RsiLesson, RsiProgress, RsiStrategy } from '@shared/rsi'
 import { requiredText, type Candidate } from './rsiCandidate'
 import type { RsiLearning, RsiCompare } from './rsiLearning'
-import { InvalidRsiResponse, type RsiQuery } from './rsiModel'
+import { InvalidRsiResponse, type RsiQuery } from './rsiQuery'
 
 /** Neither contestant receives the rubric, opponent, project data or prior results. */
 export function blindComparison(query: RsiQuery): RsiCompare {

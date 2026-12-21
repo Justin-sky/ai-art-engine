@@ -31,7 +31,7 @@ import {
   RsiLimit,
   RsiOutputLimit,
   type RsiInfer
-} from './rsiModel'
+} from './rsiQuery'
 import { RsiWorkspace } from './rsiWorkspace'
 
 interface RunOptions {
@@ -44,6 +44,8 @@ interface RunOptions {
   resume: boolean
   signal: AbortSignal
   infer: RsiInfer
+  /** Optional independent agents. Each assessment goes through the same budget ledger. */
+  reviewers?: RsiInfer[]
   progress: (value: RsiProgress) => void
   tool?: (event: RsiToolEvent) => void
   approve: (question: string, changes: string, signal: AbortSignal) => Promise<boolean>
@@ -59,6 +61,7 @@ interface Checkpoint {
   step?: RsiProposalStep
   pending?: Candidate
   assessment?: Review
+  evaluations?: Review[]
   verified: boolean
   applying?: boolean
   applied?: boolean
@@ -270,6 +273,10 @@ export async function runRsiLoop(
   const query = createRsiQuery(config, p, options.infer, signal, (settled) =>
     publish(p.stage, settled)
   )
+  const reviewers =
+    options.reviewers?.map((infer) =>
+      createRsiQuery(config, p, infer, signal, (settled) => publish(p.stage, settled))
+    ) ?? []
   const finish = (completed: boolean, text: string) => {
     delete p.retry
     state.result = { completed, text }
@@ -410,12 +417,37 @@ export async function runRsiLoop(
           }
         } else {
           if (!state.assessment) publish('evaluate')
-          verdict =
-            state.assessment ?? (await review('evaluate', query, objective, config, candidate))
+          if (state.assessment) verdict = state.assessment
+          else if (!reviewers.length)
+            verdict = await review('evaluate', query, objective, config, candidate)
+          else {
+            // Every selected reviewer has a veto. Persist each response separately so
+            // extending a budget doesn't buy the same independent assessment twice.
+            const grades = (state.evaluations ??= [])
+            for (let i = grades.length; i < reviewers.length; i++) {
+              grades.push(await review('evaluate', reviewers[i], objective, config, candidate))
+              publish('evaluate')
+            }
+            const failures = grades.filter((g) => !qualifies(g))
+            verdict = {
+              pass: failures.length === 0,
+              score: Math.min(...grades.map((g) => g.score)),
+              reason: (failures.length ? failures : grades)
+                .map((g) => g.reason)
+                .join(' · ')
+                .slice(0, 1000)
+            }
+          }
           if (qualifies(verdict)) {
             state.assessment = verdict
             publish('verify')
-            const final = await review('verify', query, objective, config, candidate)
+            const final = await review(
+              'verify',
+              reviewers.at(-1) ?? query,
+              objective,
+              config,
+              candidate
+            )
             verdict = qualifies(final)
               ? { ...final, score: Math.min(verdict.score, final.score) }
               : { score: 0, pass: false, reason: formatBi(veto) + ' · ' + final.reason }
@@ -423,12 +455,16 @@ export async function runRsiLoop(
         }
       } catch (error) {
         if (!(error instanceof InvalidRsiResponse)) throw error
+        // Unsupported external response formats must not trigger an unlimited
+        // series of paid retries. A rejected, well-formed grade still iterates.
+        if (reviewers.length) return stop(error.message || formatBi(invalid))
         verdict = { pass: false, score: 0, reason: error.message || formatBi(invalid) }
       }
       signal.throwIfAborted()
       delete state.step
       delete state.pending
       delete state.assessment
+      delete state.evaluations
       const accepted = !!candidate && verdict.score > p.score
       if (accepted && candidate) {
         state.best = candidate

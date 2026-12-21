@@ -449,6 +449,7 @@ const api: StudioApi = {
   listMcpActivities: () => ipcRenderer.invoke(IpcChannels.MCP_ACTIVITY_LIST),
 
   getHarnessStatus: () => ipcRenderer.invoke(IpcChannels.HARNESS_STATUS),
+  agentCatalog: (connection) => ipcRenderer.invoke(IpcChannels.AGENT_CATALOG, connection),
   runHarnessTask: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_RUN, input),
   runHarnessJobWait: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_RUN_WAIT, input),
   prepareBlenderDshJob: (input) => ipcRenderer.invoke(IpcChannels.BLENDER_DSH_PREPARE, input),

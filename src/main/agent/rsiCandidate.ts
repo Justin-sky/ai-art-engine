@@ -3,7 +3,7 @@ import { Script } from 'node:vm'
 import type { RsiCheck, RsiConfig, RsiProgress, RsiStrategy } from '@shared/rsi'
 import { defErrSimple, formatBi } from '@shared/errors/appError'
 import { sanitizeToolCardText } from '@shared/piToolCard'
-import { InvalidRsiResponse, type RsiQuery } from './rsiModel'
+import { InvalidRsiResponse, type RsiQuery } from './rsiQuery'
 import { type RsiFiles, RsiWorkspace } from './rsiWorkspace'
 
 export interface Candidate {
