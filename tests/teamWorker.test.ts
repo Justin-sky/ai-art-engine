@@ -11,7 +11,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 // stdio and has no knowledge of the checkout or of the worker's job protocol.
 const adapter = String.raw`#!/usr/bin/env node
 const assert = require('node:assert/strict')
-const {readdirSync} = require('node:fs')
+const {readdirSync, realpathSync} = require('node:fs')
 const {createInterface} = require('node:readline')
 if (process.argv.includes('--version')) {
   console.log('fixture v1.0.0')
@@ -26,7 +26,8 @@ createInterface({input:process.stdin}).on('line',line=>{
     assert.equal(params.protocolVersion,1)
     send({id,result:{protocolVersion:1}})
   }else if(method === 'session/new'){
-    assert.equal(params.cwd,process.cwd())
+    // macOS can expose the same temp directory under /var and /private/var.
+    assert.equal(realpathSync.native(params.cwd),realpathSync.native(process.cwd()))
     assert.deepEqual(readdirSync('.'),[])
     send({id,result:{sessionId}})
   }else{

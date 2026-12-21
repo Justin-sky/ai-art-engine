@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。版本号以 [`package.json`](./package.json) 为准；发版时打 `vX.Y.Z` tag，由 GitHub Actions 构建并上传安装包。预发布（如 `4.0.0-alpha.0`）会标为 GitHub prerelease，**不会**作为 `latest` 推给 3.x 稳定版自动更新。
 
+## [9.1.0] — 2026-12-21
+
+AI 对话新增多 Agent 协作和可恢复的 RSI 任务。新会话仍默认使用 Pi 单 Agent。
+
+- 在 Craft 模式下点击输入框下方的 Agent 按钮，可为当前会话选择 Codex、Claude Code、Antigravity 或 OpenCode，也可指定主 Agent 并开启多 Agent 协作。外部客户端需自行安装和登录。
+- 多 Agent + RSI 支持独立评审、最终复核和写入前确认。五项任务限制默认不限，设定预算后，达到上限的任务可追加预算并从检查点继续。
+- 聊天三栏支持拖动调宽。点击回复中的文件和行号，可在右侧预览带语法高亮的代码并定位到对应行。
+- 修复外部 Agent 将临时启动目录误报为工程目录的问题。发送任务时即绑定会话所属工程，切换会话不会改变目标目录。
+- 新增可选的[自托管多用户服务](./docs/AGENT_SERVER.md)。部署后可通过桌面端或手机浏览器提交任务、查看进度和用量、审批文件修改。
+
 ## [9.0.9] — 2026-12-18
 
 修复 Agent 聊天的模型上下文统计，并精简工具运行状态。
