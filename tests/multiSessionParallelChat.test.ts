@@ -129,6 +129,36 @@ describe('多会话并行执行（Multi-Session Parallel Chat）核心隔离与�
     expect(list.find((a) => a.id === id3)?.sessionId).toBe('explicit-session-id')
   })
 
+  it('resolves queued agent work by session across foreground project switches', () => {
+    const history = useChatHistory()
+    const root = 'F:\\Studio\\Main Project'
+    const externalRoot = 'D:\\Games\\Client'
+    history.setWorkspaceScope('studio', root)
+    history.load('studio')
+    history.persist()
+    const main = history.activeId.value
+    expect(history.getSessionWorkspace(main)).toBe(root)
+
+    const external = history.addExternalProject(externalRoot)!
+    const client = history.activeId.value
+    expect(history.getSessionWorkspace(main)).toBe(root)
+    expect(history.getSessionWorkspace(client)).toBe(externalRoot)
+
+    history.addExternalProject('D:\\Games\\Other')
+    expect(history.getSessionWorkspace(main)).toBe(root)
+    expect(history.getSessionWorkspace(client)).toBe(externalRoot)
+    history.activateProjectSession('studio', main)
+    expect(history.getSessionWorkspace(client)).toBe(externalRoot)
+
+    // Stored session history can outlive a detached project. Never use the foreground root.
+    history.removeProject(external.scope)
+    expect(history.getSessionWorkspace(client)).toBe('')
+    expect(history.getSessionWorkspace('missing')).toBe('')
+    history.setWorkspaceScope('next', 'F:\\Studio\\Next')
+    history.load('next')
+    expect(history.getSessionWorkspace(main)).toBe('')
+  })
+
   it('3. useChatHistory 支持前台会话编辑期间，同工作区及跨外部工程的后台并行会话实时落盘消息、上下文与 Todo', () => {
     const history = useChatHistory()
     history.setWorkspaceScope('proj-main', 'F:/studio/main-project')

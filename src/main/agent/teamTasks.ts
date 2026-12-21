@@ -9,7 +9,7 @@ import { defaultRsiConfig, type RsiConfig, type RsiProgress } from '@shared/rsi'
 import { sanitizeToolCardText } from '@shared/piToolCard'
 import { hasAgent, runExternal } from './externalTransport'
 import { checkCandidate, propose, type Candidate } from './rsiCandidate'
-import { createRsiQuery, type RsiInfer } from './rsiQuery'
+import { createRsiQuery, displayProjectRoot, type RsiInfer } from './rsiQuery'
 import { RsiWorkspace } from './rsiWorkspace'
 
 export interface Usage {
@@ -95,7 +95,7 @@ function memberAgent(ctx: TeamContext, member: AgentMember): RsiInfer {
     try {
       const task = [
         assignment[role],
-        'You are a delegated agent. Work only from the payload and the host-mediated file actions described below. Your working directory is deliberately empty. Do not run native tools. Return the requested JSON as your final answer.',
+        'You are a delegated agent. Work only from the payload and the host-mediated file actions described below. Your process cwd (including any “Primary working directory” in the CLI environment) is temporary scratch space. Never identify it as the chat workspace or the source of search results. Do not run native tools. Return the requested JSON as your final answer.',
         system,
         prompt
       ].join('\n\n')
@@ -211,7 +211,14 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
       history: []
     }
     const settings = readOnly ? { ...config, allowEdits: false } : config
-    const query = createRsiQuery(settings, progress, members[index], signal, () => {})
+    const query = createRsiQuery(
+      settings,
+      progress,
+      members[index],
+      signal,
+      workspaces[index].root,
+      () => {}
+    )
     return propose({
       ws: workspaces[index],
       config: settings,
@@ -261,23 +268,18 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
         )
     signal.throwIfAborted()
     await Promise.all(workspaces.map((w, i) => w.assertFresh(i === 0 ? candidate.files : {})))
-    if (!candidate.changes) return candidate.answer
+    const answer = displayProjectRoot(candidate.answer, ws.root)
+    if (!candidate.changes) return answer
     if (!config.allowEdits) throw fail(badTeam)
     const failures = await checkCandidate(ws, candidate.files, config)
     if (failures.length) throw new Error(formatBi(testFailed) + ' ' + failures.join(', '))
     if (!(await approve(formatBi(apply), candidate.changes, signal)))
-      return formatBi(declined) + '\n\n' + candidate.answer
+      return formatBi(declined) + '\n\n' + answer
     signal.throwIfAborted()
     // Recheck dependencies of independent readers after the approval wait.
     await Promise.all(workspaces.slice(1).map((w) => w.assertFresh({})))
     await ws.commit(candidate.files, signal)
-    return (
-      candidate.answer +
-      '\n\n' +
-      formatBi(applied) +
-      ' · ' +
-      Object.keys(candidate.files).join(', ')
-    )
+    return answer + '\n\n' + formatBi(applied) + ' · ' + Object.keys(candidate.files).join(', ')
   } finally {
     cancel.abort()
   }

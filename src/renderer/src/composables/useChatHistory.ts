@@ -1063,6 +1063,14 @@ export function useChatHistory() {
     return findSessionLocation(sessionId)?.scope ?? null
   }
 
+  /** Only use the requested session's own project, even while another project is active. */
+  function getSessionWorkspace(sessionId: string): string {
+    const target = getSessionScope(sessionId)
+    if (target === null) return ''
+    if (target === workspaceScope.value) return rawWorkspaceRootPath.value
+    return projects.value.find((project) => project.scope === target)?.rootPath.trim() ?? ''
+  }
+
   /**
    * 按会话 ID 原地更新任意作用域下的会话（支持后台并行运行的其它会话或跨工程目录会话实时落盘）。
    */
@@ -1557,6 +1565,7 @@ export function useChatHistory() {
     commitGoal,
     getSessionById,
     getSessionScope,
+    getSessionWorkspace,
     updateSessionById,
     reconcileStaleRunningSessions,
     forkSession

@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { defaultRsiConfig } from '../src/shared/rsi'
@@ -43,6 +51,14 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 const run = () => runTeamTask({ ...ctx, workspace, approve, objective })
+function projectReference(prompt: string) {
+  const payload = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
+  expect(payload.workspace.folder).toBe('project')
+  expect(payload.workspace.root).toBeTruthy()
+  expect(prompt).toContain('temporary scratch space')
+  expect(prompt).not.toContain(JSON.stringify(realpathSync.native(workspace)).slice(1, -1))
+  return payload.workspace.root as string
+}
 describe('agent selection and execution', () => {
   it('can display a plain text reply only on a read-only single-agent request', async () => {
     external.mockResolvedValue({ text: 'This is the answer.' })
@@ -99,6 +115,7 @@ describe('agent selection and execution', () => {
     let started = 0,
       lead = 0
     external.mockImplementation(async (call) => {
+      const reference = projectReference(call.prompt)
       dirs.add(call.cwd)
       started++
       if (call.id === 'claude') return answer({ answer: 'independent report' })
@@ -108,9 +125,9 @@ describe('agent selection and execution', () => {
       }
       expect(call.prompt).toContain('independent report')
       expect(call.prompt).toContain('lead draft')
-      return answer({ answer: 'combined' })
+      return answer({ answer: 'combined ' + reference })
     })
-    expect(await run()).toContain('combined')
+    expect(await run()).toContain('combined ' + realpathSync.native(workspace))
     expect(dirs.size).toBe(3)
     expect(approve).toHaveBeenCalledOnce()
     expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('fixed')
@@ -158,6 +175,18 @@ describe('agent selection and execution', () => {
   })
 })
 describe('multi-agent RSI', () => {
+  it('uses one logical project for proposals, peer reviews and verification across scratch directories', async () => {
+    const paths = new Set<string>()
+    external.mockImplementation(async (call) => {
+      const reference = projectReference(call.prompt)
+      paths.add(call.cwd)
+      return answer(call.id === 'codex' ? { answer: 'Project ' + reference } : grade)
+    })
+    const result = await runRsiLoop(await options())
+    expect(result.completed).toBe(true)
+    expect(result.text).toContain('Project ' + realpathSync.native(workspace))
+    expect(paths.size).toBe(4)
+  })
   it('stops on incompatible reviewer output even with unlimited rounds', async () => {
     const input = await options()
     input.config.maxRounds = -1

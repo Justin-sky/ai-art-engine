@@ -252,6 +252,7 @@ const {
   commitGoal,
   getSessionById,
   getSessionScope,
+  getSessionWorkspace,
   updateSessionById,
   reconcileStaleRunningSessions,
   forkSession
@@ -5139,7 +5140,11 @@ async function runTask(
       )
     return
   }
-  if (team && isForeground() && !canSendAgentTask(team, text)) return
+  // Refreshing status can switch this run to the background. Pin the owning session's
+  // project before the first await, including for queued tasks and manual RSI resumes.
+  const teamWorkspace = team && !team.remote ? getSessionWorkspace(targetSessionId) : ''
+  if (team && isForeground() && !canSendAgentTask(team, text, teamWorkspace)) return
+  if (team && !team.remote && !teamWorkspace) return
   const executionInput = team
     ? agentRunOptions(
         team,
@@ -5212,7 +5217,15 @@ async function runTask(
         return
       }
       rt.mode = 'craft'
+    }
+    if (team) {
+      rt.workspace = teamWorkspace
+    } else if (options.resume || isForeground()) {
       rt.workspace = workspace.value
+    } else if (!rt.workspace) {
+      const bgScope = getSessionScope(targetSessionId)
+      const group = bgScope && chatProjectTree.value.find((g) => g.scope === bgScope)
+      if (group && group.rootPath?.trim()) rt.workspace = group.rootPath.trim()
     }
     rt.rsi = !!executionInput.rsi
     rt.agents = !!team
@@ -5222,7 +5235,6 @@ async function runTask(
     rt.roundStartAt = Date.now()
     if (isForeground()) {
       rt.mode = effectiveMode
-      rt.workspace = workspace.value
       roundStartAt = rt.roundStartAt
       sessionStart = messages.value.length
       rt.sessionStart = sessionStart
@@ -5239,13 +5251,6 @@ async function runTask(
         }, 1500)
       }
     } else {
-      const bgScope = getSessionScope(targetSessionId)
-      if (!rt.workspace && bgScope) {
-        const matchedGroup = chatProjectTree.value.find((g) => g.scope === bgScope)
-        if (matchedGroup?.rootPath?.trim()) {
-          rt.workspace = matchedGroup.rootPath.trim()
-        }
-      }
       updateSessionById(targetSessionId, (session) => {
         rt.sessionStart = session.messages.length
         beginRun(session.messages, rt.roundStartAt, options.resume ? undefined : task)
@@ -5271,9 +5276,11 @@ async function runTask(
   }
   const { providerId, modelId } = splitModelKey(selectedKey.value)
   const fgNow = isForeground()
-  const effectiveWorkspace = fgNow
-    ? workspace.value || rt.workspace
-    : rt.workspace || workspace.value
+  const effectiveWorkspace = team
+    ? teamWorkspace
+    : fgNow
+      ? workspace.value || rt.workspace
+      : rt.workspace || workspace.value
   rt.gitRound =
     rt.rsi || team?.remote
       ? undefined
@@ -5367,12 +5374,16 @@ async function runTask(
   }
 }
 
-function canSendAgentTask(plan: AgentPlan, text: string): boolean {
+function canSendAgentTask(
+  plan: AgentPlan,
+  text: string,
+  localWorkspace = getSessionWorkspace(activeId.value)
+): boolean {
   if (text.trimStart().startsWith('/')) {
     pushStatus(t('studio.chat.agents.noSlash'), 'warn')
     return false
   }
-  if (!plan.remote && !agentWorkspace.value) {
+  if (!plan.remote && !localWorkspace) {
     pushStatus(t('studio.chat.agents.needWorkspace'), 'warn')
     return false
   }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { defErr, defErrSimple, fail, formatBi } from '@shared/errors/appError'
@@ -26,6 +26,7 @@ import { improve } from './rsiEvaluation'
 import { RsiLearning } from './rsiLearning'
 import {
   createRsiQuery,
+  displayProjectRoot,
   checkRsiUsage,
   InvalidRsiResponse,
   RsiLimit,
@@ -234,7 +235,7 @@ export async function runRsiLoop(
   const { home, id, objective } = options
   const path = runPath(home, id)
   const ws = new RsiWorkspace(options.workspace)
-  const workspace = realpathSync.native(options.workspace)
+  const workspace = ws.root
   const state = loadRun(options, path, workspace, structuredClone(options.config))
   const config = state.config
   const p = state.progress
@@ -270,13 +271,11 @@ export async function runRsiLoop(
     writeJsonAtomic(path, state)
     options.progress(structuredClone({ ...p, ...settled }))
   }
-  const query = createRsiQuery(config, p, options.infer, signal, (settled) =>
-    publish(p.stage, settled)
-  )
-  const reviewers =
-    options.reviewers?.map((infer) =>
-      createRsiQuery(config, p, infer, signal, (settled) => publish(p.stage, settled))
-    ) ?? []
+  const queryFor = (infer: RsiInfer) =>
+    createRsiQuery(config, p, infer, signal, workspace, (settled) => publish(p.stage, settled))
+  const query = queryFor(options.infer)
+  const reviewers = options.reviewers?.map(queryFor) ?? []
+  const answer = () => displayProjectRoot(state.best.answer, workspace)
   const finish = (completed: boolean, text: string) => {
     delete p.retry
     state.result = { completed, text }
@@ -290,7 +289,7 @@ export async function runRsiLoop(
         reason,
         config.allowEdits && formatBi(discarded),
         showFeedback && p.history.at(-1)?.reason,
-        state.best.answer && '**' + formatBi(partial) + '**\n\n' + state.best.answer
+        state.best.answer && '**' + formatBi(partial) + '**\n\n' + answer()
       ]
         .filter(Boolean)
         .join('\n\n')
@@ -298,7 +297,7 @@ export async function runRsiLoop(
   const success = (note?: string) =>
     finish(
       true,
-      [state.best.answer, state.applied && formatBi(written) + ' · ' + p.files.join(', '), note]
+      [answer(), state.applied && formatBi(written) + ' · ' + p.files.join(', '), note]
         .filter(Boolean)
         .join('\n\n')
     )

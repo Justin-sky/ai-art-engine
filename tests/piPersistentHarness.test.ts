@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -473,6 +473,48 @@ describe('Explicit agent delegation', () => {
       .spyOn(transport, 'runExternal')
       .mockResolvedValue({ text: JSON.stringify({ answer: 'delegated' }) })
   }
+  it('answers standalone location questions from the selected project across external agents', async () => {
+    const run = await fake()
+    const alternate = join(desktop.home, 'Unity Project')
+    mkdirSync(alternate)
+    for (const [index, id] of (['claude', 'codex', 'antigravity', 'opencode'] as const).entries()) {
+      const workspace = index % 2 ? alternate : input().workspace!
+      const agents = { mode: 'single' as const, members: [{ id }] }
+      const task = [
+        '当前工作目录是哪个',
+        '当前工程目录在哪里？',
+        'pwd',
+        'What is the current working directory?'
+      ][index]
+      expect((await service.runHarnessTask({ ...input(), workspace, agents, task })).started).toBe(
+        true
+      )
+      await waitForIdle()
+      expect(desktop.events.at(-2)).toMatchObject({
+        type: 'final',
+        text: '`' + realpathSync.native(workspace) + '`'
+      })
+    }
+    expect(run).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  })
+  it('delegates compound questions without sending the expanded project path back in history', async () => {
+    const run = await fake()
+    const agents = { ...plan!, mode: 'multi' as const }
+    const workspace = realpathSync.native(input().workspace!)
+    for (const task of ['当前工作目录是哪个', '当前工作目录是哪个？检查项目文件。']) {
+      expect((await service.runHarnessTask({ ...input(), agents, task })).started).toBe(true)
+      await waitForIdle()
+    }
+    expect(run).toHaveBeenCalledTimes(3)
+    for (const [call] of run.mock.calls) {
+      expect(call.prompt).toContain('Previous exchange')
+      expect(call.prompt).toContain('检查项目文件')
+      expect(call.prompt).not.toContain(workspace)
+      expect(call.prompt).not.toContain(JSON.stringify(workspace).slice(1, -1))
+    }
+    expect(desktop.events.at(-2)).toMatchObject({ type: 'final', text: 'delegated' })
+  })
   it('uses an external member without Pi, isolates subsequent prompts across agent changes, and produces final/done', async () => {
     const run = await fake()
     for (const agents of [
