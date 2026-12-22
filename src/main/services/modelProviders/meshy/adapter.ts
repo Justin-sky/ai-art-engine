@@ -46,22 +46,24 @@ const E_MESHY_GEN_FAILED = defErrSimple(
   'Meshy 3D generation failed'
 )
 
+const MESHY_V2_PATH = '/openapi/v2'
+const MESHY_HEADERS = { 'User-Agent': 'ai-art-engine' }
+
 /**
  * Meshy 3D 模型生成适配器
  *
  * API 文档: https://docs.meshy.ai/
  * 使用异步 submit → poll 模式：
- *   - POST /v2/text-to-3d 文生3D
- *   - POST /v2/image-to-3d 图生3D
- *   - POST /v2/multi-image-to-3d 多图生3D
- *   - GET /v2/text-to-3d/{id} 轮询状态
- *   - GET /v2/image-to-3d/{id} 轮询状态
+ *   - POST /openapi/v2/text-to-3d 文生3D
+ *   - POST /openapi/v2/image-to-3d 图生3D
+ *   - POST /openapi/v2/multi-image-to-3d 多图生3D
+ *   - GET /openapi/v2/tasks/{id} 轮询状态
  *   - 完成时下载 GLB 文件
  */
 function mapTaskStatus(raw: string | undefined): VideoPollResult['status'] {
   const s = (raw ?? '').toLowerCase()
   if (s === 'success' || s === 'succeeded' || s === 'completed' || s === 'done') return 'completed'
-  if (s === 'failed' || s === 'error' || s === 'cancelled') return 'failed'
+  if (s === 'failed' || s === 'error' || s === 'canceled' || s === 'cancelled') return 'failed'
   if (s === 'running' || s === 'processing' || s === 'in_progress' || s === 'inprogress')
     return 'in_progress'
   return 'pending'
@@ -74,7 +76,8 @@ export const meshyAdapter: ModelProviderAdapter = {
   async assertAuth(provider) {
     const client = createProviderHttpClient(provider)
     try {
-      await client.get('/v2/text-to-3d', {
+      await client.get(`${MESHY_V2_PATH}/tasks`, {
+        headers: MESHY_HEADERS,
         params: { page_num: 1, page_size: 1 },
         timeout: 15_000
       })
@@ -157,50 +160,24 @@ export const meshyAdapter: ModelProviderAdapter = {
       .map((r) => (typeof r === 'string' ? r.trim() : r.url?.trim()))
       .filter(Boolean)
 
-    const hasImages = refs.length > 0
+    const { endpoint, ...fields } =
+      refs.length > 1
+        ? { endpoint: 'multi-image-to-3d', image_urls: refs }
+        : refs.length === 1
+          ? { endpoint: 'image-to-3d', image_url: refs[0] }
+          : { endpoint: 'text-to-3d', prompt: input.prompt?.trim() || '' }
 
     try {
-      if (hasImages && refs.length > 1) {
-        // 多图生3D
-        const { data } = await client.post<{ result?: { id?: string } }>('/v2/multi-image-to-3d', {
-          images: refs
-        })
-        const taskId = data?.result?.id
-        if (!taskId) throw fail(E_MESHY_NO_TASK_ID)
-        return {
-          jobId: taskId,
-          pollingUrl: `multi-image-to-3d::${taskId}`,
-          status: 'submitted',
-          model: modelId
-        }
-      }
-
-      if (hasImages) {
-        // 图生3D
-        const { data } = await client.post<{ result?: { id?: string } }>('/v2/image-to-3d', {
-          image_url: refs[0],
-          prompt: input.prompt?.trim() || undefined
-        })
-        const taskId = data?.result?.id
-        if (!taskId) throw fail(E_MESHY_NO_TASK_ID)
-        return {
-          jobId: taskId,
-          pollingUrl: `image-to-3d::${taskId}`,
-          status: 'submitted',
-          model: modelId
-        }
-      }
-
-      // 文生3D
-      const { data } = await client.post<{ result?: { id?: string } }>('/v2/text-to-3d', {
-        prompt: input.prompt?.trim() || '',
-        ...(input.name ? { name: input.name } : {})
-      })
-      const taskId = data?.result?.id
+      const { data } = await client.post<{ id?: string }>(
+        `${MESHY_V2_PATH}/${endpoint}`,
+        { ...fields, ai_model: 'latest', texture_model: 'meshy-7' },
+        { headers: MESHY_HEADERS }
+      )
+      const taskId = data?.id
       if (!taskId) throw fail(E_MESHY_NO_TASK_ID)
       return {
         jobId: taskId,
-        pollingUrl: `text-to-3d::${taskId}`,
+        pollingUrl: taskId,
         status: 'submitted',
         model: modelId
       }
@@ -214,19 +191,13 @@ export const meshyAdapter: ModelProviderAdapter = {
     job: { jobId: string; pollingUrl: string }
   ): Promise<VideoPollResult> {
     const client = createProviderHttpClient(provider)
-    // pollingUrl 携带任务类型前缀，避免轮询时在多个端点间猜测
-    const raw = job.pollingUrl || job.jobId
-    const [endpoint, taskId] = raw.includes('::')
-      ? (raw.split('::') as [string, string])
-      : ['text-to-3d', raw]
-
     try {
       const { data } = await client.get<{
         status?: string
         progress?: number
-        model_urls?: { glb?: string }
-        error?: { message?: string }
-      }>(`/v2/${endpoint}/${taskId}`)
+        output?: { model_urls?: { glb?: string } } | null
+        task_error?: { message?: string } | null
+      }>(`${MESHY_V2_PATH}/tasks/${encodeURIComponent(job.jobId)}`, { headers: MESHY_HEADERS })
 
       const status = mapTaskStatus(data.status)
 
@@ -234,7 +205,7 @@ export const meshyAdapter: ModelProviderAdapter = {
         return {
           status: 'completed',
           progress: 100,
-          downloadUrl: data.model_urls?.glb?.trim()
+          downloadUrl: data.output?.model_urls?.glb?.trim()
         }
       }
 
@@ -242,7 +213,7 @@ export const meshyAdapter: ModelProviderAdapter = {
         return {
           status: 'failed',
           progress: 100,
-          error: data.error?.message || fail(E_MESHY_GEN_FAILED).message
+          error: data.task_error?.message || fail(E_MESHY_GEN_FAILED).message
         }
       }
 
