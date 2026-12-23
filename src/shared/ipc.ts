@@ -1785,6 +1785,8 @@ export type HarnessEventCore =
   | { type: 'rsi_output'; chars: number }
   /** 模型正在生成文件工具参数。仅作瞬时预览，不表示已执行，空名称清除预览。 */
   | { type: 'tool_preview'; name: string; args?: string }
+  /** Ephemeral, sanitized command being executed within an existing shell call. */
+  | { type: 'shell_progress'; id: string; parentId?: string; command: string }
   | {
       type: 'status'
       text: string

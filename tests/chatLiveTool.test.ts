@@ -3,7 +3,7 @@ import { effectScope, nextTick, reactive, ref } from 'vue'
 import type { ChatMsg } from '../src/renderer/src/composables/useChatHistory'
 import { useLiveTool, type ToolPreview } from '../src/renderer/src/features/chat/liveTool'
 import { chatRows } from '../src/renderer/src/features/chat/runActivity'
-import { applyChatToolEvent } from '../src/renderer/src/features/chat/toolEvent'
+import { applyChatToolEvent, toolCallKey } from '../src/renderer/src/features/chat/toolEvent'
 
 function fixture() {
   const scope = effectScope()
@@ -33,6 +33,17 @@ function fixture() {
 }
 
 describe('单行操作提示', () => {
+  it('matches progress to the correct active tool when parent and child reuse a call ID', () => {
+    const messages: ChatMsg[] = []
+    const tool = { type: 'tool', name: 'bash', id: 'call_0', state: 'start' } as const
+    applyChatToolEvent(messages, 0, tool)
+    applyChatToolEvent(messages, 0, { ...tool, parentId: 'child' })
+    const update = { type: 'shell_progress', id: 'call_0', command: 'npm test' } as const
+    const child = toolCallKey({ ...update, parentId: 'child' })
+    expect(child).not.toBe(toolCallKey(update))
+    expect(messages).toMatchObject([{ key: toolCallKey(update) }, { key: child }])
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
   })

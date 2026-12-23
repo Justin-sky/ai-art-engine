@@ -11,6 +11,7 @@ const props = defineProps<{
   activity: RunActivity
   waiting: boolean
   preview?: ToolPreview
+  shellCommands?: ReadonlyMap<string, string>
   replyChars?: number
   rsi?: RsiProgress
   rsiChars?: number
@@ -42,8 +43,10 @@ const action = computed(() => {
   const en = /^en/i.test(locale.value)
   const current = tool.value
   const labelOnly = (label: string) => ({ label, title: label })
-  if (current && (!('state' in current) || current.state === 'start'))
-    return describeToolAction(current, en, current === props.preview)
+  if (current && (!('state' in current) || current.state === 'start')) {
+    const activeCommand = 'key' in current ? props.shellCommands?.get(current.key) : undefined
+    return describeToolAction({ ...current, activeCommand }, en, current === props.preview)
+  }
   if (props.replyChars)
     return labelOnly(t('studio.chat.runGenerating', { count: props.replyChars }))
   const progress = props.rsi

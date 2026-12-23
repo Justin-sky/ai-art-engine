@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { sniffImageMimeFromBytes } from '@shared/media/imageMimeSniff'
+import { shellCommandLabel } from '@shared/shellCommandLabel'
+import { createBashProgress } from './piBashProgress'
 import {
   prepareLooseToolArguments,
   type RuntimeAgentTool,
@@ -18,7 +20,11 @@ import {
   resolveShellTimeoutMs,
   truncateShellOutput
 } from './piShellOutput'
-import { resolveWindowsPowerShell, WINDOWS_SHELL_SCRIPT } from './piWindowsShell'
+import {
+  createWindowsShellProgress,
+  resolveWindowsPowerShell,
+  WINDOWS_SHELL_SCRIPT
+} from './piWindowsShell'
 import { IGNORED_SEARCH_DIRS } from './piWorkspaceFiles'
 
 const MAX_READ_LINES = 2000
@@ -158,6 +164,7 @@ function killProcessTree(pid: number | undefined): void {
 
 export interface WorkspaceToolsOptions {
   getWorkspaceRoot: () => string
+  onShellCommand?: (callId: string, command: string) => void
 }
 
 /**
@@ -643,7 +650,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
     },
     prepareArguments: (raw) => prepareLooseToolArguments(raw),
     execute: async (
-      _callId,
+      callId,
       params: Record<string, unknown>,
       signal
     ): Promise<RuntimeToolResult> => {
@@ -663,35 +670,68 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
 
       const isWin = process.platform === 'win32'
       const shellBin = isWin ? resolveWindowsPowerShell() : '/bin/bash'
-      const shellArgs = isWin
-        ? [
-            '-NoLogo',
-            '-NoProfile',
-            '-NonInteractive',
-            '-ExecutionPolicy',
-            'Bypass',
-            '-Command',
-            WINDOWS_SHELL_SCRIPT
-          ]
-        : ['-lc', command]
-
       return await new Promise<RuntimeToolResult>((resolve) => {
         const stdout = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
         const stderr = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
         let timedOut = false
         let settled = false
 
+        // Coalesce bursts in loops, but make a long-running command visible even if it is silent.
+        let next = ''
+        let last = ''
+        let lastAt = 0
+        let pending: ReturnType<typeof setTimeout> | undefined
+        const report = (): void => {
+          pending = undefined
+          if (!next || next === last || settled) return
+          last = next
+          lastAt = Date.now()
+          opts.onShellCommand?.(callId, last)
+        }
+        const onCommand = (source: string): void => {
+          if (settled) return
+          const label = shellCommandLabel(source).slice(0, 512)
+          if (!label || next === label) return
+          next = label
+          if (pending) return
+          const delay = lastAt + 100 - Date.now()
+          if (delay > 0) pending = setTimeout(report, delay)
+          else report()
+        }
+        const windowsProgress =
+          isWin && opts.onShellCommand
+            ? createWindowsShellProgress(command, onCommand, stderr.append)
+            : undefined
+        const bashProgress =
+          !isWin && opts.onShellCommand ? createBashProgress(command, onCommand) : undefined
+        const shellArgs = isWin
+          ? [
+              '-NoLogo',
+              '-NoProfile',
+              '-NonInteractive',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-Command',
+              windowsProgress?.script ?? WINDOWS_SHELL_SCRIPT
+            ]
+          : ['-lc', bashProgress?.command ?? command]
+
         const child = spawn(shellBin, shellArgs, {
           cwd: existsSync(cwd) ? cwd : workspaceRoot,
           env: { ...process.env },
           windowsHide: true,
           detached: !isWin,
-          stdio: [isWin ? 'pipe' : 'ignore', 'pipe', 'pipe']
+          stdio: bashProgress
+            ? ['ignore', 'pipe', 'pipe', 'pipe']
+            : [isWin ? 'pipe' : 'ignore', 'pipe', 'pipe']
         })
 
         const finish = (exitCode: number | null, errText?: string): void => {
           if (settled) return
+          clearTimeout(pending)
+          if (!timedOut && !signal?.aborted) report()
           settled = true
+          windowsProgress?.flush()
           clearTimeout(timer)
           if (signal) signal.removeEventListener('abort', onAbort)
 
@@ -737,7 +777,12 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         child.stdout?.setEncoding('utf8')
         child.stderr?.setEncoding('utf8')
         child.stdout?.on('data', stdout.append)
-        child.stderr?.on('data', stderr.append)
+        child.stderr?.on('data', windowsProgress?.onData ?? stderr.append)
+        const progressPipe = child.stdio[3]
+        if (bashProgress && progressPipe && 'setEncoding' in progressPipe) {
+          progressPipe.setEncoding('utf8')
+          progressPipe.on('data', bashProgress.onData)
+        }
         child.on('error', (err) => finish(1, err.message))
         child.on('close', (code) => finish(code))
         if (isWin && child.stdin) {

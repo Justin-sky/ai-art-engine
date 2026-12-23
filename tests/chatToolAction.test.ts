@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { shellCommandLabel, shellStatements } from '../src/shared/shellCommandLabel'
 import {
   describeStageAction,
   describeToolAction
@@ -7,6 +8,32 @@ import {
 function tool(name: string, args: Record<string, unknown>) {
   return { name, args: JSON.stringify(args) }
 }
+
+describe('shellStatements', () => {
+  it('keeps the source intact and optionally splits unquoted pipes for Bash progress', () => {
+    const cmd = "set -e; rg 'a;b|c' src | head -n 1 && npm test # private\nnpm run build"
+    expect([...shellStatements(cmd)]).toEqual([
+      'set -e',
+      "rg 'a;b|c' src | head -n 1",
+      'npm test',
+      'npm run build'
+    ])
+    expect([...shellStatements(cmd, true)]).toEqual([
+      'set -e',
+      "rg 'a;b|c' src",
+      'head -n 1',
+      'npm test',
+      'npm run build'
+    ])
+  })
+
+  it.each(["cat <<'EOF'\nprivate\nEOF", "$body = @'\nprivate\n'@", '<#\nprivate\n#>'])(
+    'never treats ambiguous multiline data as a command',
+    (source) => {
+      expect([...shellStatements('set -e\n' + source, true)]).toEqual(['set -e'])
+    }
+  )
+})
 
 describe('describeToolAction', () => {
   it('links completed local files only and labels remote staged edits accurately', () => {
@@ -91,6 +118,92 @@ describe('describeToolAction', () => {
     for (const name of ['生成图片', '正在生成图片']) {
       expect(describeToolAction({ name }, false).label).toBe('正在生成图片')
     }
+  })
+
+  it.each([
+    ["$ErrorActionPreference = 'Stop';\r\ngit status -s\r\nnpm test", 'git status -s'],
+    ['# bootstrap\n$ErrorActionPreference="Stop"; npm test; npm run build', 'npm test'],
+    [
+      '$ProgressPreference = "SilentlyContinue"; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; git status',
+      'git status'
+    ],
+    [
+      '[Console]::InputEncoding=[Console]::OutputEncoding=$OutputEncoding=[Text.UTF8Encoding]::new($false)\nSet-StrictMode -Version Latest\r$files = rg --files src',
+      'rg --files src'
+    ],
+    [
+      'chcp 65001 > $null; $x = Get-Content -Path "C:\\a;b\\demo.cs" # ignored',
+      'Get-Content -Path "C:\\a;b\\demo.cs"'
+    ],
+    ['#!/bin/bash\nset -euo pipefail # setup; hidden\nnpm run test && git status', 'npm run test'],
+    ['set -e; set -o pipefail; rg "a;b && c # d" src || echo missing', 'rg "a;b && c # d" src']
+  ])('uses the first command after shell setup in %s', (command, target) => {
+    const item = tool('bash', { command })
+    expect(describeToolAction(item, false)).toEqual({
+      label: '正在执行 ' + target,
+      title: '正在执行 ' + target
+    })
+    expect(describeStageAction({ ...item, state: 'done' }, true)).toEqual({
+      kind: 'shell',
+      label: 'Ran ' + target,
+      title: 'Ran ' + target
+    })
+  })
+
+  it('shows the active statement independently of the original tool args', () => {
+    const item = tool('powershell', {
+      cmd: "$ErrorActionPreference='Stop'; npm test; npm run build"
+    })
+    const current = { ...item, activeCommand: 'npm run build' }
+    expect(describeToolAction(current, true).label).toBe('Running npm run build')
+    expect(describeToolAction({ ...current, state: 'error' }, false).label).toBe(
+      '操作失败 npm run build'
+    )
+    expect(describeToolAction({ ...current, activeCommand: ' ' }, true).label).toBe(
+      'Running npm test'
+    )
+    expect(current.args).toBe(item.args)
+  })
+
+  it.each([
+    "$ErrorActionPreference = 'Stop';",
+    'set -eu\n# private comment',
+    "$value = 'private; git status'\nbody",
+    "$env:UNRELATED = 'private'",
+    "$body = @'\nprivate\n'@",
+    "printf 'multiline\nprivate'"
+  ])('uses a generic shell label for setup or opaque code', (command) => {
+    const item = tool('pwsh', { command })
+    expect(shellCommandLabel(command)).toBe('')
+    expect(describeToolAction(item, true)).toEqual({
+      label: 'Running terminal command',
+      title: 'Running terminal command'
+    })
+    expect(describeToolAction(item, false).label).toContain('终端命令')
+  })
+
+  it.each([
+    'node -e "console.log(\'private\')"',
+    'node -e"console.log(\'private\')"',
+    'python -c "print(\'private\')"',
+    'bash -lc "printf private"',
+    'curl --data "private body"',
+    'curl --user admin:private',
+    'curl -H "Authorization: Custom private"',
+    'curl --cookie "id=private"',
+    'curl --token private https://user:private@example.org/path?q=private',
+    'Invoke-RestMethod -Headers @{ Custom = "private" }',
+    'Get-ChildItem | ForEach-Object { Write-Output "private" }'
+  ])('redacts inline code and credentials in both source and live summaries', (command) => {
+    const raw = "$ErrorActionPreference = 'Stop';\n" + command
+    const label = shellCommandLabel(raw)
+    expect(label).not.toMatch(/private|body|ErrorActionPreference/)
+    expect(shellCommandLabel(label)).toBe(label)
+    const item = tool('exec_command', { cmd: raw })
+    const active = describeToolAction({ ...item, activeCommand: command }, true)
+    expect(active).toEqual(describeToolAction(item, true))
+    expect(active.title).toBe('Running ' + label)
+    expect(active.label).toBe(active.title)
   })
 
   it('never falls back to reasoning, file contents, results or step descriptions', () => {

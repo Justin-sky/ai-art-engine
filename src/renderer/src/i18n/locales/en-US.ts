@@ -1547,6 +1547,7 @@ export default {
         },
         file: 'file',
         shell: 'Running',
+        shellCommand: 'terminal command',
         webSearch: 'Searching the web',
         webFetch: 'Reading web page',
         active: 'Running'

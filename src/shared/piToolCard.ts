@@ -28,6 +28,16 @@ export function sanitizeToolCardValue(key: string, value: unknown): unknown {
   return value
 }
 
+// Hide multiline scripts, URL credentials and query strings in both the label and tooltip.
+export function sanitizeToolLabelLine(raw: string): string {
+  const line = raw.trim().split(/[\r\n\u2028\u2029]/, 1)[0]
+  return sanitizeToolCardText(line)
+    .replace(/(https?:\/\/)(?:[^/\s@]+@)?([^?#\s"'<>]+)(?:[?#][^\s"'<>]*)?/gi, '$1$2')
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function stringifyToolCardArgs(args: unknown): string {
   return JSON.stringify(args ?? {}, sanitizeToolCardValue) ?? '{}'
 }

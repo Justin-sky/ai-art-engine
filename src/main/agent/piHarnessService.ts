@@ -1270,7 +1270,14 @@ function buildNativeCoordinationTools(opts: {
         })
 
         const subWorkspaceTools = createPiWorkspaceTools({
-          getWorkspaceRoot: () => runner.workspace
+          getWorkspaceRoot: () => runner.workspace,
+          onShellCommand: (id, command) =>
+            emitHarnessEvent(publicSessionId, runner.runId, {
+              type: 'shell_progress',
+              id,
+              parentId: view.anchorCallId,
+              command
+            })
         })
         const subWebTools = createPiWebSearchTools({
           getWorkspaceRoot: () => runner.workspace
@@ -2274,7 +2281,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   runner.lazyManager = lazyManager
 
   const workspaceTools = createPiWorkspaceTools({
-    getWorkspaceRoot: () => runner.workspace
+    getWorkspaceRoot: () => runner.workspace,
+    onShellCommand: (id, command) =>
+      emitHarnessEvent(publicSessionId, runId, { type: 'shell_progress', id, command })
   })
   const webSearchTools = createPiWebSearchTools({
     getWorkspaceRoot: () => runner.workspace

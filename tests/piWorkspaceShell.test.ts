@@ -4,12 +4,55 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPiWorkspaceTools } from '../src/main/agent/piWorkspaceTools'
 
 async function runShell(command: string, timeoutMs?: number) {
-  const tools = createPiWorkspaceTools({ getWorkspaceRoot: () => process.cwd() })
+  const commands: string[] = []
+  const tools = createPiWorkspaceTools({
+    getWorkspaceRoot: () => process.cwd(),
+    onShellCommand: (callId, label) => {
+      expect(callId).toBe('test-shell')
+      commands.push(label)
+    }
+  })
   const bash = tools.find((tool) => tool.name === 'bash')!
   const result = await bash.execute('test-shell', { command, timeoutMs })
   const output = result.content.find((block) => block.type === 'text')?.text ?? ''
-  return { ...result, output }
+  return { ...result, output, commands }
 }
+
+it.runIf(process.platform === 'win32')(
+  'reports the current command, preserving PowerShell output and unexpanded variables',
+  async () => {
+    const result = await runShell(
+      [
+        "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
+        '$OutputEncoding = New-Object System.Text.UTF8Encoding',
+        "$privateValue = 'literal'; Start-Sleep -Milliseconds 180",
+        'if ($false) { Write-Output SKIPPED } else { Write-Output $privateValue }',
+        "[Console]::Error.Write('stderr 中文')"
+      ].join('\n')
+    )
+    expect(result.commands).toEqual(['Start-Sleep -Milliseconds 180', 'Write-Output $privateValue'])
+    expect(result.output).toBe('literal\nstderr 中文')
+    expect(result.isError).toBe(false)
+  }
+)
+
+it('reports a silent running command before completion and stops on cancellation', async () => {
+  const controller = new AbortController()
+  const commands: string[] = []
+  const tools = createPiWorkspaceTools({
+    getWorkspaceRoot: () => process.cwd(),
+    onShellCommand: (_, command) => {
+      commands.push(command)
+      if (/sleep/i.test(command)) controller.abort()
+    }
+  })
+  const sleep = process.platform === 'win32' ? 'Start-Sleep -Seconds 10' : 'sleep 10'
+  const command = `echo before; ${sleep}; echo unreachable`
+  const shell = tools.find((tool) => tool.name === 'bash')!
+  const result = await shell.execute('abort', { command, timeoutMs: 4500 }, controller.signal)
+  expect(result.details).toMatchObject({ exitCode: 130, timedOut: false })
+  expect(commands).toEqual(['echo before', sleep])
+}, 8000)
 
 it('实际执行时仍遵守显式指定的短超时', async () => {
   const result = await runShell(
@@ -56,6 +99,9 @@ describe('Pi 工作区终端', () => {
       "node -e 'process.exit(7)' && echo '不应执行' || echo '已恢复' | Select-Object -First 1 # &&"
     )
     expect(result.output).toBe('已恢复')
+    expect(result.commands[0]).toContain('node -e')
+    expect(result.commands.at(-1)).toContain("echo '已恢复'")
+    expect(result.commands.join(' ')).not.toContain('不应执行')
     expect(result.details).toMatchObject({ exitCode: 0 })
     expect(result.isError).toBe(false)
   })
@@ -69,6 +115,7 @@ describe('Pi 工作区终端', () => {
 
   it.runIf(process.platform !== 'win32')('保留 Bash 原生短路语义', async () => {
     const result = await runShell("false && echo '不应执行' || echo '已恢复'")
+    expect(result.commands).toEqual(['false', "echo '已恢复'"])
     expect(result.output).toBe('已恢复')
     expect(result.isError).toBe(false)
   })

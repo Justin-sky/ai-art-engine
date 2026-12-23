@@ -1,5 +1,6 @@
 import { formatMcpToolDisplayName, stripMcpToolPrefix } from '@shared/mcpToolOperationSummary'
-import { sanitizeToolCardText } from '@shared/piToolCard'
+import { sanitizeToolLabelLine as singleLine } from '@shared/piToolCard'
+import { shellCommandLabel } from '@shared/shellCommandLabel'
 import enUS from '../../i18n/locales/en-US'
 import zhCN from '../../i18n/locales/zh-CN'
 import { parseToolArgs } from './toolOutput'
@@ -7,6 +8,7 @@ import { parseToolArgs } from './toolOutput'
 type Tool = {
   name: string
   args?: string
+  activeCommand?: string
   detail?: string
   steps?: string[]
   state?: 'start' | 'done' | 'error'
@@ -33,16 +35,6 @@ function fileAction(name: string, command: unknown): FileAction | undefined {
   if (/^(search|grep|glob|find|search_files|file_search|grep_search|list_directory|ls)$/.test(name))
     return 'search'
   return undefined
-}
-
-// Hide multiline scripts, URL credentials and query strings in both the label and tooltip.
-function singleLine(raw: string): string {
-  const line = raw.trim().split(/[\r\n\u2028\u2029]/, 1)[0]
-  return sanitizeToolCardText(line)
-    .replace(/(https?:\/\/)(?:[^/\s@]+@)?([^?#\s"'<>]+)(?:[?#][^\s"'<>]*)?/gi, '$1$2')
-    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
 }
 
 // Use only input targets. The detail and steps may already contain results or errors.
@@ -146,15 +138,11 @@ export function describeStageAction(
       name
     )
   ) {
-    // Omit curl credentials and inline request bodies.
-    let command = field('command', 'cmd')
-    if (/\bcurl(?:\.exe)?\s/i.test(command)) {
-      command = command.replace(
-        /(\s(?:-u|-d|--user|--data(?:-raw|-binary|-urlencode)?|--json)(?:=|\s)).*/i,
-        '$1…'
-      )
-    }
-    return { ...action(verbs.shell, command), kind: 'shell' }
+    const raw = [tool.activeCommand, args.command, args.cmd].find(
+      (value): value is string => typeof value === 'string' && !!value.trim()
+    )
+    const command = raw && shellCommandLabel(raw)
+    return { ...action(verbs.shell, command || words.shellCommand), kind: 'shell' }
   }
   if (name === 'web_search') return action(verbs.webSearch, field('query', 'q'))
   if (name === 'web_fetch' || name === 'web_extract_article')

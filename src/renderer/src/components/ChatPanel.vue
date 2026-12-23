@@ -56,7 +56,7 @@ import {
   type ExecutionMode,
   type RsiPage
 } from '../features/chat/rsi'
-import { applyChatToolEvent } from '../features/chat/toolEvent'
+import { applyChatToolEvent, toolCallKey } from '../features/chat/toolEvent'
 import { detectChatSkillInstallOrSearchIntent } from '@shared/claudeSkill'
 import {
   isAssistantReportingSandboxBlock,
@@ -2341,6 +2341,7 @@ interface SessionRuntime {
   sessionStart: number
   roundStartAt: number
   toolPreview?: Extract<HarnessEvent, { type: 'tool_preview' }>
+  shellCommands: Map<string, string>
   replyChars?: number
   rsiChars?: number
   stageTitle?: string
@@ -2377,6 +2378,7 @@ function getSessionRuntime(sessionId?: string): SessionRuntime {
       abortIgnoreUntil: 0,
       sessionStart: 0,
       roundStartAt: 0,
+      shellCommands: new Map(),
       subagents: [],
       schedules: [],
       latestCanvasEvent: null,
@@ -3276,6 +3278,14 @@ function onHarnessEvent(event: HarnessEvent): void {
   const targetSid = (event.sessionId ?? '').trim()
   const rt = getSessionRuntime(targetSid || activeId.value)
   if (event.type === 'reasoning') return
+  // Keep live commands out of the persisted tool arguments and the activity count.
+  if (event.type === 'shell_progress') {
+    if (rt.running) rt.shellCommands.set(toolCallKey(event), event.command)
+    return
+  }
+  if (event.type === 'tool') rt.shellCommands.delete(toolCallKey(event))
+  if (event.type === 'done' || event.type === 'error' || event.type === 'final')
+    rt.shellCommands.clear()
   if (event.type === 'todo')
     rt.stageTitle = event.todos
       ?.find((item) => item.status === 'in_progress')
@@ -5230,6 +5240,7 @@ async function runTask(
   const myAbortSeq = rt.clientAbortSeq
   rt.abortIgnoreUntil = 0
   rt.toolPreview = undefined
+  rt.shellCommands.clear()
   rt.replyChars = 0
   rt.rsiChars = 0
   rt.lastRoundOutcome = 'idle'
@@ -5602,6 +5613,7 @@ async function abortCurrentRun(): Promise<void> {
   const rt = getSessionRuntime(targetSid)
   finishRun(messages.value, rt.sessionStart, 'stopped')
   rt.toolPreview = undefined
+  rt.shellCommands.clear()
   rt.replyChars = 0
   rt.clientAbortSeq++
   rt.abortIgnoreUntil = Date.now() + 600
@@ -7301,6 +7313,9 @@ onBeforeUnmount(() => {
             <ChatRunStatus
               v-else-if="msg.kind === 'activity'"
               :activity="msg"
+              :shell-commands="
+                msg.state === 'running' ? getSessionRuntime(activeId).shellCommands : undefined
+              "
               :rsi-chars="
                 msg.state === 'running' ? getSessionRuntime(activeId).rsiChars : undefined
               "

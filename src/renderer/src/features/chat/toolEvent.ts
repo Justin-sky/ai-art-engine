@@ -2,6 +2,13 @@ import type { HarnessEvent } from '@shared/ipc'
 import { extractMcpToolStepsFromArgs } from '@shared/mcpToolOperationSummary'
 import type { ChatMsg } from '../../composables/useChatHistory'
 
+export function toolCallKey(
+  event: Extract<HarnessEvent, { type: 'tool' | 'shell_progress' }>
+): string {
+  const id = event.type === 'tool' ? (event.id ?? event.name) : event.id
+  return `tool:${event.parentId ? event.parentId + '/' : ''}${id}`
+}
+
 /** 主会话和后台会话共用更新逻辑。结果事件通常不再携带开始事件中的参数。 */
 export function applyChatToolEvent(
   list: ChatMsg[],
@@ -9,7 +16,7 @@ export function applyChatToolEvent(
   event: Extract<HarnessEvent, { type: 'tool' }>,
   stageTitle?: string
 ): void {
-  const key = `tool:${event.parentId ? event.parentId + '/' : ''}${event.id ?? event.name}`
+  const key = toolCallKey(event)
   for (let i = list.length - 1; i >= from; i--) {
     const card = list[i]
     if (card?.kind !== 'tool' || card.key !== key) continue

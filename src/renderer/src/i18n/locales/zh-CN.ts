@@ -1511,6 +1511,7 @@ export default {
         prepare: { read: '准备读取', edit: '准备修改', write: '准备写入', search: '准备搜索' },
         file: '文件',
         shell: '正在执行',
+        shellCommand: '终端命令',
         webSearch: '正在联网搜索',
         webFetch: '正在读取网页',
         active: '正在'
