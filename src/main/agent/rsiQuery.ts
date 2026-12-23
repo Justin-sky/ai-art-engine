@@ -43,8 +43,8 @@ export class InvalidRsiResponse extends Error {}
 export class RsiOutputLimit extends Error {}
 const malformed = defErrSimple(
   'rsi.malformed',
-  '模型未返回有效的 JSON，请使用支持结构化输出的模型。',
-  'The model did not return valid JSON. Use a model that supports structured output.'
+  '本轮回复不是完整的 JSON 对象，未执行其中的操作。请重试或简化任务。',
+  'The reply was not a complete JSON object. No actions from this reply were run. Retry or simplify the task.'
 )
 const truncated = defErr(
   'rsi.truncated',
@@ -87,6 +87,22 @@ export type RsiQuery = (
 export const PROJECT_ROOT_REF = '{{AIART_PROJECT_ROOT}}'
 export function displayProjectRoot(answer: string, root: string): string {
   return answer.replaceAll(PROJECT_ROOT_REF, () => root)
+}
+
+/** Parse one complete response. Never extract actions or verdicts from surrounding prose. */
+export function parseRsiResponse(text: string): Record<string, unknown> | undefined {
+  let raw = text.trim()
+  const fence = /^(`{3}|~{3})(?:json)?\s*/i.exec(raw)
+  if (fence) {
+    if (!raw.endsWith(fence[1])) return
+    raw = raw.slice(fence[0].length, -fence[1].length).trim()
+  }
+  if (!raw.startsWith('{') || !raw.endsWith('}')) return
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return
+  }
 }
 
 /** Meter all phases, including independent reviews and held-out trials. */
@@ -176,16 +192,8 @@ export function createRsiQuery(
     }
     const result = await send()
     if (result.error) throw new Error(result.error.slice(0, 320))
-    const raw = result.text
-      .trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/, '')
-    try {
-      const parsed = JSON.parse(raw)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
-    } catch {
-      /* Invalid responses never count as a successful check. */
-    }
+    const parsed = parseRsiResponse(result.text)
+    if (parsed) return parsed
     throw new InvalidRsiResponse(formatBi(malformed))
   }
 }

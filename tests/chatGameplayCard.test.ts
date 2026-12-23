@@ -42,7 +42,7 @@ describe('对话里的可玩 HTML 卡片', () => {
     expect(fn).toMatch(/if \(prev\) \{[\s\S]*?prev\.htmlPath = htmlPath[\s\S]*?return/)
   })
 
-  it('卡片只渲染一个「试玩」按钮，且按钮交给系统默认程序打开', () => {
+  it('卡片只渲染一个「试玩」按钮，优先在本工程的右侧游戏页打开', () => {
     const src = chatPanel()
     const start = src.indexOf('v-else-if="msg.kind === \'game\'"')
     const end = src.indexOf('v-else-if="msg.kind === \'asset\'"')
@@ -57,11 +57,12 @@ describe('对话里的可玩 HTML 卡片', () => {
     expect(block).not.toMatch(/save-btn|openSaveAsset|saveToLibrary/)
     expect(block).not.toMatch(/toggleAssetGroup/)
 
-    // 主路径：自检通过就交系统默认程序（浏览器）打开
+    // 本工程优先使用右侧游戏页，显式选择浏览器时保留自检。
     const play = src.slice(
       src.indexOf('async function playGame'),
       src.indexOf('async function pushAsset')
     )
+    expect(play).toContain('if (!external && openStudioGame(msg.htmlPath)) return')
     expect(play).toMatch(/await readGraphRunText\(msg\.htmlPath\)/)
     expect(play).toMatch(/gameHtmlBrowserIssue\(html\)/)
     expect(play).toMatch(/await window\.studio\.openAssetWithDefaultApp\(msg\.htmlPath\)/)
@@ -108,10 +109,19 @@ describe('对话里的可玩 HTML 卡片', () => {
 
   it('MCP 层 cook 成功后自动登记 gamePlay 资产并收尾活动', () => {
     const src = readSrc('main', 'services', 'mcpServerService.ts')
-    const handler = src.slice(src.indexOf("name: 'gameplay_build'"))
+    const tool = src.slice(
+      src.indexOf("name: 'gameplay_build'"),
+      src.indexOf("name: 'gameplay_job_status'")
+    )
+    expect(tool).toMatch(/startTrackedGamePlayBuild\(/)
+    expect(tool).toMatch(/sessionId: currentMcpSessionId\(\)/)
+    const handler = src.slice(
+      src.indexOf('function startTrackedGamePlayBuild'),
+      src.indexOf('const TOOL_DEFS')
+    )
     expect(handler).toMatch(/mcpActivityService\.begin\(\{[\s\S]*?tool: 'gameplay_build'/)
     expect(handler).toMatch(/onSettled: \(job\) =>/)
-    expect(handler).toMatch(/ensureGamePlayAsset\(/)
+    expect(handler).toMatch(/!job\.smoke\?\.ok[\s\S]*?return[\s\S]*?ensureGamePlayAsset\(/)
     expect(handler).toMatch(/setGamePlayJobAsset\(job\.jobId, assetId\)/)
     expect(handler).toMatch(
       /mcpActivityService\.end\(activityId,[\s\S]*?relativePaths: \[job\.buildHtmlRelativePath\]/

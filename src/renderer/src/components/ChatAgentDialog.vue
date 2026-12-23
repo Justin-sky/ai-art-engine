@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   externalIds,
+  isLocalClaude,
   validAgentPlan,
   type AgentCatalog,
   type AgentConnection,
@@ -130,7 +131,8 @@ const draftPlan = computed<AgentPlan>(() => ({
 const warning = computed(() => {
   if (piOnly.value) return ''
   if (props.hasAttachments) return tr('textOnly')
-  if (!remote.value && !props.workspace) return tr('needWorkspace')
+  if (!remote.value && !props.workspace && !isLocalClaude(draftPlan.value))
+    return tr('needWorkspace')
   if (remote.value && (!dashboard.value || !server.value?.projects.includes(project.value)))
     return tr('pickProject')
   if (selected.value.length < (mode.value === 'single' ? 1 : 2))

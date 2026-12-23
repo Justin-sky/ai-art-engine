@@ -136,7 +136,7 @@
 
 ### 8. 🕹️ 一句话可玩 HTML5 游戏编译 & 免费本地 GPU 离线视觉（ONNX + 原生 OCR）
 
-- **自动冒烟门禁验证的可玩游戏原型**：一句话经 Agent 生成纯代码程序化美术与 WebAudio 音效的自包含单文件 **`single.html`**，内置无头 Chromium 自动执行零控制台异常、模拟按键指针输入与 Canvas 帧差分可玩性门禁。
+- **[对话中的游戏开发工作区](./docs/GAME_WORKSPACE.md)** 支持在右侧创建 2D 或 3D 原型、查阅策划和画布、运行 Machinations 数值仿真、试玩并导出单文件 HTML。构建后自动检查启动异常、黑屏和画面变化，失败时保留上次通过的版本。
 - **跨平台免费离线视觉算力**：随包内置 `utilityProcess` 隔离的 ONNX Runtime（`YOLOv8/11` 检测/分割/姿态、468 点人脸网格、`SAM 2.1` 点框分割、`RMBG` 高精抠图）与系统原生离线 OCR（Windows WinRT / macOS Vision / Linux Tesseract），自动启用 DirectML / CoreML / CUDA 硬件加速。
 
 ---

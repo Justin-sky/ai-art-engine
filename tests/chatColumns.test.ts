@@ -18,13 +18,21 @@ function mockPanels() {
   )
   const scope = effectScope()
   const fullscreen = ref(true)
+  const available = ref(true)
+  const hasTabs = ref(false)
   const create = async (clientWidth = 1360) => {
-    const state = scope.run(() => useChatColumns(fullscreen))!
+    const state = scope.run(() =>
+      useChatColumns(
+        fullscreen,
+        () => available.value,
+        () => hasTabs.value
+      )
+    )!
     state.panelRef.value = { clientWidth } as HTMLElement
     await nextTick()
     return state
   }
-  return { snapshots, disconnect, scope, fullscreen, create }
+  return { snapshots, disconnect, scope, fullscreen, available, hasTabs, create }
 }
 
 describe('chat columns', () => {
@@ -51,6 +59,102 @@ describe('chat columns', () => {
     expect(chatColumns(1240, { preview: 315 }, true, false).preview.width).toBe(315)
     expect(chatColumns(744, {}, true).preview).toMatchObject({ width: 196, overlay: false })
     expect(chatColumns(743, {}, true).preview.overlay).toBe(true)
+  })
+
+  it('makes room for tabs and the tree together while protecting the project and chat columns', () => {
+    for (const [total, full, expected] of [
+      [1360, true, 490],
+      [2400, true, 760],
+      [720, false, 284],
+      [640, false, 204],
+      [1600, false, 620]
+    ] as const) {
+      const { projects, preview } = chatColumns(total, {}, true, full, true)
+      expect(preview).toMatchObject({ width: expected, overlay: false })
+      expect(projects.width).toBe(chatColumns(total, {}, true, full).projects.width)
+      expect(total - projects.width - preview.width).toBeGreaterThanOrEqual(full ? 352 : 240)
+    }
+    expect(chatColumns(1360, { preview: 560 }, true, true, true).preview.width).toBe(560)
+    expect(chatColumns(408, {}, true, false, true).preview).toMatchObject({
+      overlay: true,
+      width: 240
+    })
+  })
+
+  it('shows attachments without a project across resizes and mode changes until explicitly hidden', async () => {
+    const { scope, fullscreen, available, hasTabs, create } = mockPanels()
+    available.value = false
+    const state = await create()
+    expect(state.previewOpen.value).toBe(false)
+    hasTabs.value = true
+    expect(state.columns.value.preview.width).toBe(490)
+    fullscreen.value = false
+    state.panelRef.value = { clientWidth: 408 } as HTMLElement
+    await nextTick()
+    expect(state.columns.value.preview).toMatchObject({ overlay: true, width: 240 })
+    fullscreen.value = true
+    state.panelRef.value = { clientWidth: 1360 } as HTMLElement
+    await nextTick()
+    expect(state.previewOpen.value).toBe(true)
+    state.previewOpen.value = false
+    fullscreen.value = false
+    expect(state.columns.value.preview.width).toBe(0)
+    hasTabs.value = false
+    expect(state.previewOpen.value).toBe(false)
+    hasTabs.value = true
+    expect(state.previewOpen.value).toBe(true)
+    scope.stop()
+  })
+
+  it('keeps the file picker and tree visibility independent from an open document', async () => {
+    const { scope, fullscreen, hasTabs, create } = mockPanels()
+    const state = await create()
+    state.previewOpen.value = false
+    hasTabs.value = true
+    expect(state.previewOpen.value).toBe(true)
+    hasTabs.value = false
+    expect(state.previewOpen.value).toBe(false)
+    state.previewOpen.value = true
+    hasTabs.value = true
+    state.previewOpen.value = false
+    hasTabs.value = false
+    expect(state.previewOpen.value).toBe(true)
+    fullscreen.value = false
+    state.panelRef.value = { clientWidth: 408 } as HTMLElement
+    await nextTick()
+    state.previewOpen.value = true
+    hasTabs.value = true
+    expect(state.previewOpen.value).toBe(true)
+    hasTabs.value = false
+    expect(state.previewOpen.value).toBe(false)
+    scope.stop()
+  })
+
+  it('resizes, saves and resets content separately from the tree in each layout', async () => {
+    const { scope, fullscreen, hasTabs, create } = mockPanels()
+    const state = await create()
+    state.resizeColumn('preview', 270)
+    hasTabs.value = true
+    state.resizeColumn('preview', 510)
+    state.saveColumns()
+    fullscreen.value = false
+    state.resizeColumn('preview', 420)
+    state.saveColumns()
+    const restored = await create()
+    expect(restored.columns.value.preview.width).toBe(420)
+    fullscreen.value = true
+    expect(restored.columns.value.preview.width).toBe(510)
+    restored.resetColumn('preview')
+    expect(restored.columns.value.preview.width).toBe(490)
+    hasTabs.value = false
+    expect(restored.columns.value.preview.width).toBe(270)
+    const loaded = await create()
+    expect(loaded.columns.value.preview.width).toBe(270)
+    hasTabs.value = true
+    expect(loaded.columns.value.preview.width).toBe(490)
+    fullscreen.value = false
+    expect(loaded.columns.value.preview.width).toBe(420)
+    scope.stop()
   })
 
   it('keeps projects open with a narrow preview overlay and restores both widths as the window grows', () => {

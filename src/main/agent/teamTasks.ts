@@ -10,7 +10,7 @@ import { sanitizeToolCardText } from '@shared/piToolCard'
 import { progressNotes } from './agentProgress'
 import { hasAgent, runExternal } from './externalTransport'
 import { checkCandidate, propose, type Candidate } from './rsiCandidate'
-import { createRsiQuery, displayProjectRoot, type RsiInfer } from './rsiQuery'
+import { createRsiQuery, displayProjectRoot, parseRsiResponse, type RsiInfer } from './rsiQuery'
 import { RsiWorkspace } from './rsiWorkspace'
 
 export interface Usage {
@@ -89,6 +89,19 @@ function bill(value: number | undefined, fallback: string) {
   return value && Number.isSafeInteger(value) && value > 0 ? value : estimateTokenCount(fallback)
 }
 
+/** Preserve Markdown links and bracketed labels without displaying failed JSON as an answer. */
+function isPlainReply(text: string): boolean {
+  const value = text.trim()
+  if (!value || value.startsWith('{') || /^(?:`{3,}|~{3,})\s*(?:json|[\[{])/i.test(value))
+    return false
+  if (!value.startsWith('[')) return true
+  const end = value.indexOf(']')
+  if (end < 0) return false
+  if (value[end + 1] === '(') return true
+  // JSON arrays can begin with any value token, including a nested object or array.
+  return !/^\[\s*(?:[\[\]{"\d-]|true\b|false\b|null\b)/.test(value)
+}
+
 /** All external work runs outside the checkout. Only validated virtual file actions
  * reach the host. Never send CLI transcript fragments to the UI as an answer. */
 function memberAgent(ctx: TeamContext, member: AgentMember): RsiInfer {
@@ -151,16 +164,19 @@ function memberAgent(ctx: TeamContext, member: AgentMember): RsiInfer {
             ? (input * i + output * o) / 1e6
             : undefined
       ctx.event({ type: 'usage', agent: id, input, output, usd })
-      ok = !response.error
+      if (response.error) return { ...response, input, output }
+      // A zero CLI exit code doesn't guarantee the host can consume the reply.
+      ok = !!parseRsiResponse(response.text)
       // A conversational reply from a read-only CLI can be displayed verbatim.
       // Never reinterpret unstructured output as an action, an edit or a verdict.
       if (
-        ok &&
+        !ok &&
         id !== 'pi' &&
         ctx.plan.mode === 'single' &&
         !ctx.plan.allowEdits &&
-        !/^\s*(?:[\[{]|```(?:json)?\s*\{)/i.test(response.text)
+        isPlainReply(response.text)
       ) {
+        ok = true
         return { text: JSON.stringify({ answer: response.text }), input, output }
       }
       return { ...response, input, output }

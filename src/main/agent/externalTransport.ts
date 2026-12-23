@@ -343,10 +343,18 @@ function cli(input: ExternalRequest, result: Result, progress: Progress) {
             progress.tool({ id: block.tool_use_id }, block.is_error ? 'failed' : 'completed')
         }
       } else if (msg.type === 'result') {
-        if (msg.is_error || msg.subtype !== 'success' || typeof msg.result !== 'string')
-          throw failed()
+        if (msg.is_error || msg.subtype !== 'success') throw failed()
+        // The final structured payload can be separate from Claude's display text.
+        // Only consume the terminal result, never streamed drafts or tool output.
+        const payload = msg.structured_output
+        if (payload != null) {
+          if (typeof payload !== 'object' || Array.isArray(payload)) throw failed()
+          result.text = JSON.stringify(payload)
+        } else {
+          if (typeof msg.result !== 'string') throw failed()
+          result.text = msg.result
+        }
         completed = true
-        result.text = msg.result
         if (!streamed) progress.text(result.text)
         usage(result, msg.usage, true)
         result.usd = number(msg.total_cost_usd)

@@ -9,8 +9,16 @@
  * 所以工具入参同时接受 `projectRelativeDir`。
  */
 import { randomUUID } from 'crypto'
-import { existsSync } from 'fs'
-import { join } from 'path'
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'fs'
+import { dirname, join, posix } from 'path'
 import {
   GAME_PLAY_PROJECT_ROOT,
   appendGamePlayJobLog,
@@ -25,6 +33,7 @@ import {
   type GamePlaySmokeReport
 } from '@shared/gamePlayJob'
 import { projectService } from './projectService'
+import { readJsonFile, writeJsonAtomic } from '../repositories/jsonFile'
 import { writeNodeGamePlayScaffold } from './gamePlayScaffold'
 import { buildGamePlayProject, listScaffoldFiles } from './gamePlayBuildService'
 import { runGamePlaySmokeTest } from './gamePlaySmokeService'
@@ -44,7 +53,60 @@ interface GamePlayJobRecord {
   updatedAt: number
 }
 
-const records = new Map<string, GamePlayJobRecord>()
+// Separate identical job directories in different Studio projects (e.g. copies).
+const projects = new Map<string, Map<string, GamePlayJobRecord>>()
+
+function recordsFor(root: string): Map<string, GamePlayJobRecord> {
+  let records = projects.get(root)
+  if (!records) {
+    records = new Map()
+    projects.set(root, records)
+  }
+  return records
+}
+
+function currentRecords(): Map<string, GamePlayJobRecord> | undefined {
+  return projectService.isOpen() ? projects.get(projectService.getRoot()) : undefined
+}
+
+function assertCurrentRoot(root: string): void {
+  if (!projectService.isOpen() || projectService.getRoot() !== root) {
+    throw new Error(gamePlayJobError('PROJECT_CHANGED'))
+  }
+}
+
+interface GamePlayMetadata {
+  mode: GamePlayJobMode
+  title?: string
+}
+
+/** Store the host metadata beside the project, outside the Agent's editable scaffold. */
+export function readGamePlayMetadata(projectAbs: string): GamePlayMetadata {
+  try {
+    const saved = readJsonFile<GamePlayMetadata>(join(dirname(projectAbs), 'mode.json'))
+    if (saved.mode === 'auto' || saved.mode === '2d' || saved.mode === '3d') {
+      return { mode: saved.mode, title: typeof saved.title === 'string' ? saved.title : undefined }
+    }
+  } catch {
+    // Older jobs only have the original HTML mode marker and package dependencies.
+  }
+  try {
+    const template = readFileSync(join(projectAbs, 'index.template.html'), 'utf8')
+    const mode = template.match(/<!--\s*game-mode:\s*(2d|3d)\s*-->/)?.[1]
+    if (mode) return { mode: normalizeGamePlayJobMode(mode) }
+  } catch {
+    // Custom projects may have replaced the template.
+  }
+  try {
+    const pkg = readJsonFile<{ dependencies?: Record<string, unknown> }>(
+      join(projectAbs, 'package.json')
+    )
+    if (pkg.dependencies?.three) return { mode: '3d' }
+  } catch {
+    // Keep incomplete projects openable for repair.
+  }
+  return { mode: 'auto' }
+}
 
 function snapshot(record: GamePlayJobRecord): GamePlayJobSnapshot {
   return {
@@ -75,13 +137,6 @@ function requireProjectRoot(): string {
   return root
 }
 
-function findRecordByProjectDir(projectRelativeDir: string): GamePlayJobRecord | undefined {
-  for (const record of records.values()) {
-    if (record.projectRelativeDir === projectRelativeDir) return record
-  }
-  return undefined
-}
-
 export interface PrepareGamePlayProjectResult {
   jobId: string
   projectAbs: string
@@ -102,12 +157,13 @@ export function prepareGamePlayProject(input: {
   title?: string
 }): PrepareGamePlayProjectResult {
   const root = requireProjectRoot()
-  const mode = normalizeGamePlayJobMode(input.mode)
+  const records = recordsFor(root)
   const existingRel = resolveGamePlayProjectRelativeDir(input.projectRelativeDir)
   if (input.projectRelativeDir && !existingRel) {
     throw new Error(gamePlayJobError('BAD_PROJECT'))
   }
-  const title = input.title?.replace(/\s+/g, ' ').trim() || undefined
+  let title = input.title?.replace(/\s+/g, ' ').trim() || undefined
+  let mode = normalizeGamePlayJobMode(input.mode)
 
   let jobId: string
   let projectAbs: string
@@ -119,14 +175,31 @@ export function prepareGamePlayProject(input: {
     jobId = jobIdFromPath
     projectRelativeDir = existingRel
     projectAbs = join(root, ...existingRel.split('/'))
-    if (!existsSync(projectAbs)) throw new Error(gamePlayJobError('BAD_PROJECT'))
+    if (!statSync(projectAbs, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(gamePlayJobError('BAD_PROJECT'))
+    }
+    const existing = records.get(jobId)
+    if (existing) {
+      // Do not replace an in-flight job, its callback, or its most recent smoke report.
+      return {
+        jobId,
+        projectAbs,
+        projectRelativeDir,
+        mode: existing.mode,
+        files: listScaffoldFiles(projectAbs)
+      }
+    }
+    const saved = readGamePlayMetadata(projectAbs)
+    mode = saved.mode
+    title ??= saved.title
   } else {
     jobId = randomUUID()
     projectRelativeDir = `${GAME_PLAY_PROJECT_ROOT}/${jobId}/project`
     projectAbs = join(root, ...projectRelativeDir.split('/'))
+    writeNodeGamePlayScaffold(projectAbs, mode)
+    writeJsonAtomic(join(dirname(projectAbs), 'mode.json'), { mode, title })
   }
 
-  writeNodeGamePlayScaffold(projectAbs, mode)
   const files = listScaffoldFiles(projectAbs)
   const record: GamePlayJobRecord = {
     jobId,
@@ -141,6 +214,45 @@ export function prepareGamePlayProject(input: {
   return { jobId, projectAbs, projectRelativeDir, mode, files }
 }
 
+/** A custom npm script may clean dist even when the build itself fails. */
+async function buildCandidate(projectAbs: string, record: GamePlayJobRecord) {
+  const target = join(projectAbs, 'dist', 'single.html')
+  const backup = join(dirname(projectAbs), `.previous-${randomUUID()}.tmp`)
+  const previous = statSync(target, { throwIfNoEntry: false })
+  if (previous) copyFileSync(target, backup)
+  try {
+    return await buildGamePlayProject(
+      {
+        projectRelativeDir: record.projectRelativeDir,
+        onLog: (line) => {
+          appendGamePlayJobLog(record.logs, line)
+          touch(record)
+        }
+      },
+      true
+    )
+  } finally {
+    const current = statSync(target, { throwIfNoEntry: false })
+    if (previous) {
+      if (
+        !current ||
+        current.ino !== previous.ino ||
+        current.ctimeMs !== previous.ctimeMs ||
+        current.size !== previous.size
+      ) {
+        mkdirSync(dirname(target), { recursive: true })
+        renameSync(backup, target)
+      } else {
+        rmSync(backup)
+      }
+    } else if (current?.isFile()) {
+      // The script wrote a file directly to the published path. Only the
+      // host-tested HTML may appear there, including on a first build.
+      rmSync(target)
+    }
+  }
+}
+
 /**
  * 提交 cook（后台跑）。同一个工程重复提交时复用既有记录并追加日志——
  * 对话里「再改一版」会反复 build，不应该每次生成一条新作业。
@@ -153,21 +265,23 @@ export function startGamePlayBuild(input: {
   title?: string
   onSettled?: (snapshot: GamePlayJobSnapshot) => void
 }): GamePlayJobSnapshot {
-  requireProjectRoot()
+  const root = requireProjectRoot()
   const projectRelativeDir = resolveGamePlayProjectRelativeDir(input.projectRelativeDir)
   if (!projectRelativeDir) throw new Error(gamePlayJobError('BAD_PROJECT'))
 
-  const existing = findRecordByProjectDir(projectRelativeDir)
+  const records = recordsFor(root)
+  const jobId = gamePlayJobIdOf(projectRelativeDir)
+  if (!jobId) throw new Error(gamePlayJobError('BAD_PROJECT'))
+  const projectAbs = join(root, projectRelativeDir)
+  const existing = records.get(jobId)
   if (existing?.status === 'building') {
     return snapshot(existing)
   }
 
-  const jobId = existing?.jobId ?? gamePlayJobIdOf(projectRelativeDir)
-  if (!jobId) throw new Error(gamePlayJobError('BAD_PROJECT'))
   const record: GamePlayJobRecord = existing ?? {
     jobId,
     projectRelativeDir,
-    mode: 'auto',
+    ...readGamePlayMetadata(projectAbs),
     status: 'ready',
     logs: [],
     updatedAt: Date.now()
@@ -176,6 +290,8 @@ export function startGamePlayBuild(input: {
   if (title) record.title = title
   record.status = 'building'
   delete record.error
+  delete record.assetId
+  delete record.smoke
   delete record.buildHtmlRelativePath
   delete record.bytes
   appendGamePlayJobLog(record.logs, 'build: npm install + node build.mjs…')
@@ -184,15 +300,8 @@ export function startGamePlayBuild(input: {
 
   void (async () => {
     try {
-      const built = await buildGamePlayProject({
-        projectRelativeDir,
-        onLog: (line) => {
-          appendGamePlayJobLog(record.logs, line)
-          touch(record)
-        }
-      })
-      record.buildHtmlRelativePath = built.buildHtmlRelativePath
-      record.bytes = built.bytes
+      const built = await buildCandidate(projectAbs, record)
+      assertCurrentRoot(root)
       appendGamePlayJobLog(
         record.logs,
         `build done: ${built.buildHtmlRelativePath} (${Math.round(built.bytes / 1024)} KB)`
@@ -200,15 +309,32 @@ export function startGamePlayBuild(input: {
       // 试玩门禁：先体检再报 done——agent 轮询到 done 时就能看到结论，
       // 不必再多问一次（体检约几秒，相对 npm install 可忽略）
       appendGamePlayJobLog(record.logs, 'smoke: playtest gate (hidden window)…')
-      record.smoke = await runGamePlaySmokeTest({
-        htmlRelativePath: built.buildHtmlRelativePath
-      })
+      const candidate = posix.join(posix.dirname(projectRelativeDir), `.check-${randomUUID()}.html`)
+      const candidateAbs = join(root, candidate)
+      writeFileSync(candidateAbs, built.html, { flag: 'wx' })
+      try {
+        record.smoke = await runGamePlaySmokeTest({ htmlRelativePath: candidate })
+        assertCurrentRoot(root)
+        if (record.smoke.ok) {
+          const published = join(root, built.buildHtmlRelativePath)
+          mkdirSync(dirname(published), { recursive: true })
+          renameSync(candidateAbs, published)
+          record.smoke.htmlRelativePath = built.buildHtmlRelativePath
+          record.buildHtmlRelativePath = built.buildHtmlRelativePath
+          record.bytes = built.bytes
+        }
+      } finally {
+        rmSync(candidateAbs, { force: true })
+      }
       appendGamePlayJobLog(
         record.logs,
         `smoke ${record.smoke.status}: frames=${record.smoke.metrics.frames} distinct=${record.smoke.metrics.distinctFrames}`
       )
       for (const line of [...record.smoke.errors, ...record.smoke.warnings]) {
         appendGamePlayJobLog(record.logs, `smoke: ${line}`)
+      }
+      if (!record.smoke.ok) {
+        throw new Error([gamePlayJobError('SMOKE_FAILED'), ...record.smoke.errors].join(' · '))
       }
       record.status = 'done'
     } catch (error) {
@@ -220,6 +346,11 @@ export function startGamePlayBuild(input: {
       try {
         input.onSettled?.(snapshot(record))
       } catch (error) {
+        if (record.status === 'done') {
+          record.status = 'error'
+          record.error = error instanceof Error ? error.message : String(error)
+          appendGamePlayJobLog(record.logs, `asset registration failed: ${record.error}`)
+        }
         console.error('[gameplay] onSettled failed', error)
       }
     }
@@ -230,14 +361,14 @@ export function startGamePlayBuild(input: {
 
 /** 记下本作业登记出的游戏资产（MCP 层建完资产后回填，产物卡按它去重） */
 export function setGamePlayJobAsset(jobId: string, assetId: string): void {
-  const record = records.get(String(jobId ?? '').trim())
-  if (!record || !assetId.trim()) return
+  const record = currentRecords()?.get(String(jobId ?? '').trim())
+  if (!record || record.status !== 'done' || !record.smoke?.ok || !assetId.trim()) return
   record.assetId = assetId.trim()
   touch(record)
 }
 
 export function getGamePlayJob(jobId: string): GamePlayJobSnapshot | null {
-  const record = records.get(String(jobId ?? '').trim())
+  const record = currentRecords()?.get(String(jobId ?? '').trim())
   return record ? snapshot(record) : null
 }
 
@@ -247,11 +378,13 @@ export function getGamePlayJobByProjectDir(
 ): GamePlayJobSnapshot | null {
   const rel = resolveGamePlayProjectRelativeDir(projectRelativeDir)
   if (!rel) return null
-  const record = findRecordByProjectDir(rel)
-  return record ? snapshot(record) : null
+  const id = gamePlayJobIdOf(rel)
+  return id ? getGamePlayJob(id) : null
 }
 
 export function listGamePlayJobs(): GamePlayJobSnapshot[] {
+  const records = currentRecords()
+  if (!records) return []
   return [...records.values()]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map((record) => snapshot(record))
@@ -259,5 +392,5 @@ export function listGamePlayJobs(): GamePlayJobSnapshot[] {
 
 /** 测试用：清空内存记录（避免用例间串味） */
 export function resetGamePlayJobsForTest(): void {
-  records.clear()
+  projects.clear()
 }

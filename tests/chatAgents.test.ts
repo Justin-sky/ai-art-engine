@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { describe, expect, it } from 'vitest'
-import type { AgentCatalog, AgentPlan } from '@shared/agents'
+import { isDirectImageRequest, type AgentCatalog, type AgentPlan } from '@shared/agents'
 import { defaultRsiConfig } from '@shared/rsi'
 import { agentDashboard, agentRunOptions, needsPi } from '../src/renderer/src/features/chat/agents'
 import { isRsiApproval } from '../src/renderer/src/features/chat/rsi'
@@ -15,6 +15,46 @@ const remote: AgentPlan = {
 }
 
 describe('chat agents', () => {
+  it('recognizes direct image commands without intercepting requests for text or code', () => {
+    for (const text of [
+      '生成一张图',
+      '请帮我生成一张图片，雪山日落',
+      '生成一张雪山日落的图片',
+      '帮我画一只猫',
+      '画张赛博朋克风的海报',
+      '用 Claude Code 帮我生成一个猫咪图标',
+      '画一幅插画。',
+      '生图',
+      'Generate an image of a cat',
+      'Please create a picture.',
+      'Draw me a sleeping kitten',
+      'Create a retro travel poster for Paris',
+      'Paint a watercolor sunset'
+    ])
+      expect(isDirectImageRequest(text), text).toBe(true)
+    for (const text of [
+      '生成一张图的提示词',
+      '如何生成一张图？',
+      '生成一张图表',
+      '帮我画一张登录流程图',
+      '帮我画一只猫的 SVG 代码',
+      '画一张折线图',
+      '写个脚本生成一张图',
+      '生成一张图，分析失败原因',
+      '生成一张图\n检查项目',
+      'Generate an image prompt',
+      'Draw a flowchart of the checkout process',
+      'Draw a conclusion from the logs',
+      'Create a script to generate an image',
+      'Generate an analysis of the image',
+      'Create a Docker image',
+      'Generate a caption for this picture',
+      'Create an image of the API diagram',
+      '/image'
+    ])
+      expect(isDirectImageRequest(text), text).toBe(false)
+  })
+
   it('uses the Pi model only by default and for a local team that explicitly includes Pi', () => {
     expect(needsPi()).toBe(true)
     expect(needsPi(single)).toBe(false)
@@ -89,6 +129,18 @@ describe('chat agents', () => {
       'Claude Code finished the review'
     )
     expect(describeToolAction({ name: 'Codex · propose' }, false).label).toBe('Codex 正在生成方案')
+    const draw = { name: 'Claude Code · draw' }
+    expect(describeToolAction(draw, false).label).toBe('Claude Code 正在绘制矢量图')
+    expect(describeToolAction({ ...draw, state: 'done' }, false).label).toBe(
+      'Claude Code 已生成 PNG 图片'
+    )
+    const turn = { name: 'Claude Code · propose' }
+    expect(describeToolAction({ ...turn, state: 'done' }, false).label).toBe(
+      'Claude Code 已返回本轮结果'
+    )
+    expect(describeToolAction({ ...turn, state: 'error' }, false).label).toBe(
+      'Claude Code 操作失败'
+    )
     expect(describeToolAction({ name: 'Pi · verify' }, true).label).toBe(
       'Pi is verifying the result'
     )

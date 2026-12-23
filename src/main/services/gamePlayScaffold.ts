@@ -21,15 +21,12 @@ function writeFiles(projectDir: string, files: ScaffoldFile[]): void {
   }
 }
 
-export function writeNodeGamePlayScaffold(
-  projectDir: string,
-  preferredMode: '2d' | '3d' | 'auto'
-): void {
-  const is3d = preferredMode === '3d'
+/** The manual build action accepts only the host's original executable configuration. */
+export function gamePlayBuildFiles(is3d: boolean): ScaffoldFile[] {
   const deps: Record<string, string> = { esbuild: '^0.25.0' }
   if (is3d) deps.three = '^0.185.0'
 
-  const files: ScaffoldFile[] = [
+  return [
     {
       path: 'package.json',
       content:
@@ -46,7 +43,17 @@ export function writeNodeGamePlayScaffold(
           2
         ) + '\n'
     },
-    { path: 'build.mjs', content: BUILD_MJS },
+    { path: 'build.mjs', content: BUILD_MJS }
+  ]
+}
+
+export function writeNodeGamePlayScaffold(
+  projectDir: string,
+  preferredMode: '2d' | '3d' | 'auto'
+): void {
+  const is3d = preferredMode === '3d'
+  const files: ScaffoldFile[] = [
+    ...gamePlayBuildFiles(is3d),
     { path: 'index.template.html', content: indexTemplate(is3d ? '3d' : '2d') },
     { path: 'src/core/rng.js', content: CORE_RNG },
     { path: 'src/core/palette.js', content: CORE_PALETTE },
@@ -527,6 +534,7 @@ let velocity = { x: 2.2, y: 1.6 }
 let score = 0
 let target = { x: rand.range(80, 420), y: rand.range(80, 300) }
 const keys = new Set()
+window.__AIART_GAME_STATE__ = () => ({ seed, score, player: { ...player }, target: { ...target } })
 
 window.addEventListener('keydown', (event) => {
   ensureAudio()
@@ -542,8 +550,12 @@ function reset() {
 }
 
 function loop() {
-  const w = (canvas.width = canvas.clientWidth)
-  const h = (canvas.height = canvas.clientHeight)
+  const w = canvas.clientWidth
+  const h = canvas.clientHeight
+  if (canvas.width !== w) canvas.width = w
+  if (canvas.height !== h) canvas.height = h
+  target.x = Math.max(14, Math.min(w - 14, target.x))
+  target.y = Math.max(14, Math.min(h - 14, target.y))
   if (keys.has('ArrowLeft') || keys.has('a') || keys.has('A')) player.x -= 3
   if (keys.has('ArrowRight') || keys.has('d') || keys.has('D')) player.x += 3
   if (keys.has('ArrowUp') || keys.has('w') || keys.has('W')) player.y -= 3
@@ -672,6 +684,9 @@ let heading = 0
 let hurt = 0
 let audio = null
 const keys = new Set()
+window.__AIART_GAME_STATE__ = () => ({
+  seed, score, remaining: pickups.length - score, position: player.position.toArray()
+})
 
 function ensureAudio() {
   if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)()

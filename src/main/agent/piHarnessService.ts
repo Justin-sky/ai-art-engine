@@ -155,7 +155,8 @@ import { RsiLearning } from './rsiLearning'
 import { clearRsiRun, runRsiLoop } from './rsiLoop'
 import { rsiInference } from './rsiModel'
 import { PROJECT_ROOT_REF } from './rsiQuery'
-import { validAgentPlan } from '@shared/agents'
+import { isClaudeDrawing, isDirectImageRequest, validAgentPlan } from '@shared/agents'
+import { drawWithClaude, drawingPreviewRoot } from './claudeDrawing'
 import { badTeam, prepareTeam, runTeamTask, type TeamEvent } from './teamTasks'
 import { runRemote } from './teamRemote'
 import { RsiWorkspace } from './rsiWorkspace'
@@ -1519,6 +1520,12 @@ function teamEvents(sessionId: string, runId: string) {
   }
 }
 
+const delegatedImageUnavailable = defErrSimple(
+  'agents.imageUnavailable',
+  '当前 Agent 模式无法调用生图工具。请切换到本机 Pi 单 Agent 的普通模式后重新发送。',
+  'Image tools are unavailable in this agent mode. Switch to local Pi in normal mode and resend.'
+)
+
 // Only standalone location questions can be answered without a model. Requests
 // that also ask for inspection, editing or an explanation still go to the team.
 function asksForProjectRoot(task: string): boolean {
@@ -1552,7 +1559,39 @@ async function executeDelegatedTask(runner: SessionRunnerState, input: HarnessRu
   }
   emitHarnessEvent(sessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
   let text: string
-  if (plan.remote) {
+  if (isClaudeDrawing(plan, context.objective)) {
+    // Do not inherit the previous code task or send generated attachment paths back to the CLI.
+    delete runner.lastTeamTurn
+    const id = randomUUID()
+    const tool = { type: 'tool' as const, name: 'Claude Code · draw', id }
+    emitHarnessEvent(sessionId, runId, { ...tool, state: 'start' })
+    try {
+      const path = await drawWithClaude(
+        context.objective,
+        plan.members[0].model,
+        signal,
+        (chars) => {
+          if (!signal.aborted)
+            emitHarnessEvent(sessionId, runId, {
+              type: 'status',
+              text: 'Claude Code · SVG · ' + chars
+            })
+        }
+      )
+      signal.throwIfAborted()
+      emitHarnessEvent(sessionId, runId, { ...tool, state: 'done' })
+      emitHarnessEvent(sessionId, runId, {
+        type: 'present',
+        callId: id,
+        turn: runner.turnSeq,
+        files: [{ path, title: basename(path) }]
+      })
+      text = '![Claude Code · PNG](<' + path.replace(/\\/g, '/') + '>)'
+    } catch (error) {
+      emitHarnessEvent(sessionId, runId, { ...tool, state: 'error' })
+      throw error
+    }
+  } else if (plan.remote) {
     const { remoteCredentials } = await import('./teamConnection')
     text = await runRemote(await remoteCredentials(), {
       ...context,
@@ -2749,7 +2788,7 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
       typeof input.task !== 'string' ||
       task.startsWith('/') ||
       input.canvasContext ||
-      (!plan.remote && !workspace) ||
+      (!plan.remote && !workspace && !isClaudeDrawing(plan, task)) ||
       (plan.mode === 'multi-rsi'
         ? !input.persistentResume &&
           (!input.rsi || !validateRsiConfig(input.rsi) || input.persistentMode !== true)
@@ -2761,6 +2800,8 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
     ) {
       return { started: false, message: formatBi(badTeam) }
     }
+    if (!input.persistentResume && isDirectImageRequest(task) && !isClaudeDrawing(plan, task))
+      return { started: false, message: formatBi(delegatedImageUnavailable) }
     input = {
       ...input,
       workspace,
@@ -3363,9 +3404,9 @@ async function previewHarnessFile(
       return unavailable
     }
     let candidate = resolvePath(workspace, path)
-    const root = [workspace, project].find(
-      (dir) => isPreviewRoot(dir) && isPathInsideRoot(candidate, dir)
-    )
+    const root =
+      [workspace, project].find((dir) => isPreviewRoot(dir) && isPathInsideRoot(candidate, dir)) ??
+      drawingPreviewRoot(path)
     if (!root) return unavailable
     const realRoot = realpathSync.native(root)
     if (!isPreviewRoot(realRoot) || !statSync(realRoot).isDirectory()) return unavailable

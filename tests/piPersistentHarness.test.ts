@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PNG } from 'pngjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AskUserQuestion, HarnessEvent, HarnessRunInput } from '../src/shared/ipc'
 import { defaultRsiConfig } from '../src/shared/rsi'
@@ -72,6 +73,7 @@ vi.mock('../src/main/services/settingsService', () => ({
   }
 }))
 vi.mock('../src/main/services/mcpServerService', () => ({
+  renderChatDrawing: vi.fn(),
   getMcpServerInfo: () => ({ running: true }),
   listConfiguredExternalMcpServers: () => [],
   listInProcessStudioAndBlenderTools: () => [],
@@ -579,6 +581,118 @@ describe('Explicit agent delegation', () => {
       .spyOn(transport, 'runExternal')
       .mockResolvedValue({ text: JSON.stringify({ answer: 'delegated' }) })
   }
+  it('draws through isolated Claude Code and previews a real PNG without a project or Pi', async () => {
+    const run = await fake()
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="10"/></svg>'
+    run.mockResolvedValueOnce({ text: '```svg\n' + svg + '\n```' })
+    const render = vi.mocked(
+      (await import('../src/main/services/mcpServerService')).renderChatDrawing
+    )
+    const png = PNG.sync.write(new PNG({ width: 32, height: 32, fill: true }))
+    render.mockResolvedValueOnce('data:image/png;base64,' + png.toString('base64'))
+    const agents = {
+      mode: 'single' as const,
+      members: [{ id: 'claude' as const, model: 'sonnet' }]
+    }
+    const task = '生成一张图'
+    const result = await service.runHarnessTask({ ...input(), workspace: undefined, agents, task })
+    expect(result.started).toBe(true)
+    await waitForIdle()
+    expect(run).toHaveBeenCalledOnce()
+    const [call] = run.mock.calls[0]
+    expect(call).toMatchObject({ id: 'claude', model: 'sonnet', locked: true })
+    expect(call.prompt).toContain('SVG')
+    expect(call.prompt).toContain(task)
+    expect(call.prompt).not.toContain('observations')
+    expect(existsSync(call.cwd)).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+    expect(render).toHaveBeenCalledWith(svg, expect.any(AbortSignal))
+    const card = desktop.events.find((e) => e.type === 'present')
+    if (card?.type !== 'present') throw new Error('Missing drawing')
+    const path = card.files[0].path
+    expect(path).toMatch(/claude-drawings[\\/]claude-[a-f0-9-]+\.png$/)
+    expect(readFileSync(path)).toEqual(png)
+    expect(await service.openHarnessFile({ path, mode: 'preview' })).toMatchObject({
+      ok: true,
+      kind: 'image'
+    })
+    expect(desktop.events.at(-2)).toMatchObject({
+      type: 'final',
+      text: expect.stringContaining(path.replaceAll('\\', '/'))
+    })
+    expect(desktop.events.at(-1)).toMatchObject({ type: 'done' })
+  })
+  it('cancels Claude rendering without delivering an attachment or modifying the project', async () => {
+    const run = await fake()
+    run.mockResolvedValueOnce({ text: '<svg><circle cx="5" cy="5" r="4"/></svg>' })
+    const render = vi.mocked(
+      (await import('../src/main/services/mcpServerService')).renderChatDrawing
+    )
+    render.mockReset().mockImplementationOnce((_svg, signal) => {
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+    const agents = { mode: 'single' as const, members: [{ id: 'claude' as const }] }
+    expect((await service.runHarnessTask({ ...input(), agents, task: '画一只猫' })).started).toBe(
+      true
+    )
+    await vi.waitFor(() => expect(render).toHaveBeenCalledOnce())
+    service.abortHarnessTask(sessionId)
+    await waitForIdle()
+    expect(render.mock.calls[0][1].aborted).toBe(true)
+    expect(existsSync(run.mock.calls[0][0].cwd)).toBe(false)
+    expect(desktop.events.some((e) => e.type === 'present' || e.type === 'final')).toBe(false)
+    expect(desktop.events.at(-1)).toMatchObject({ type: 'done', aborted: true })
+    expect(existsSync(join(desktop.home, 'claude-drawings'))).toBe(false)
+  })
+  it('rejects unsafe art or a fake rendered image without showing a successful delivery', async () => {
+    const run = await fake()
+    const render = vi.mocked(
+      (await import('../src/main/services/mcpServerService')).renderChatDrawing
+    )
+    render.mockReset().mockResolvedValue('data:image/png;base64,ZmFrZQ==')
+    const agents = { mode: 'single' as const, members: [{ id: 'claude' as const }] }
+    for (const text of [
+      'I made a picture.',
+      '<svg><script>alert(1)</script><rect/></svg>',
+      '<svg><image href="https://example.com/x"/><rect/></svg>',
+      '<svg><rect/></svg>'
+    ]) {
+      run.mockResolvedValueOnce({ text })
+      expect(
+        (await service.runHarnessTask({ ...input(), agents, task: '帮我画一只猫' })).started
+      ).toBe(true)
+      await waitForIdle()
+    }
+    expect(render).toHaveBeenCalledOnce()
+    expect(desktop.events.some((e) => e.type === 'present' || e.type === 'final')).toBe(false)
+    expect(desktop.events.filter((e) => e.type === 'error')).toHaveLength(4)
+    expect(existsSync(join(desktop.home, 'claude-drawings'))).toBe(false)
+  })
+  it('directs unsupported image requests to local Pi before starting a CLI or remote job', async () => {
+    const run = await fake()
+    const claude = { mode: 'single' as const, members: [{ id: 'claude' as const }] }
+    for (const agents of [
+      single,
+      { ...claude, remote: { project: 'game', serverId: 'server1' } },
+      { ...plan!, mode: 'multi' as const }
+    ]) {
+      expect(await service.runHarnessTask({ ...input(), agents, task: '生成一张图' })).toEqual({
+        started: false,
+        message: expect.stringContaining('Pi')
+      })
+    }
+    expect(run).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+    expect(
+      (await service.runHarnessTask({ ...input(), agents: claude, task: '如何生成一张图？' }))
+        .started
+    ).toBe(true)
+    await waitForIdle()
+    expect(run).toHaveBeenCalledOnce()
+  })
   it('answers standalone location questions from the selected project across external agents', async () => {
     const run = await fake()
     const alternate = join(desktop.home, 'Unity Project')

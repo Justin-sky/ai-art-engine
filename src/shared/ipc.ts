@@ -2,6 +2,14 @@ import type { AppSettings, AssetFolder, AssetInfo, AssetType, ProjectConfig } fr
 import type { ApprovalAnswer, ApprovalRequestView } from './dshApproval'
 import type { ExternalMcpServer } from './externalMcp'
 import type { GitFileDiffInput, GitFileDiffResult, GitStatusResult } from './git'
+import type { GamePlayJobSnapshot } from './gamePlayJob'
+import type {
+  CreateGameWorkspaceInput,
+  GameWorkspaceFile,
+  GameWorkspaceHtml,
+  GameWorkspaceInfo,
+  GameWorkspaceJobInput
+} from './gameWorkspace'
 import type { PiThinkingLevel } from './piThinking'
 import type { RsiBudget, RsiConfig, RsiProgress, RsiLibraryInput, RsiLibrary } from './rsi'
 import type { ProjectOutputFile } from './outputScan'
@@ -108,6 +116,12 @@ export const IpcChannels = {
   /** 可玩 HTML 沙盒：登记文档并返回 studio-gameplay:// URL（绕过主窗口 CSP） */
   GAMEPLAY_OPEN_DOCUMENT: 'gameplay:open-document',
   GAMEPLAY_RELEASE_DOCUMENT: 'gameplay:release-document',
+  GAME_WORKSPACE_INSPECT: 'game-workspace:inspect',
+  GAME_WORKSPACE_READ: 'game-workspace:read',
+  GAME_WORKSPACE_EXPORT: 'game-workspace:export',
+  GAME_WORKSPACE_CREATE: 'game-workspace:create',
+  GAME_WORKSPACE_BUILD: 'game-workspace:build',
+  GAME_WORKSPACE_JOB: 'game-workspace:job',
   /** 游戏资产包：直接同步写入外部 Godot 4 / Unity 工程本地目录（保留已有 Unity .meta GUID） */
   GAME_ENGINE_SYNC_BUNDLE: 'game-engine:sync-bundle',
   ASSET_FIND_REFERENCES: 'asset:find-references',
@@ -2087,6 +2101,14 @@ export interface StudioApi {
   openGameplayDocument: (html: string) => Promise<string>
   /** 释放已登记的可玩 HTML 文档 */
   releaseGameplayDocument: (urlOrId: string) => Promise<void>
+  inspectGameWorkspace: (workspace: string) => Promise<GameWorkspaceInfo>
+  readGameWorkspaceHtml: (
+    input: GameWorkspaceFile & { fingerprint?: string }
+  ) => Promise<GameWorkspaceHtml>
+  exportGameWorkspaceHtml: (input: GameWorkspaceFile) => Promise<boolean>
+  createGameWorkspace: (input: CreateGameWorkspaceInput) => Promise<{ projectRelativeDir: string }>
+  buildGameWorkspace: (input: GameWorkspaceJobInput) => Promise<GamePlayJobSnapshot>
+  gameWorkspaceJob: (input: GameWorkspaceJobInput) => Promise<GamePlayJobSnapshot | null>
 
   listAssets: () => Promise<AssetInfo[]>
   importAssets: (input: ImportAssetsInput) => Promise<ImportAssetsResult>

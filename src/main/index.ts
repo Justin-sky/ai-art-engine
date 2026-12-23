@@ -53,6 +53,9 @@ if (!hasSingleInstanceLock) {
   })
 }
 
+// Keep CSP enforcement for both schemes. The renderer explicitly allows studio-media
+// for assets and studio-gameplay for frames. A protocol-wide bypass would also grant
+// local file access to games that explicitly disallow that scheme in their own CSP.
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'studio-media',
@@ -61,7 +64,6 @@ protocol.registerSchemesAsPrivileged([
       secure: true,
       supportFetchAPI: true,
       stream: true,
-      bypassCSP: true,
       corsEnabled: true
     }
   },
@@ -72,7 +74,6 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
-      bypassCSP: true,
       corsEnabled: true
     }
   }

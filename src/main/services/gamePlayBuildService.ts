@@ -94,7 +94,10 @@ export async function buildGamePlayProject(
   input: BuildGamePlayProjectInput & {
     /** 逐行回调：对话路径的作业服务用它做实时日志（IPC 调用方不传） */ // cjk-ok（JSDoc 注释：cjk 门禁的正则态误判，非 UI 文案）
     onLog?: (line: string) => void
-  }
+  },
+  // Only the host job runner may request an unpublished build. The legacy
+  // renderer IPC uses the single-argument form and still writes single.html.
+  stageOnly = false
 ): Promise<BuildGamePlayProjectResult> {
   const root = projectService.getRoot()
   const rel = String(input.projectRelativeDir ?? '')
@@ -128,9 +131,11 @@ export async function buildGamePlayProject(
   }
 
   const outRel = `${rel}/dist/single.html`
-  const outAbs = join(root, ...outRel.split('/'))
-  mkdirSync(distDir, { recursive: true })
-  writeFileSync(outAbs, html, 'utf8')
+  if (!stageOnly) {
+    const outAbs = join(root, ...outRel.split('/'))
+    mkdirSync(distDir, { recursive: true })
+    writeFileSync(outAbs, html, 'utf8')
+  }
 
   return {
     html,
@@ -140,11 +145,12 @@ export async function buildGamePlayProject(
   }
 }
 
-/** Test helper: list relative paths written by the scaffold. */
+/** Keep an existing project's dependency and generated trees out of the Agent response. */
 export function listScaffoldFiles(projectAbs: string): string[] {
   const out: string[] = []
   const walk = (dir: string): void => {
     for (const name of readdirSync(dir, { withFileTypes: true })) {
+      if (name.isDirectory() && ['node_modules', 'dist', '.git'].includes(name.name)) continue
       const abs = join(dir, name.name)
       if (name.isDirectory()) walk(abs)
       else out.push(toPosix(pathRelative(projectAbs, abs)))

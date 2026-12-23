@@ -282,7 +282,8 @@ import {
 import {
   findGamePlayAssetByProject,
   gamePlayAssetGenParams,
-  gamePlayAssetName
+  gamePlayAssetName,
+  type GamePlayJobSnapshot
 } from '@shared/gamePlayJob'
 import { defaultAssetName } from '@shared/domain'
 import { exportScriptTimeline, renderTimelineFrames } from './timelineExportService'
@@ -577,6 +578,67 @@ function ensureGamePlayAsset(input: {
   })
   broadcastToAllWindows(IpcChannels.ASSET_UPDATED, asset)
   return asset.id
+}
+
+/** Shared by MCP and the game workspace. Only the requesting chat owns a card. */
+export function startTrackedGamePlayBuild(input: {
+  projectRelativeDir: string
+  title?: string
+  sessionId?: string
+}): GamePlayJobSnapshot {
+  assertProjectOpen()
+  const { projectRelativeDir, title } = input
+  const before = getGamePlayJobByProjectDir(projectRelativeDir)
+  if (before?.status === 'building') return before
+  const sessionId = input.sessionId?.trim()
+  const activityId = sessionId
+    ? mcpActivityService.begin({
+        tool: 'gameplay_build',
+        title: title || before?.title || projectRelativeDir.split('/').slice(-2)[0] || 'gamePlay',
+        detail: 'npm install + node build.mjs…',
+        sessionId
+      })
+    : undefined
+  const failActivity = (error: unknown): void => {
+    if (activityId)
+      mcpActivityService.end(activityId, {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error)
+      })
+  }
+  try {
+    return startGamePlayBuild({
+      projectRelativeDir,
+      title,
+      onSettled: (job) => {
+        if (job.status !== 'done' || !job.smoke?.ok || !job.buildHtmlRelativePath) {
+          failActivity(job.error || 'build failed')
+          return
+        }
+        try {
+          const assetId = ensureGamePlayAsset({
+            projectRelativeDir: job.projectRelativeDir,
+            title: job.title,
+            mode: job.mode,
+            buildHtmlRelativePath: job.buildHtmlRelativePath
+          })
+          setGamePlayJobAsset(job.jobId, assetId)
+          if (activityId)
+            mcpActivityService.end(activityId, {
+              ok: true,
+              assetId,
+              relativePaths: [job.buildHtmlRelativePath]
+            })
+        } catch (error) {
+          failActivity(error)
+          throw error
+        }
+      }
+    })
+  } catch (error) {
+    failActivity(error)
+    throw error
+  }
 }
 
 const TOOL_DEFS: McpToolDef[] = [
@@ -2379,9 +2441,9 @@ const TOOL_DEFS: McpToolDef[] = [
     title: '构建可玩 HTML',
     description:
       '在后台 cook 一个可玩 HTML 工程：npm install + node build.mjs，把 src/main.js 打成单文件 dist/single.html。' +
-      '立即返回 jobId（构建要几十秒到几分钟），用 gameplay_job_status 轮询到 done；成功后对话流会出现一张卡，卡上「试玩」按钮用系统默认程序（通常是浏览器）打开游戏，' +
-      '若产物不是自包含（用了 ES 模块或相对引用）则自动退回应用内试玩窗口；同时自动在资产库登记一个 gamePlay 资产（同一工程重复 build 只更新它，不会多出重复资产）。' +
-      '**构建成功后会跑一次试玩门禁**（隐藏窗口真跑几秒）：结论在 gameplay_job_status 的 smoke 字段里——`smoke.ok === false` 时先按 smoke.errors 改代码再重建一次，不要急着交付。',
+      '立即返回 jobId，用 gameplay_job_status 轮询到 done 或 error。成功后可从对话卡片点击「试玩」在当前工程右侧运行游戏。' +
+      '构建成功会在资产库登记 gamePlay 资产，同一工程重复构建只更新已有资产。' +
+      '构建后在隐藏窗口试玩。若 smoke.ok === false，作业返回 error 并保留上一个成功版本。请根据 smoke.errors 修复 src/**，再用同一 projectRelativeDir 调用 gameplay_build 复测。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2394,39 +2456,11 @@ const TOOL_DEFS: McpToolDef[] = [
       required: ['projectRelativeDir']
     },
     handler: (args) => {
-      assertProjectOpen()
-      const projectRelativeDir = readString(args, 'projectRelativeDir')
       const title = optionalString(args, 'title')
-      const before = getGamePlayJobByProjectDir(projectRelativeDir)
-      const activityId = mcpActivityService.begin({
-        tool: 'gameplay_build',
-        title: title || before?.title || projectRelativeDir.split('/').slice(-2)[0] || 'gamePlay',
-        detail: 'npm install + node build.mjs…'
-      })
-      const snapshot = startGamePlayBuild({
-        projectRelativeDir,
+      const snapshot = startTrackedGamePlayBuild({
+        projectRelativeDir: readString(args, 'projectRelativeDir'),
         title,
-        onSettled: (job) => {
-          if (job.status === 'done' && job.buildHtmlRelativePath) {
-            const assetId = ensureGamePlayAsset({
-              projectRelativeDir: job.projectRelativeDir,
-              title: job.title,
-              mode: job.mode,
-              buildHtmlRelativePath: job.buildHtmlRelativePath
-            })
-            setGamePlayJobAsset(job.jobId, assetId)
-            mcpActivityService.end(activityId, {
-              ok: true,
-              assetId,
-              relativePaths: [job.buildHtmlRelativePath]
-            })
-            return
-          }
-          mcpActivityService.end(activityId, {
-            ok: false,
-            error: job.error || 'build failed'
-          })
-        }
+        sessionId: currentMcpSessionId()
       })
       return { ...snapshot, title: snapshot.title ?? title ?? null }
     }
@@ -2438,7 +2472,7 @@ const TOOL_DEFS: McpToolDef[] = [
       '查询可玩 HTML 作业状态（ready / building / done / error）、日志尾部、单文件产物路径与体积，以及**试玩门禁报告** `smoke`。' +
       'smoke 是隐藏窗口真跑几秒后的体检：status（pass / warn / fail）、ok、errors（未捕获异常 / 加载失败 / 渲染进程崩溃 / 黑屏 / 一帧都没渲染）、' +
       'warnings（画面静止等需人判断的情况）、metrics（采到的帧数 / 去重帧数 / 亮度区间）。**smoke.ok === false 时应按 errors 修代码并重新 build**，而不是直接交付。' +
-      '不传 jobId 时列出本次会话的全部作业。构建失败时看 error 与 logs 定位（npm 缺失 / 语法错误 / 体积超限）。',
+      '不传 jobId 时列出当前工程的全部作业。构建失败时看 error 与 logs 定位（npm 缺失 / 语法错误 / 体积超限）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -8723,8 +8757,10 @@ function scheduleRenderJobResultCleanup(jobId: string): void {
 async function runRenderJob<T = unknown>(
   kind: McpRenderJobKind,
   args: Record<string, unknown>,
-  timeoutMs = MCP_RENDER_JOB_TIMEOUT_MS
+  timeoutMs = MCP_RENDER_JOB_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<T> {
+  signal?.throwIfAborted()
   const jobId = randomUUID()
   pendingMcpRenderJobResults.delete(jobId)
   const payload: McpRenderJobPayload = { jobId, kind, args }
@@ -8733,6 +8769,7 @@ async function runRenderJob<T = unknown>(
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       await sleep(MCP_RENDER_JOB_POLL_MS)
+      signal?.throwIfAborted()
       const report = pendingMcpRenderJobResults.get(jobId)
       if (!report) continue
       if (!report.ok) throw new Error(report.error ?? '渲染层作业失败')
@@ -8742,6 +8779,17 @@ async function runRenderJob<T = unknown>(
   } finally {
     pendingMcpRenderJobResults.delete(jobId)
   }
+}
+
+/** Rasterize inline artwork without giving a delegated CLI project or MCP access. */
+export async function renderChatDrawing(svg: string, signal: AbortSignal): Promise<string> {
+  const result = await runRenderJob<{ mcpImages?: string[] }>(
+    'svg-raster',
+    { svg, frames: 2 },
+    30_000,
+    signal
+  )
+  return result.mcpImages?.[0] ?? ''
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))

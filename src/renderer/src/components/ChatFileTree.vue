@@ -14,6 +14,7 @@ const { rows, filter, query, selected, toggle, refresh } = usePreviewFiles(
   () => props.file,
   (input) => window.studio.listHarnessFiles(input)
 )
+defineExpose({ refresh })
 const search = ref<HTMLInputElement>()
 const viewport = ref<HTMLElement>()
 const top = ref(0)
@@ -33,14 +34,16 @@ const activeIndex = computed(() => rows.value.findIndex((row) => 'entry' in row 
 watch(viewport, (el, _, onCleanup) => {
   if (!el) return
   const observer = new ResizeObserver(() => {
+    const wasHidden = !height.value
     height.value = el.clientHeight
+    if (wasHidden && height.value && activeIndex.value >= 0) reveal(activeIndex.value)
   })
   observer.observe(el)
   onCleanup(() => observer.disconnect())
 })
 function reveal(index: number): void {
   const el = viewport.value
-  if (!el) return
+  if (!el?.clientHeight) return
   const y = index * rowHeight.value
   if (y < el.scrollTop || y + rowHeight.value > el.scrollTop + el.clientHeight)
     el.scrollTop = Math.max(0, y - Math.floor(el.clientHeight / 3))

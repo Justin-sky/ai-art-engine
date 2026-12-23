@@ -64,7 +64,7 @@ export function describeStageAction(
   const done = tool.state === 'done'
   const verbs = done ? words.done : words
   const agent =
-    /^(Pi|Codex|Claude Code|Antigravity|OpenCode) · (propose|evaluate|verify|reflect|trial|compare)$/.exec(
+    /^(Pi|Codex|Claude Code|Antigravity|OpenCode) · (draw|propose|evaluate|verify|reflect|trial|compare)$/.exec(
       tool.name
     )
   if (agent) {

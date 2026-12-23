@@ -24,6 +24,18 @@ function readCsp(file: string): string {
 }
 
 describe('renderer CSP', () => {
+  it('allows workspace media and only game frames, without granting custom protocol CSP exemptions', () => {
+    const entry = readFileSync(resolve(import.meta.dirname, '../src/main/index.ts'), 'utf8')
+    expect(entry).not.toMatch(/bypassCSP\s*:\s*true/)
+    const csp = readCsp(resolve(import.meta.dirname, '../src/renderer/index.html'))
+    for (const directive of ['img-src', 'media-src', 'connect-src']) {
+      expect(csp.split(';').find((rule) => rule.trim().startsWith(directive))).toContain(
+        'studio-media:'
+      )
+    }
+    expect(csp.match(/frame-src\s+([^;]+)/)?.[1]).toBe('studio-gameplay:')
+  })
+
   it('allows wasm compilation in the renderer document', () => {
     const csp = readCsp(resolve(import.meta.dirname, '../src/renderer/index.html'))
     expect(csp).not.toBe('')

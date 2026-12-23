@@ -1,6 +1,71 @@
-import { computed, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, reactive, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 import type { HarnessFileEntry, ListHarnessFilesInput, ListHarnessFilesResult } from '@shared/ipc'
 import { fileKey, type ChatPreviewFile } from './previewTabs'
+
+/** The project tree can share the right pane with a file, or temporarily cover just that file. */
+export function usePreviewSplit(
+  pane: Readonly<{ visible: boolean; width: number; workspace: string }>,
+  active: Readonly<Ref<unknown>>,
+  gameActive: () => boolean = () => false
+) {
+  const storageKey = 'studio.chat.previewFiles.v1'
+  const preferredWidth = ref<number>()
+  const sideBySide = ref(true)
+  const picker = ref(false)
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
+    sideBySide.value = saved.open !== false
+    if (Number.isFinite(saved.width) && saved.width > 0) preferredWidth.value = saved.width
+  } catch {
+    // Storage can be unavailable in a private session.
+  }
+  const narrow = computed(() => pane.width < (gameActive() ? 540 : 280))
+  const showFiles = computed(
+    () =>
+      !!pane.workspace &&
+      pane.visible &&
+      (!active.value || (narrow.value ? picker.value : sideBySide.value))
+  )
+  const split = computed(() => !!active.value && showFiles.value && !narrow.value)
+  const fileColumn = computed(() => {
+    const min = pane.width < 360 ? 116 : 140
+    const max = Math.max(
+      min,
+      Math.min(480, pane.width - (gameActive() ? 340 : pane.width < 360 ? 164 : 210))
+    )
+    const desired = preferredWidth.value ?? Math.min(pane.width * 0.36, 240)
+    return { min, max, width: Math.max(min, Math.min(max, Math.round(desired))) }
+  })
+  watch([active, narrow, () => pane.visible], () => {
+    picker.value = false
+  })
+  function saveSplit(): void {
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({ open: sideBySide.value, width: preferredWidth.value })
+      )
+    } catch {
+      // The in-memory preference still works.
+    }
+  }
+  function toggleFiles(): void {
+    if (narrow.value) picker.value = !picker.value
+    else {
+      sideBySide.value = !sideBySide.value
+      saveSplit()
+    }
+  }
+  function resizeFiles(width: number): void {
+    const { min, max } = fileColumn.value
+    preferredWidth.value = Math.min(max, Math.max(min, width))
+  }
+  function resetFiles(): void {
+    preferredWidth.value = undefined
+    saveSplit()
+  }
+  return { showFiles, split, fileColumn, toggleFiles, resizeFiles, resetFiles, saveSplit }
+}
 
 type ListFiles = (input: ListHarnessFilesInput) => Promise<ListHarnessFilesResult>
 type Row =

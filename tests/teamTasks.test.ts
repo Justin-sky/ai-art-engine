@@ -119,8 +119,60 @@ describe('agent selection and execution', () => {
   it('can display a plain text reply only on a read-only single-agent request', async () => {
     external.mockResolvedValue({ text: 'This is the answer.' })
     await expect(run()).rejects.toThrow()
+    expect(ctx.event).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'tool', name: 'Codex · propose', state: 'error' })
+    )
     ctx.plan = { ...single, allowEdits: false }
     expect(await run()).toBe('This is the answer.')
+    expect(approve).not.toHaveBeenCalled()
+  })
+  it.each(['[Preview](image.png)', '![Preview](image.png)', '[Summary] All checked.'])(
+    'accepts a read-only Markdown answer after a host search: %s',
+    async (text) => {
+      ctx.plan = { mode: 'single', members: [{ id: 'claude' }], allowEdits: false }
+      external
+        .mockResolvedValueOnce(answer({ actions: [{ op: 'search', query: 'file.txt' }] }))
+        .mockResolvedValueOnce({ text })
+      expect(await run()).toBe(text)
+      expect(
+        vi
+          .mocked(ctx.event)
+          .mock.calls.flatMap(([e]) =>
+            e.type === 'tool' && e.name === 'Claude Code · propose' ? [e.state] : []
+          )
+      ).toEqual(['start', 'done', 'start', 'done'])
+      expect(approve).not.toHaveBeenCalled()
+    }
+  )
+  it('accepts a complete fenced answer and never runs edits from partial or mixed output', async () => {
+    external.mockResolvedValueOnce({ text: '~~~JSON\n{"answer":"complete"}\n~~~' })
+    expect(await run()).toBe('complete')
+    const payload = JSON.stringify(write)
+    for (const text of ['```json\n' + payload, 'An example:\n' + payload, payload + '\n{}']) {
+      external.mockResolvedValueOnce({ text })
+      await expect(run()).rejects.toThrow()
+    }
+    expect(approve).not.toHaveBeenCalled()
+    expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
+  })
+  it.each([
+    '   ',
+    '{"answer":',
+    '[]',
+    '[1, 2]',
+    '[{"op":"search","query":"typo"}]',
+    '[{"op":"write"',
+    '```json\nnot JSON\n```',
+    '```\n[1]\n```'
+  ])('reports a failed turn instead of displaying malformed output: %s', async (text) => {
+    ctx.plan = { mode: 'single', members: [{ id: 'claude' }], allowEdits: false }
+    external.mockResolvedValueOnce({ text })
+    await expect(run()).rejects.toThrow()
+    const tools = vi.mocked(ctx.event).mock.calls.flatMap(([e]) => (e.type === 'tool' ? [e] : []))
+    expect(tools).toEqual([
+      { type: 'tool', name: 'Claude Code · propose', id: expect.any(String), state: 'start' },
+      { type: 'tool', name: 'Claude Code · propose', id: tools[0].id, state: 'error' }
+    ])
     expect(approve).not.toHaveBeenCalled()
   })
   it('rejects unknown, duplicate, incomplete, or elevated plans', () => {

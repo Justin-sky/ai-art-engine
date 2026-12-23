@@ -1,7 +1,7 @@
 import { computed, reactive, ref, watch, type Ref } from 'vue'
 
 type Side = 'projects' | 'preview'
-export type ColumnSizes = Partial<Record<Side, number>>
+export type ColumnSizes = Partial<Record<Side | 'content' | 'game', number>>
 export type ColumnBounds = { width: number; min: number; max: number }
 const FULLSCREEN = {
   projects: 226,
@@ -9,7 +9,9 @@ const FULLSCREEN = {
   minChat: 352,
   minPreview: 196,
   maxDefaultPreview: 300,
-  ratio: 0.21
+  ratio: 0.21,
+  maxDefaultContent: 760,
+  contentRatio: 0.36
 }
 const COMPACT = {
   projects: 196,
@@ -17,16 +19,30 @@ const COMPACT = {
   minChat: 240,
   minPreview: 168,
   maxDefaultPreview: 260,
-  ratio: 0.26
+  ratio: 0.26,
+  maxDefaultContent: 620,
+  contentRatio: 0.4
 }
 
 function clamp(width: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(width)))
 }
 
-function preferredPreview(total: number, sizes: ColumnSizes, fullscreen: boolean): number {
-  const { maxDefaultPreview, ratio } = fullscreen ? FULLSCREEN : COMPACT
-  return sizes.preview ?? Math.min(maxDefaultPreview, Math.round(total * ratio))
+function preferredPreview(
+  total: number,
+  sizes: ColumnSizes,
+  fullscreen: boolean,
+  hasTabs: boolean,
+  game = false
+): number {
+  const mode = fullscreen ? FULLSCREEN : COMPACT
+  if (game) return sizes.game ?? Math.min(1080, Math.round(total * 0.52))
+  if (!hasTabs)
+    return sizes.preview ?? Math.min(mode.maxDefaultPreview, Math.round(total * mode.ratio))
+  // An explicit content width takes priority. Otherwise opening a file should
+  // not shrink a tree that was already wider than the default content area.
+  const initial = Math.min(mode.maxDefaultContent, Math.round(total * mode.contentRatio))
+  return sizes.content ?? Math.max(initial, sizes.preview ?? 0)
 }
 
 function needsOverlay(total: number, fullscreen: boolean): boolean {
@@ -39,7 +55,9 @@ export function chatColumns(
   total: number,
   sizes: ColumnSizes,
   showPreview: boolean,
-  fullscreen = true
+  fullscreen = true,
+  hasTabs = false,
+  game = false
 ) {
   const { projects, minProjects, minChat, minPreview } = fullscreen ? FULLSCREEN : COMPACT
   const room = Math.max(minProjects, total - minChat)
@@ -53,7 +71,7 @@ export function chatColumns(
   const right = overlay
     ? rightMax
     : showPreview
-      ? clamp(preferredPreview(total, sizes, fullscreen), minPreview, rightMax)
+      ? clamp(preferredPreview(total, sizes, fullscreen, hasTabs, game), minPreview, rightMax)
       : 0
   return {
     projects: { width: left, min: minProjects, max: overlay ? room : room - right },
@@ -67,7 +85,7 @@ function createLayout(mode: 'fullscreen' | 'docked') {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
     const { maxDefaultPreview } = mode === 'fullscreen' ? FULLSCREEN : COMPACT
-    for (const key of ['projects', 'preview'] as const) {
+    for (const key of ['projects', 'preview', 'content', 'game'] as const) {
       // Old content panes were much wider. Preserve deliberate file-tree resizes.
       if (key === 'preview' && saved?.fileTree !== true && saved?.preview > maxDefaultPreview)
         continue
@@ -81,7 +99,9 @@ function createLayout(mode: 'fullscreen' | 'docked') {
 
 export function useChatColumns(
   fullscreen: Readonly<Ref<boolean>>,
-  filesAvailable: () => boolean = () => true
+  filesAvailable: () => boolean = () => true,
+  hasTabs: () => boolean = () => false,
+  game: () => boolean = () => false
 ) {
   const panelRef = ref<HTMLElement>()
   const width = ref(0)
@@ -95,9 +115,27 @@ export function useChatColumns(
   watch([narrow, fullscreen, filesAvailable], () => {
     pickerOpen.value = false
   })
+  // Content can stay open even without a local project (e.g. an attachment).
+  // Its visibility spans layout changes, but expires with the last tab.
+  const contentOpen = ref(true)
+  watch(
+    hasTabs,
+    (open) => {
+      pickerOpen.value = false
+      if (!open) contentOpen.value = true
+    },
+    { flush: 'sync' }
+  )
   const previewOpen = computed({
-    get: () => filesAvailable() && (narrow.value ? pickerOpen.value : layout.value.previewOpen),
+    get: () =>
+      hasTabs()
+        ? contentOpen.value
+        : filesAvailable() && (narrow.value ? pickerOpen.value : layout.value.previewOpen),
     set: (open: boolean) => {
+      if (hasTabs()) {
+        contentOpen.value = open
+        return
+      }
       if (!filesAvailable()) return
       if (narrow.value) pickerOpen.value = open
       else layout.value.previewOpen = open
@@ -119,8 +157,19 @@ export function useChatColumns(
   )
 
   const columns = computed(() =>
-    chatColumns(width.value, layout.value.sizes, previewOpen.value, fullscreen.value)
+    chatColumns(
+      width.value,
+      layout.value.sizes,
+      previewOpen.value,
+      fullscreen.value,
+      hasTabs(),
+      game()
+    )
   )
+  function sizeKey(side: Side): keyof ColumnSizes {
+    if (side === 'preview' && game()) return 'game'
+    return side === 'preview' && hasTabs() ? 'content' : side
+  }
   function resizeColumn(side: Side, value: number): void {
     const { min, max } = columns.value[side]
     const { sizes } = layout.value
@@ -131,11 +180,11 @@ export function useChatColumns(
       side === 'projects' &&
       preview &&
       !overlay &&
-      preview < preferredPreview(width.value, sizes, fullscreen.value)
+      preview < preferredPreview(width.value, sizes, fullscreen.value, hasTabs(), game())
     ) {
-      sizes.preview = preview
+      sizes[sizeKey('preview')] = preview
     }
-    sizes[side] = clamp(value, min, max)
+    sizes[sizeKey(side)] = clamp(value, min, max)
   }
   function saveColumns(): void {
     try {
@@ -148,7 +197,7 @@ export function useChatColumns(
     }
   }
   function resetColumn(side: Side): void {
-    delete layout.value.sizes[side]
+    delete layout.value.sizes[sizeKey(side)]
     saveColumns()
   }
   return { panelRef, columns, previewOpen, resizeColumn, saveColumns, resetColumn }

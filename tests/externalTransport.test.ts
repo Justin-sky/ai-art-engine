@@ -243,6 +243,22 @@ describe('native JSON clients', () => {
     expect(request.onText).not.toHaveBeenCalled()
   })
 
+  it('uses Claude structured output instead of incidental assistant or display text', async () => {
+    installed.add(exe('claude'))
+    const response = runExternal({ ...request, id: 'claude' })
+    await started()
+    child.send({ type: 'assistant', message: { content: [{ type: 'text', text: 'draft' }] } })
+    child.send({
+      type: 'result',
+      subtype: 'success',
+      result: 'See structured output',
+      structured_output: { answer: 'final' }
+    })
+    child.close()
+    await expect(response).resolves.toMatchObject({ text: '{"answer":"final"}' })
+    expect(request.onText).not.toHaveBeenCalled()
+  })
+
   it.each(['incomplete', 'malformed', 'nonzero'])(
     'rejects %s responses without reflecting raw diagnostics',
     async (failure) => {

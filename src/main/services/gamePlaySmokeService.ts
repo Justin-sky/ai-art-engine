@@ -7,15 +7,15 @@
  *
  * 边界（刻意为之）：
  * - **不做自动修复轮**：报告只描述问题，改不改、改几轮由 agent 与用户决定；
- * - 载入方式是 `file://`（`loadFile`），与产物卡「试玩」用系统浏览器打开同一条路径——
- *   所以 `type="module"` / 相对引用这类「浏览器里白屏」的形态会被如实抓出来；
- * - 截图靠 `capturePage()`：隐藏窗口仍会绘制（Electron 的 `paintWhenInitiallyHidden`
- *   默认为真，配合关闭后台节流即可出帧），拿不到图时按 warn 上报而不是判黑屏，
- *   避免把「我们截不到」说成「游戏是黑的」。
+ * - 隔离的内存会话只加载单文件候选，禁止页面跳转、弹窗和外部资源请求。
+ * - 隐藏窗口通过 `capturePage()` 采样，区分未采集到画面、黑屏和画面静止。
+ *   无帧和黑屏都会阻止发布，画面静止则提示人工确认。
  */
 import { BrowserWindow } from 'electron'
-import { existsSync } from 'fs'
-import { join } from 'path'
+import { randomUUID } from 'node:crypto'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
   evaluateGamePlaySmoke,
   gamePlayJobError,
@@ -31,6 +31,7 @@ const SAMPLE_COUNT = 5
 /** 采样点步长：按像素抽样算亮度与指纹，不逐像素遍历（960×540 下约 5k 个采样点） */
 const PIXEL_STRIDE = 101
 const MAX_ERROR_LINES = 8
+const SMOKE_TIMEOUT_MS = 12000
 const WINDOW_WIDTH = 960
 const WINDOW_HEIGHT = 540
 
@@ -88,9 +89,12 @@ export async function runGamePlaySmokeTest(input: {
   const rel = String(input.htmlRelativePath ?? '')
     .trim()
     .replace(/\\/g, '/')
-  if (!rel || rel.includes('..')) throw new Error(gamePlayJobError('BAD_PROJECT'))
-  const abs = join(root, ...rel.split('/'))
+  if (!rel || isAbsolute(rel) || rel.includes('..') || !/\.html?$/i.test(rel))
+    throw new Error(gamePlayJobError('BAD_PROJECT'))
+  const abs = join(realpathSync.native(root), ...rel.split('/'))
   if (!existsSync(abs)) throw new Error(gamePlayJobError('NO_BUILD'))
+  if (relative(abs, realpathSync.native(abs)) || !statSync(abs).isFile())
+    throw new Error(gamePlayJobError('BAD_PROJECT'))
 
   const errors: string[] = []
   const warnings: string[] = []
@@ -102,9 +106,13 @@ export async function runGamePlaySmokeTest(input: {
     height: WINDOW_HEIGHT,
     backgroundColor: '#000000',
     webPreferences: {
+      // A fresh in-memory partition keeps these rules off the workspace and
+      // prevents candidate pages from accessing its session or local protocols.
+      partition: 'game-smoke-' + randomUUID(),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      disableDialogs: true,
       // 隐藏窗口也要持续出帧，否则 rAF 被节流、采样全是同一张图
       // （`paintWhenInitiallyHidden` 默认为真，无需显式设置）
       backgroundThrottling: false
@@ -112,33 +120,60 @@ export async function runGamePlaySmokeTest(input: {
   })
 
   const pushError = (line: string): void => {
-    const text = line.trim()
+    const text = line.slice(0, 1000).trim()
     if (!text || errors.includes(text) || errors.length >= MAX_ERROR_LINES) return
     errors.push(text)
   }
 
-  win.webContents.on('console-message', (event) => {
-    const level = typeof event.level === 'number' ? event.level : 0
-    if (level >= 2) pushError(event.message)
+  const contents = win.webContents
+  const session = contents.session
+  const entry = pathToFileURL(abs).href
+  contents.setAudioMuted(true)
+  contents.setWindowOpenHandler(() => {
+    pushError('试玩不允许打开新窗口')
+    return { action: 'deny' }
   })
-  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+  contents.on('will-frame-navigate', (event) => {
+    event.preventDefault()
+    pushError('试玩不允许跳转页面')
+  })
+  session.setPermissionCheckHandler(() => false)
+  session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
+  const blockDownload = (event: Electron.Event): void => {
+    event.preventDefault()
+    pushError('试玩不允许下载文件')
+  }
+  session.on('will-download', blockDownload)
+  session.webRequest.onBeforeRequest((details, respond) => {
+    const allowed =
+      (details.resourceType === 'mainFrame' && details.url === entry) ||
+      details.url.startsWith('data:') ||
+      details.url.startsWith('blob:')
+    if (!allowed) pushError('试玩仅允许内联资源，已拦截外部请求：' + details.resourceType)
+    respond({ cancel: !allowed })
+  })
+  contents.on('console-message', (event) => {
+    if (event.level === 'error') pushError(event.message)
+  })
+  contents.on('did-fail-load', (_event, errorCode, errorDescription) => {
     pushError(describeLoadFailure(errorCode, errorDescription))
   })
-  win.webContents.on('render-process-gone', (_event, details) => {
+  contents.on('render-process-gone', (_event, details) => {
     pushError(`渲染进程退出（${details.reason}）：可能是显存 / WebGL 上下文创建失败`)
   })
-  win.webContents.on('unresponsive', () => {
+  contents.on('unresponsive', () => {
     pushError('渲染进程无响应：主循环里可能有死循环或同步阻塞')
   })
 
-  try {
+  async function sampleFrames(): Promise<void> {
     await win.loadFile(abs)
-    const total = Math.max(1, input.sampleCount ?? SAMPLE_COUNT)
+    const total = Math.min(SAMPLE_COUNT, Math.max(1, input.sampleCount ?? SAMPLE_COUNT))
     for (let index = 0; index < total; index += 1) {
       await delay(index === 0 ? FIRST_SAMPLE_DELAY_MS : SAMPLE_INTERVAL_MS)
+      if (win.isDestroyed() || contents.isCrashed()) return
       if (index > 0) nudgeInput(win, index)
       try {
-        const image = await win.webContents.capturePage()
+        const image = await contents.capturePage(undefined, { stayHidden: true })
         const sample = image.isEmpty() ? null : sampleBitmap(image.toBitmap())
         if (sample) samples.push(sample)
       } catch (error) {
@@ -147,10 +182,26 @@ export async function runGamePlaySmokeTest(input: {
         )
       }
     }
+  }
+
+  // A sync loop can stall both loadFile and capturePage. Keep the deadline on
+  // the main process and destroy the isolated window even when neither settles.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('试玩超时，请检查主循环或资源加载')),
+        SMOKE_TIMEOUT_MS
+      )
+    })
+    await Promise.race([sampleFrames(), timeout])
   } catch (error) {
     pushError(`试玩窗口异常：${error instanceof Error ? error.message : String(error)}`)
   } finally {
+    clearTimeout(timer)
     if (!win.isDestroyed()) win.destroy()
+    session.webRequest.onBeforeRequest(null)
+    session.off('will-download', blockDownload)
   }
 
   if (!samples.length && !errors.length) {

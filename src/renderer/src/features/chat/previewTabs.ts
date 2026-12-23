@@ -29,6 +29,7 @@ interface ProjectModel {
 
 type PreviewResult = OpenHarnessFileResult | ProjectModel
 type Content =
+  | { kind: 'game' }
   | { kind: 'changes'; review: ChatPreviewChanges }
   | { kind: 'loading' }
   | { kind: 'failed'; error?: string }
@@ -155,14 +156,15 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
   const tabs = shallowReactive<PreviewTab[]>([])
   const active = shallowRef<PreviewTab>()
   let requestId = 0
+  function isFile(tab: PreviewTab): boolean {
+    return tab.content.kind !== 'changes' && tab.content.kind !== 'game'
+  }
 
   // The basename may only resolve to an existing tab after the IPC response.
   // Keep the newest request (and its line range), regardless of completion order.
   function mergeResolvedTab(tab: PreviewTab): void {
     const key = fileKey(tab.file)
-    const other = tabs.find(
-      (item) => item !== tab && item.content.kind !== 'changes' && fileKey(item.file) === key
-    )
+    const other = tabs.find((item) => item !== tab && isFile(item) && fileKey(item.file) === key)
     if (!other) return
     const [keep, drop] = other.requestId > tab.requestId ? [other, tab] : [tab, other]
     tabs.splice(tabs.indexOf(drop), 1)
@@ -171,12 +173,26 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
 
   function activate(tab: PreviewTab): void {
     const index = tabs.findIndex(
-      (item) =>
-        item.key === tab.key || (item.content.kind !== 'changes' && fileKey(item.file) === tab.key)
+      (item) => item.key === tab.key || (isFile(item) && fileKey(item.file) === tab.key)
     )
     if (index < 0) tabs.push(tab)
     else tabs[index] = tab
     active.value = tab
+  }
+
+  function openGame(name: string): void {
+    const tab = tabs.find((item) => item.content.kind === 'game')
+    if (tab) active.value = tab
+    else
+      activate(
+        shallowReactive<PreviewTab>({
+          requestId: ++requestId,
+          key: '\0game',
+          name,
+          file: { path: name },
+          content: { kind: 'game' }
+        })
+      )
   }
 
   // Reviews never go through file IPC. A real file named "Changes" has its own tab.
@@ -234,14 +250,10 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
     if (active.value === tab) active.value = tabs[index] ?? tabs[index - 1]
   }
 
-  function backToChat(): void {
+  function clear(): void {
+    tabs.length = 0
     active.value = undefined
   }
 
-  function clear(): void {
-    tabs.length = 0
-    backToChat()
-  }
-
-  return { tabs, active, openFile, openChanges, chooseMatch, closeTab, backToChat, clear }
+  return { tabs, active, openFile, openGame, openChanges, chooseMatch, closeTab, clear }
 }

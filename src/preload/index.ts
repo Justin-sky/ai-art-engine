@@ -55,6 +55,13 @@ const api: StudioApi = {
     ipcRenderer.invoke(IpcChannels.GAMEPLAY_OPEN_DOCUMENT, html),
   releaseGameplayDocument: (urlOrId: string) =>
     ipcRenderer.invoke(IpcChannels.GAMEPLAY_RELEASE_DOCUMENT, urlOrId),
+  inspectGameWorkspace: (workspace) =>
+    ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_INSPECT, workspace),
+  readGameWorkspaceHtml: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_READ, input),
+  exportGameWorkspaceHtml: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_EXPORT, input),
+  createGameWorkspace: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_CREATE, input),
+  buildGameWorkspace: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_BUILD, input),
+  gameWorkspaceJob: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_JOB, input),
 
   listAssets: () => ipcRenderer.invoke(IpcChannels.ASSET_LIST),
   importAssets: (input: ImportAssetsInput) => ipcRenderer.invoke(IpcChannels.ASSET_IMPORT, input),

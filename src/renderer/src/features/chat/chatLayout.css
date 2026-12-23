@@ -8,34 +8,22 @@
   border-right: 0;
 }
 
-.chat-panel .chat-file-tree {
-  flex: none;
-  min-width: 0;
-  font-size: 12px;
-}
-
-/* Keep the transcript and draft mounted while a file occupies the center column. */
-.chat-panel .chat-preview-pane.is-viewing ~ * {
-  display: none !important;
-}
-
-.chat-panel .chat-main.browsing-files > :not(.chat-status) {
-  visibility: hidden;
-}
-
 .chat-panel .chat-messages-wrap {
   isolation: isolate;
 }
 
-.chat-panel .chat-file-tree.column-overlay {
+/* In the smallest docks, reserve a lower pane so the conversation remains usable. */
+.chat-panel .chat-main.stacked-preview {
+  height: 56%;
+}
+.chat-panel .chat-preview-pane.column-overlay {
   position: absolute;
-  top: var(--chat-header-height);
   right: 0;
   bottom: 0;
-  height: auto;
+  height: 44%;
+  box-sizing: border-box;
+  border-top: 1px solid var(--border);
   max-width: 100%;
-  z-index: 2;
-  box-shadow: 0 0 18px rgb(0 0 0 / 18%);
 }
 
 .chat-panel .chat-status {
@@ -63,6 +51,7 @@
   font-size: 12px;
 }
 
+.chat-panel .chat-game-toggle,
 .chat-panel .chat-preview-toggle {
   display: inline-flex;
   flex: none;
@@ -83,9 +72,14 @@
 }
 
 .chat-panel .chat-status .chat-preview-toggle:hover,
+.chat-panel .chat-game-toggle:hover,
 .chat-panel .chat-preview-toggle[aria-pressed='true'] {
   color: var(--text);
   background: var(--bg-hover);
+}
+.chat-panel .chat-game-toggle[aria-pressed='true'] {
+  background: var(--accent-18);
+  color: var(--accent-fg);
 }
 
 .chat-panel .chat-messages {
@@ -304,8 +298,11 @@
     max-width: 28%;
   }
 
-  .chat-panel .chat-status .chat-preview-toggle {
+  .chat-panel .chat-status .chat-game-toggle {
     margin-left: auto;
+  }
+  .chat-panel .chat-status:has(.chat-game-toggle) {
+    gap: 4px;
   }
 
   .chat-panel.is-compact .chat-input :is(.chat-actions, .chat-toolbar, .toolbar-end) {

@@ -102,6 +102,14 @@ import {
   prepareBlenderDshJob
 } from './services/blenderDshJobService'
 import { buildGamePlayProject } from './services/gamePlayBuildService'
+import {
+  inspectGameWorkspace,
+  readGameWorkspaceHtml,
+  exportGameWorkspaceHtml,
+  createGameWorkspace,
+  buildGameWorkspace,
+  gameWorkspaceJob
+} from './services/gameWorkspaceService'
 import { syncGameEngineBundleToDirectory } from './services/gameEngineSyncService'
 import { settingsService } from './services/settingsService'
 import { updateService } from './services/updateService'
@@ -184,6 +192,12 @@ export function registerIpcHandlers(): void {
   handle(IpcChannels.GAMEPLAY_RELEASE_DOCUMENT, (urlOrId: string) => {
     releaseGameplayDocument(String(urlOrId ?? ''))
   })
+  handle(IpcChannels.GAME_WORKSPACE_INSPECT, inspectGameWorkspace)
+  handle(IpcChannels.GAME_WORKSPACE_READ, readGameWorkspaceHtml)
+  handle(IpcChannels.GAME_WORKSPACE_EXPORT, exportGameWorkspaceHtml)
+  handle(IpcChannels.GAME_WORKSPACE_CREATE, createGameWorkspace)
+  handle(IpcChannels.GAME_WORKSPACE_BUILD, buildGameWorkspace)
+  handle(IpcChannels.GAME_WORKSPACE_JOB, gameWorkspaceJob)
 
   handle(IpcChannels.DIALOG_SELECT_DIRECTORY, () => projectService.selectDirectory())
   handle(IpcChannels.DIALOG_SELECT_PROJECT, () => projectService.selectProject())

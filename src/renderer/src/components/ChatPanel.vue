@@ -11,7 +11,13 @@ import {
   type Directive
 } from 'vue'
 import type { AssetInfo, AssetType } from '@shared/domain'
-import { validAgentPlan, type AgentCatalog, type AgentPlan } from '@shared/agents'
+import {
+  isClaudeDrawing,
+  isDirectImageRequest,
+  validAgentPlan,
+  type AgentCatalog,
+  type AgentPlan
+} from '@shared/agents'
 import { agentDashboard, agentNames, agentRunOptions, needsPi } from '../features/chat/agents'
 import type {
   ApprovalRequestView,
@@ -60,7 +66,8 @@ import {
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { useWorkspaceFullscreen } from '../composables/useWorkspaceFullscreen'
 import { useChatColumns } from '../features/chat/chatColumns'
-import type { ChatPreviewFile } from '../features/chat/previewTabs'
+import { fileKey, type ChatPreviewFile } from '../features/chat/previewTabs'
+import { gameEntryPath } from '../features/chat/gameWorkspace'
 import {
   extractProjectFolderName,
   formatChatSessionRelativeAge,
@@ -131,7 +138,6 @@ import { useDraftSave } from '../composables/useDraftSave'
 import ChatAssetPreview from './ChatAssetPreview.vue'
 import ChatColumnDivider from './ChatColumnDivider.vue'
 import ChatPreviewPane from './ChatPreviewPane.vue'
-import ChatFileTree from './ChatFileTree.vue'
 import ChatChangesCard from './ChatChangesCard.vue'
 import ChatOneSentenceGameCard from './ChatOneSentenceGameCard.vue'
 import ChatAssetPicker from './ChatAssetPicker.vue'
@@ -312,7 +318,7 @@ const localTimezoneLabel = computed(() => {
 
 let automationTimer: number | null = null
 
-/** 项目与会话栏常驻，文件内容与聊天共用中间一栏。 */
+/** 中间始终显示对话，文件预览和工程目录共用右侧栏。 */
 const { isChatFullscreen, exitChatFullscreen } = useWorkspaceFullscreen()
 const previewPane = ref<InstanceType<typeof ChatPreviewPane>>()
 const projectsFilterOpen = ref(false)
@@ -613,7 +619,7 @@ function loadActiveMessages(): void {
 /** 切换会话：先保存当前会话状态（后台运行中的会话继续在独立 worker 中并行执行），再加载目标会话 */
 function onSessionChange(id: string): void {
   if (!id) return
-  if (id === activeId.value) return showCurrentChat()
+  if (id === activeId.value) return closePreviewOverlay()
   saveCurrentActiveSessionState()
   persistHistory()
   activateSession(id)
@@ -673,7 +679,7 @@ async function onAddChatProjectFolder(): Promise<void> {
 function onSelectProjectSession(targetScope: string, sessionId: string): void {
   automationsViewOpen.value = false
   const scopeChanged = targetScope.trim() !== activeChatScope.value
-  if (!scopeChanged && sessionId === activeId.value) return showCurrentChat()
+  if (!scopeChanged && sessionId === activeId.value) return closePreviewOverlay()
   saveCurrentActiveSessionState()
   persistHistory()
   activateProjectSession(targetScope, sessionId)
@@ -2302,6 +2308,10 @@ function onModeOutside(e: MouseEvent | KeyboardEvent): void {
   }
 }
 const draft = ref('')
+const claudeDrawing = computed(() => isClaudeDrawing(agents.value, draft.value))
+const needsImageTools = computed(
+  () => !!agents.value && !claudeDrawing.value && isDirectImageRequest(draft.value)
+)
 const inputRef = ref<HTMLElement | null>(null)
 /** 输入法组合期间：跳过 @ 触发 / 粘贴接管，避免组合文本被误处理 */
 const composing = ref(false)
@@ -2819,25 +2829,51 @@ const previewScope = computed(() =>
 )
 const { panelRef, columns, previewOpen, resizeColumn, saveColumns, resetColumn } = useChatColumns(
   isChatFullscreen,
-  () => !!fileWorkspace.value
+  () => !!fileWorkspace.value,
+  () => !!previewPane.value?.hasTabs,
+  () => !!previewPane.value?.gameActive
 )
-const previewToggleLabel = computed(() =>
-  t(previewOpen.value ? 'studio.chat.previewPane.hideFiles' : 'studio.chat.previewPane.showFiles')
-)
+function openGameWorkspace(path?: string): void {
+  previewPane.value?.openGame(path)
+  previewOpen.value = true
+}
+function openStudioGame(path: string): boolean {
+  const root = fileWorkspace.value
+  if (
+    !root ||
+    !project.rootPath ||
+    !previewPane.value ||
+    fileKey({ path: '', workspace: root }) !== fileKey({ path: '', workspace: project.rootPath })
+  )
+    return false
+  const entry = gameEntryPath(path, root)
+  if (!entry) return false
+  openGameWorkspace(entry)
+  return true
+}
+function appendGameDraft(text: string): void {
+  const input = inputRef.value
+  if (!input) return
+  input.focus()
+  window.getSelection()?.collapse(input, input.childNodes.length)
+  insertPlainText((draft.value.trim() ? '\n' : '') + text)
+}
+function editGameAsset(id: string): void {
+  if (!workspaceStore.canOpenEditorForAssetId(id)) return
+  workspaceStore.openEditorForAssetId(id)
+  if (isChatFullscreen.value) exitChatFullscreen()
+}
+const previewToggleLabel = computed(() => {
+  if (previewPane.value?.hasTabs)
+    return t(previewOpen.value ? 'studio.chat.previewPane.close' : 'studio.chat.previewPane.show')
+  return t(
+    previewOpen.value ? 'studio.chat.previewPane.hideFiles' : 'studio.chat.previewPane.showFiles'
+  )
+})
 function closePreviewOverlay(): void {
-  if (columns.value.preview.overlay) previewOpen.value = false
+  if (columns.value.preview.overlay && !previewPane.value?.hasTabs) previewOpen.value = false
 }
-function showCurrentChat(): void {
-  closePreviewOverlay()
-  previewPane.value?.backToChat()
-}
-watch(previewScope, closePreviewOverlay)
-watch(
-  () => columns.value.preview.overlay,
-  (overlay) => {
-    if (overlay && automationsViewOpen.value) onCancelAutomationEditor()
-  }
-)
+watch(previewScope, closePreviewOverlay, { flush: 'post' })
 
 function scrollToBottom(): void {
   void nextTick(() => {
@@ -3576,13 +3612,12 @@ async function previewChatFile(
   range?: ChatPreviewFile['range']
 ): Promise<void> {
   if (!path.trim()) return
-  closePreviewOverlay()
-  if (automationsViewOpen.value) onCancelAutomationEditor()
-  await previewPane.value?.openFile({ path, workspace: root, range })
+  const opening = previewPane.value?.openFile({ path, workspace: root, range })
+  previewOpen.value = true
+  await opening
 }
 
 function previewChanges(msg: Extract<ChatMsg, { kind: 'changes' }>): void {
-  closePreviewOverlay()
   previewPane.value?.openChanges({
     id: msg.key,
     workspace: workspace.value,
@@ -3590,6 +3625,7 @@ function previewChanges(msg: Extract<ChatMsg, { kind: 'changes' }>): void {
     at: msg.at,
     branch: msg.branch
   })
+  previewOpen.value = true
 }
 
 function previewAsset(path: string): void {
@@ -3720,7 +3756,7 @@ async function onExportCurrentSession(): Promise<void> {
 function onClickSidebarAutomations(): void {
   automationsViewOpen.value = !automationsViewOpen.value
   if (automationsViewOpen.value) {
-    showCurrentChat()
+    closePreviewOverlay()
     if (!automationDraft.modelId && selectedKey.value) {
       automationDraft.modelId = selectedKey.value
     }
@@ -4315,6 +4351,7 @@ function onMcpActivity(activity: McpActivity): void {
   if (activity.tool === 'gameplay_build') {
     if (state === 'done' && mediaPaths.length) {
       upsertGameCard(activity, mediaPaths[0]!)
+      previewPane.value?.gameBuilt(mediaPaths[0]!)
     }
     return
   }
@@ -4380,27 +4417,21 @@ function upsertOneSentenceGameCard(info: OneSentenceGameCardInfo): void {
   scrollToBottom()
 }
 
-/**
- * 游戏卡唯一的动作：交给系统默认程序（通常是浏览器）打开单文件游戏。
- *
- * 为什么不默认走应用内沙盒窗口：沙盒 iframe 没给 `allow-fullscreen`，指针锁定 / 音频设备
- * 也受限，重型 rAF 循环还会跑在应用渲染进程里；cook 出来的单文件本来就是自包含的
- * （IIFE 内联 + three 打包 + Canvas 贴图 + WebAudio 合成），浏览器里体验更好。
- *
- * 但 `file://` 对 `type="module"` 与相对引用会直接白屏（这两类在应用内沙盒里反而正常），
- * 所以开之前先自检；不可开或调起失败就退回应用内窗口，并把原因说清楚。
- */
+// Keep the old standalone sandbox for assets outside the active chat project.
 function openHtmlSandbox(htmlPath: string, title?: string): void {
+  if (openStudioGame(htmlPath)) return
   openGamePlaySandboxDialog({ htmlPath, title: title || assetFileName(htmlPath) })
 }
 
 async function openHtmlInBrowser(htmlPath: string, title?: string): Promise<void> {
-  await playGame({ htmlPath, title: title || assetFileName(htmlPath) })
+  await playGame({ htmlPath, title: title || assetFileName(htmlPath) }, true)
 }
 
 async function playGame(
-  msg: Pick<ChatMsg & { kind: 'game' }, 'htmlPath' | 'title'>
+  msg: Pick<ChatMsg & { kind: 'game' }, 'htmlPath' | 'title'>,
+  external = false
 ): Promise<void> {
+  if (!external && openStudioGame(msg.htmlPath)) return
   const fallback = (reasonKey?: string): void => {
     openGamePlaySandboxDialog({ htmlPath: msg.htmlPath, title: msg.title })
     if (reasonKey) pushStatus(t(reasonKey), 'warn')
@@ -5174,7 +5205,7 @@ async function runTask(
   // project before the first await, including for queued tasks and manual RSI resumes.
   const teamWorkspace = team && !team.remote ? getSessionWorkspace(targetSessionId) : ''
   if (team && isForeground() && !canSendAgentTask(team, text, teamWorkspace)) return
-  if (team && !team.remote && !teamWorkspace) return
+  if (team && !team.remote && !teamWorkspace && !isClaudeDrawing(team, text)) return
   const executionInput = team
     ? agentRunOptions(
         team,
@@ -5211,6 +5242,15 @@ async function runTask(
     preparingTask = true
   }
   let taskForHarness = text
+  const gameSelection =
+    isForeground() &&
+    !options.automation &&
+    !options.resume &&
+    !team?.remote &&
+    !isClaudeDrawing(team, text) &&
+    !text.trimStart().startsWith('/')
+      ? previewPane.value?.gameContext
+      : undefined
   try {
     // 发送前重新预检一次（Node 版本 / dsh 运行体 / MCP 服务 / 模型）
     await refreshStatus()
@@ -5311,13 +5351,14 @@ async function runTask(
     : fgNow
       ? workspace.value || rt.workspace
       : rt.workspace || workspace.value
-  rt.gitRound = team?.remote
-    ? undefined
-    : {
-        workspace: effectiveWorkspace,
-        startedAt: rt.roundStartAt,
-        baseline: readGitBaseline(effectiveWorkspace)
-      }
+  rt.gitRound =
+    team?.remote || isClaudeDrawing(team, text)
+      ? undefined
+      : {
+          workspace: effectiveWorkspace,
+          startedAt: rt.roundStartAt,
+          baseline: readGitBaseline(effectiveWorkspace)
+        }
   const fgSandboxPatch = {
     sandboxMode: sandboxRestricted.value ? 'workspace-write' : 'danger-full-access'
   } as const
@@ -5329,6 +5370,13 @@ async function runTask(
   resolvingCanvasContextSessionId = targetSessionId
   const canvasContext = options.resume || team || rt.rsi ? undefined : buildActiveCanvasContext()
   resolvingCanvasContextSessionId = ''
+  if (
+    gameSelection &&
+    gameSelection.workspace === effectiveWorkspace &&
+    !taskForHarness.includes(gameSelection.data)
+  ) {
+    taskForHarness += '\n\n' + t('studio.chat.gameWorkspace.context', { data: gameSelection.data })
+  }
   let result: { started: boolean; message?: string }
   try {
     result = await window.studio.runHarnessTask({
@@ -5403,6 +5451,13 @@ async function runTask(
   }
 }
 
+function switchToPiForImages(): void {
+  if (!agents.value || running.value || preparingTask || sendQueue.value.length) return
+  saveAgents()
+  setExecution('normal')
+  void nextTick(() => inputRef.value?.focus())
+}
+
 function canSendAgentTask(
   plan: AgentPlan,
   text: string,
@@ -5410,6 +5465,12 @@ function canSendAgentTask(
 ): boolean {
   if (text.trimStart().startsWith('/')) {
     pushStatus(t('studio.chat.agents.noSlash'), 'warn')
+    return false
+  }
+  if (isClaudeDrawing(plan, text)) return true
+  if (isDirectImageRequest(text)) {
+    // New drafts already have an inline switch. A history resend has no draft.
+    if (!needsImageTools.value) pushStatus(t('studio.chat.agents.imageHint'), 'warn')
     return false
   }
   if (!plan.remote && !localWorkspace) {
@@ -6554,7 +6615,7 @@ onBeforeUnmount(() => {
     />
 
     <!-- AI 对话工作区 -->
-    <div class="chat-main" :class="{ 'browsing-files': columns.preview.overlay }">
+    <div class="chat-main" :class="{ 'stacked-preview': columns.preview.overlay }">
       <div class="chat-status" :class="{ warn: statusWarn }">
         <!--
           当前会话标题放在面板最上方：它回答的是「我在看哪段对话」，
@@ -6598,6 +6659,31 @@ onBeforeUnmount(() => {
         }}</span>
         <button
           v-if="fileWorkspace"
+          type="button"
+          class="chat-game-toggle"
+          :title="t('studio.chat.gameWorkspace.title')"
+          :aria-label="t('studio.chat.gameWorkspace.title')"
+          :aria-pressed="previewOpen && !!previewPane?.gameActive"
+          @click="openGameWorkspace()"
+        >
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M7 5h10q3 0 4 5l1 6c.5 3.5-2.1 4.3-4.1 2.4L15.5 16h-7l-2.4 2.4C4 20.3 1.5 19.5 2 16l1-6q1-5 4-5Z"
+            />
+            <path d="M6 10.5h4m-2-2v4m7-1h.2m2.3-2.3h.2" />
+          </svg>
+        </button>
+        <button
+          v-if="fileWorkspace || previewPane?.hasTabs"
           type="button"
           class="chat-preview-toggle"
           :aria-pressed="previewOpen"
@@ -6842,14 +6928,6 @@ onBeforeUnmount(() => {
           </ul>
         </div>
       </div>
-
-      <ChatPreviewPane
-        :key="previewScope"
-        ref="previewPane"
-        @show-chat="!showScrollToBottom && scrollToBottom()"
-        @open="openPreviewInWorkbench"
-        @reveal="onOpenPresentFile($event.path, true)"
-      />
 
       <ChatGoalBar
         v-if="sessionGoal && !goalDismissed && !agents?.remote"
@@ -7265,7 +7343,12 @@ onBeforeUnmount(() => {
                   <span class="game-card-icon" aria-hidden="true">🎮</span>
                   <span class="game-card-title" :title="msg.title">{{ msg.title }}</span>
                 </div>
-                <button type="button" class="play-btn" @click.stop="playGame(msg)">
+                <button
+                  type="button"
+                  class="play-btn"
+                  :title="t('studio.chat.gamePlay.playTitle')"
+                  @click.stop="playGame(msg)"
+                >
                   ▶ {{ t('studio.chat.gamePlay.play') }}
                 </button>
               </div>
@@ -7769,6 +7852,19 @@ onBeforeUnmount(() => {
               >{{ t('studio.chat.agents.dashboard') }} ↗</a
             >
           </div>
+        </div>
+        <div v-if="claudeDrawing" class="agent-image-hint" role="status">
+          {{ t('studio.chat.agents.claudeDrawing') }}
+        </div>
+        <div v-else-if="needsImageTools" class="agent-image-hint">
+          <span role="status">{{ t('studio.chat.agents.imageHint') }}</span>
+          <button
+            type="button"
+            :disabled="running || sendQueue.length > 0"
+            @click="switchToPiForImages"
+          >
+            {{ t('studio.chat.agents.switchToPi') }}
+          </button>
         </div>
         <div class="chat-toolbar">
           <!-- 统一技能面板：展示已安装的市场技能（含画布工作流模板）、GitHub 技能、项目技能与自定义技能 -->
@@ -8539,8 +8635,8 @@ onBeforeUnmount(() => {
           <button
             v-if="!running || draft.trim()"
             class="btn icon-btn send"
-            :disabled="!draft.trim()"
-            :title="t('studio.chat.send')"
+            :disabled="!draft.trim() || needsImageTools"
+            :title="t(needsImageTools ? 'studio.chat.agents.imageHint' : 'studio.chat.send')"
             @click="onSend"
           >
             <svg
@@ -8572,15 +8668,19 @@ onBeforeUnmount(() => {
       @commit="saveColumns"
       @reset="resetColumn('preview')"
     />
-    <ChatFileTree
-      v-if="previewOpen"
+    <ChatPreviewPane
       :key="previewScope"
+      ref="previewPane"
+      :visible="previewOpen"
+      :width="columns.preview.width"
       :workspace="fileWorkspace"
-      :name="workspaceLabel"
-      :file="previewPane?.activeFile"
-      :style="{ width: columns.preview.width + 'px' }"
+      :workspace-name="workspaceLabel"
+      :session-id="activeId"
       :class="{ 'column-overlay': columns.preview.overlay }"
-      @open="previewChatFile($event, fileWorkspace)"
+      @prompt="appendGameDraft"
+      @edit-asset="editGameAsset"
+      @open="openPreviewInWorkbench"
+      @reveal="onOpenPresentFile($event.path, true)"
       @close="previewOpen = false"
     />
 
@@ -11569,6 +11669,27 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
+.agent-image-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.agent-image-hint button {
+  border: 0;
+  background: var(--accent-18);
+  color: var(--accent-fg);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font: inherit;
+  cursor: pointer;
+}
+.agent-image-hint button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 .agent-banner {
   display: flex;
   flex: 1 0 100%;

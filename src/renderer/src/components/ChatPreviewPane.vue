@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch
+} from 'vue'
+import { gameEntryPath } from '../features/chat/gameWorkspace'
 import { useStudioI18n } from '../composables/useStudioI18n'
+import { usePreviewSplit } from '../features/chat/previewFiles'
 import {
   createPreviewHighlighter,
   loadPreviewTokenizer,
@@ -17,12 +27,24 @@ import {
 } from '../features/chat/previewTabs'
 import { useProjectStore } from '../stores/project'
 import ChatChangesCard from './ChatChangesCard.vue'
+import ChatColumnDivider from './ChatColumnDivider.vue'
+import ChatFileTree from './ChatFileTree.vue'
 import ModelPreview from './ModelPreview.vue'
 
+const ChatGameWorkspace = defineAsyncComponent(() => import('./ChatGameWorkspace.vue'))
+const props = defineProps<{
+  visible: boolean
+  width: number
+  workspace: string
+  workspaceName: string
+  sessionId?: string
+}>()
 const emit = defineEmits<{
-  showChat: []
+  close: []
   open: [file: ChatPreviewFile]
   reveal: [file: ChatPreviewFile]
+  prompt: [text: string]
+  editAsset: [id: string]
 }>()
 const { t } = useStudioI18n()
 const project = useProjectStore()
@@ -30,10 +52,10 @@ const {
   tabs,
   active,
   openFile,
+  openGame: showGame,
   openChanges: showChanges,
   chooseMatch,
   closeTab,
-  backToChat,
   clear
 } = createPreviewTabs(async (file) => {
   const result = await window.studio.openHarnessFile({
@@ -50,16 +72,48 @@ function openReviewFile(path: string): void {
   if (active.value?.content.kind === 'changes')
     void openFile({ path, workspace: active.value.content.review.workspace })
 }
-const activeFile = computed(() =>
-  active.value?.content.kind === 'changes' ? undefined : active.value?.file
+const hasTabs = computed(() => tabs.length > 0)
+const tree = ref<InstanceType<typeof ChatFileTree>>()
+const game = ref<InstanceType<typeof ChatGameWorkspace>>()
+const gameRequest = shallowRef<{ path: string }>()
+const gameTab = computed(() => tabs.some((tab) => tab.content.kind === 'game'))
+const gameActive = computed(() => active.value?.content.kind === 'game')
+const gameContext = computed(() =>
+  gameActive.value && props.visible ? game.value?.context : undefined
 )
-defineExpose({ openFile, openChanges, activeFile, backToChat })
+const playable = computed(() =>
+  active.value?.content.kind === 'text'
+    ? gameEntryPath(active.value.file.path, props.workspace)
+    : undefined
+)
+function openGame(path?: string): void {
+  if (!props.workspace) return
+  if (!gameTab.value) gameRequest.value = undefined
+  if (path) gameRequest.value = { path }
+  showGame(t('studio.chat.gameWorkspace.title'))
+  if (showFiles.value && !split.value) toggleFiles()
+}
+function gameBuilt(path: string): void {
+  game.value?.built(path)
+}
+defineExpose({ openFile, openChanges, hasTabs, openGame, gameActive, gameContext, gameBuilt })
+const { showFiles, split, fileColumn, toggleFiles, resizeFiles, resetFiles, saveSplit } =
+  usePreviewSplit(props, active, () => gameActive.value)
+
+function closeFiles(): void {
+  if (active.value) toggleFiles()
+  else emit('close')
+}
+function selectTab(tab: (typeof tabs)[number]): void {
+  if (showFiles.value && !split.value) toggleFiles()
+  active.value = tab
+}
 
 const tabBar = ref<HTMLElement>()
 const media = ref<HTMLMediaElement>()
 const imageViewport = ref<HTMLElement>()
 const zoom = ref(100)
-const content = computed(() => active.value?.content)
+const content = computed(() => (props.visible ? active.value?.content : undefined))
 const sourceViewport = ref<HTMLElement>()
 const sourceHeight = ref(0)
 const sourceTop = ref(0)
@@ -118,7 +172,7 @@ function jumpToRange(): void {
 function revealActiveTab(): void {
   const bar = tabBar.value
   const tab = bar?.querySelector<HTMLElement>('.is-active')
-  if (!bar || !tab) return
+  if (!bar || !tab || !props.visible) return
   const right = tab.offsetLeft + tab.offsetWidth
   if (tab.offsetLeft < bar.scrollLeft) bar.scrollLeft = tab.offsetLeft
   else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth
@@ -140,17 +194,14 @@ watch(
 )
 
 watch(
-  active,
+  [active, () => props.visible],
   () => {
     media.value?.pause()
     zoom.value = 100
   },
   { flush: 'sync' }
 )
-watch([active, () => tabs.length], revealActiveTab, { flush: 'post' })
-watch(active, (tab) => {
-  if (!tab) emit('showChat')
-})
+watch([active, () => props.visible, () => tabs.length], revealActiveTab, { flush: 'post' })
 watch(
   tabBar,
   (bar, _, onCleanup) => {
@@ -210,24 +261,16 @@ async function copyCode(event: MouseEvent): Promise<void> {
 </script>
 
 <template>
-  <section
-    v-if="tabs.length"
+  <aside
+    v-show="visible"
     class="chat-preview-pane"
-    :class="{ 'is-viewing': !!active }"
-    :aria-label="t('studio.chat.previewPane.title')"
-    @keydown.esc.stop="backToChat"
+    :style="{ width: width + 'px', '--files-width': split ? fileColumn.width + 'px' : '0px' }"
+    :aria-label="
+      t(hasTabs ? 'studio.chat.previewPane.title' : 'studio.chat.previewPane.files.title')
+    "
+    @keydown.esc.stop="emit('close')"
   >
-    <header class="preview-header">
-      <button type="button" class="preview-back" :aria-pressed="!active" @click="backToChat">
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path v-if="active" d="M7 3 2 8l5 5M2 8h12" />
-          <path
-            v-else
-            d="M3 2h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H7l-4 2v-2a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z"
-          />
-        </svg>
-        {{ t(active ? 'studio.chat.previewPane.back' : 'studio.chat.previewPane.chat') }}
-      </button>
+    <header v-if="hasTabs" class="preview-header">
       <div ref="tabBar" class="preview-tabs" @wheel="scrollTabs">
         <div
           v-for="tab in tabs"
@@ -241,7 +284,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
             class="preview-tab-name"
             :title="tab.file.path"
             :aria-pressed="active === tab"
-            @click="active = tab"
+            @click="selectTab(tab)"
           >
             {{ tab.name }}
           </button>
@@ -255,8 +298,25 @@ async function copyCode(event: MouseEvent): Promise<void> {
           </button>
         </div>
       </div>
+      <button
+        v-if="workspace"
+        type="button"
+        class="icon-button preview-files-toggle"
+        :aria-expanded="showFiles"
+        :title="
+          t(showFiles ? 'studio.chat.previewPane.hideFiles' : 'studio.chat.previewPane.showFiles')
+        "
+        @click="toggleFiles"
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path
+            d="M2 15.5V5a1.5 1.5 0 0 1 1.5-1.5h4L10 6h6.5A1.5 1.5 0 0 1 18 7.5V9H6l-2 8H3.5A1.5 1.5 0 0 1 2 15.5Z"
+          />
+          <path d="M4 17h11.5a1.5 1.5 0 0 0 1.5-1.2L18.5 9H18" />
+        </svg>
+      </button>
     </header>
-    <div v-if="active && active.content.kind !== 'changes'" class="preview-path">
+    <div v-if="active && active.content.kind !== 'changes' && !gameActive" class="preview-path">
       <span :title="active.file.path"
         ><bdi>{{ active.file.path }}</bdi></span
       >
@@ -268,6 +328,15 @@ async function copyCode(event: MouseEvent): Promise<void> {
         @click="jumpToRange"
       >
         {{ source.label }}
+      </button>
+      <button
+        v-if="playable"
+        type="button"
+        class="icon-button preview-play"
+        :title="t('studio.chat.gameWorkspace.run')"
+        @click="openGame(playable)"
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5v13l11-6.5Z" /></svg>
       </button>
       <template
         v-if="
@@ -301,7 +370,26 @@ async function copyCode(event: MouseEvent): Promise<void> {
         </button>
       </template>
     </div>
-    <div v-if="active && content" :key="active.key" class="preview-body">
+    <ChatGameWorkspace
+      v-if="gameTab"
+      v-show="gameActive && (!showFiles || split)"
+      ref="game"
+      :visible="visible && gameActive && (!showFiles || split)"
+      :workspace="workspace"
+      :workspace-name="workspaceName"
+      :session-id="sessionId"
+      :request="gameRequest"
+      @open="openFile({ path: $event, workspace })"
+      @prompt="emit('prompt', $event)"
+      @edit-asset="emit('editAsset', $event)"
+      @changed="tree?.refresh()"
+    />
+    <div
+      v-if="active && content && content.kind !== 'game'"
+      :key="active.key"
+      class="preview-body"
+      :inert="showFiles && !split"
+    >
       <ChatChangesCard
         v-if="content.kind === 'changes'"
         :key="active?.requestId"
@@ -438,14 +526,43 @@ async function copyCode(event: MouseEvent): Promise<void> {
         <pre v-else>{{ content.text }}</pre>
       </template>
     </div>
-  </section>
+    <ChatColumnDivider
+      v-if="split"
+      class="tree-resizer"
+      :column="fileColumn"
+      :label="t('studio.chat.previewPane.resizeFiles')"
+      right
+      @resize="resizeFiles"
+      @commit="saveSplit"
+      @reset="resetFiles"
+    />
+    <ChatFileTree
+      v-if="workspace && visible"
+      ref="tree"
+      v-show="showFiles"
+      :key="workspace"
+      :workspace="workspace"
+      :name="workspaceName"
+      :file="
+        gameActive
+          ? game?.selectedFile
+          : active?.content.kind === 'changes'
+            ? undefined
+            : active?.file
+      "
+      :class="{ 'tree-only': !split }"
+      @open="openFile({ path: $event, workspace })"
+      @close="closeFiles"
+    />
+  </aside>
 </template>
 
 <style scoped>
 .chat-preview-pane {
   container-type: inline-size;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0 var(--files-width);
+  grid-template-rows: auto auto minmax(0, 1fr);
   flex: none;
   min-width: 0;
   min-height: 0;
@@ -454,8 +571,15 @@ async function copyCode(event: MouseEvent): Promise<void> {
   color: var(--text);
   font-size: 12px;
 }
-.chat-preview-pane.is-viewing {
-  flex: 1;
+.tree-resizer {
+  grid-area: 3 / 2;
+}
+.chat-file-tree {
+  grid-area: 3 / 3;
+}
+.chat-file-tree.tree-only {
+  grid-area: 3 / 1 / 4 / -1;
+  z-index: 1;
 }
 .preview-header,
 .preview-path,
@@ -468,29 +592,18 @@ async function copyCode(event: MouseEvent): Promise<void> {
 }
 .preview-header,
 .preview-path {
-  flex: none;
+  grid-column: 1 / -1;
   padding-right: 8px;
   border-bottom: 1px solid var(--border);
   color: var(--text-muted);
 }
 .preview-header {
-  gap: 0;
-  height: 35px;
-  padding-right: 0;
+  height: var(--chat-header-height, 44px);
+  box-sizing: border-box;
 }
-.preview-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 100%;
-  flex: none;
-  padding: 0 11px;
-  border-right: 1px solid var(--border);
-  white-space: nowrap;
-}
-.preview-back svg {
-  width: 14px;
+.preview-files-toggle[aria-expanded='true'] {
+  background: var(--accent-18);
+  color: var(--accent-fg);
 }
 .preview-tabs {
   position: relative;
@@ -508,14 +621,11 @@ async function copyCode(event: MouseEvent): Promise<void> {
   padding: 0 6px 0 12px;
   border-right: 1px solid var(--border);
 }
-.preview-back:hover,
-.preview-back[aria-pressed='true'],
 .preview-tab:hover,
 .preview-tab.is-active {
   background: var(--bg-elevated);
   color: var(--text);
 }
-.preview-back[aria-pressed='true'],
 .preview-tab.is-active {
   box-shadow: inset 0 -2px var(--accent);
 }
@@ -592,7 +702,8 @@ svg {
   width: 13px;
 }
 .preview-body {
-  flex: 1;
+  grid-area: 3 / 1;
+  container-type: inline-size;
   min-width: 0;
   position: relative;
   min-height: 0;
@@ -762,6 +873,15 @@ pre {
   color: light-dark(#76349c, #d69bea);
 }
 @container (width < 300px) {
+  pre,
+  article {
+    padding: 12px 10px;
+  }
+  article :deep(td),
+  article :deep(th) {
+    overflow-wrap: normal;
+    min-width: 4em;
+  }
   .line-number {
     width: calc(var(--digits) + 14px);
     padding-right: 5px;

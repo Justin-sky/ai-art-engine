@@ -11,19 +11,16 @@ import {
 const note = { ok: true, absPath: 'C:\\art\\note.md', kind: 'markdown', content: '# Hi' } as const
 
 describe('fullscreen chat preview tabs', () => {
-  it('keeps the conversation in front when a pending preview resolves or a background tab closes', async () => {
+  it('does not reopen a closed file when its read finishes after the pane returns to the tree', async () => {
     const pending = Promise.withResolvers<OpenHarnessFileResult>()
     const pane = createPreviewTabs(async () => pending.promise)
     const opening = pane.openFile({ path: 'note.md', workspace: 'C:/art' })
-    pane.backToChat()
+    pane.closeTab(pane.tabs[0]!)
     expect(pane.active.value).toBeUndefined()
     pending.resolve(note)
     await opening
     expect(pane.active.value).toBeUndefined()
-    expect(pane.tabs[0]?.content).toEqual({ kind: 'markdown', text: note.content })
-    pane.closeTab(pane.tabs[0]!)
     expect(pane.tabs).toHaveLength(0)
-    expect(pane.active.value).toBeUndefined()
   })
 
   it('keeps a read-only change review separate from real file tabs, workspaces and rounds', async () => {

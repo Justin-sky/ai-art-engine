@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, rmSync } from 'fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import {
   GAME_PLAY_JOB_LOG_MAX,
   appendGamePlayJobLog,
+  evaluateGamePlaySmoke,
   findGamePlayAssetByProject,
   gamePlayAssetGenParams,
   gamePlayAssetName,
@@ -24,7 +34,7 @@ const buildState = vi.hoisted(() => ({
       logs: string[]
     }) => void
     reject: (error: Error) => void
-    calls: Array<{ projectRelativeDir: string }>
+    calls: Array<{ projectRelativeDir: string; stageOnly: boolean }>
   }
 }))
 
@@ -41,15 +51,18 @@ vi.mock('../src/main/services/gamePlayBuildService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/services/gamePlayBuildService')>()
   return {
     ...actual,
-    buildGamePlayProject: (input: {
-      projectRelativeDir: string
-      onLog?: (line: string) => void
-    }) => {
+    buildGamePlayProject: (
+      input: {
+        projectRelativeDir: string
+        onLog?: (line: string) => void
+      },
+      stageOnly = false
+    ) => {
       return new Promise((resolve, reject) => {
         buildState.deferred = {
           resolve,
           reject,
-          calls: [{ projectRelativeDir: input.projectRelativeDir }]
+          calls: [{ projectRelativeDir: input.projectRelativeDir, stageOnly }]
         }
         input.onLog?.('npm install…')
       })
@@ -59,24 +72,19 @@ vi.mock('../src/main/services/gamePlayBuildService', async (importOriginal) => {
 
 /** 试玩门禁跑在隐藏窗口里（依赖 Electron），作业流程测试里换成一个可断言的桩 */
 vi.mock('../src/main/services/gamePlaySmokeService', () => ({
-  runGamePlaySmokeTest: (input: { htmlRelativePath: string }) => ({
-    status: 'pass' as const,
-    ok: true,
-    errors: [],
-    warnings: [],
-    metrics: {
-      frames: 3,
-      distinctFrames: 3,
-      minLuma: 12,
-      maxLuma: 40,
-      averageLuma: 26,
-      durationMs: 1200
-    },
-    htmlRelativePath: input.htmlRelativePath,
-    checkedAt: '2026-09-26T00:00:00.000Z'
-  })
+  runGamePlaySmokeTest: vi.fn(async (input: { htmlRelativePath: string }) =>
+    evaluateGamePlaySmoke({
+      errors: [],
+      warnings: [],
+      samples: [12, 26, 40].map((meanLuma) => ({ meanLuma, hash: String(meanLuma), pixels: 100 })),
+      durationMs: 1200,
+      htmlRelativePath: input.htmlRelativePath,
+      checkedAt: '2026-09-26T00:00:00.000Z'
+    })
+  )
 }))
 
+const { runGamePlaySmokeTest } = await import('../src/main/services/gamePlaySmokeService')
 const {
   getGamePlayJob,
   getGamePlayJobByProjectDir,
@@ -89,6 +97,16 @@ const {
 
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function finishBuild(projectRelativeDir: string, html: string): Promise<void> {
+  buildState.deferred?.resolve({
+    html,
+    buildHtmlRelativePath: `${projectRelativeDir}/dist/single.html`,
+    bytes: Buffer.byteLength(html),
+    logs: []
+  })
+  return settle()
 }
 
 describe('可玩 HTML 作业：契约（纯函数）', () => {
@@ -175,14 +193,17 @@ describe('可玩 HTML 作业：契约（纯函数）', () => {
 })
 
 describe('可玩 HTML 作业：服务', () => {
+  let testRoot: string
   beforeEach(() => {
-    projectRoot = mkdtempSync(join(tmpdir(), 'gp-job-'))
+    testRoot = mkdtempSync(join(tmpdir(), 'gp-job-'))
+    projectRoot = testRoot
     resetGamePlayJobsForTest()
     buildState.deferred = null
+    vi.mocked(runGamePlaySmokeTest).mockReset()
   })
 
   afterEach(() => {
-    rmSync(projectRoot, { recursive: true, force: true })
+    rmSync(testRoot, { recursive: true, force: true })
   })
 
   it('prepare 落脚手架并返回工程路径与文件清单', () => {
@@ -290,6 +311,8 @@ describe('可玩 HTML 作业：服务', () => {
       projectRelativeDir: prepared.projectRelativeDir,
       onSettled: (job) => failSettled.push(job.status)
     })
+    expect(second.smoke).toBeUndefined()
+    expect(second.assetId).toBeUndefined()
     await settle()
     buildState.deferred?.reject(new Error('boom'))
     await settle()
@@ -307,13 +330,136 @@ describe('可玩 HTML 作业：服务', () => {
     expect(getGamePlayJob('nope')).toBeNull()
   })
 
-  it('续写既有工程时不丢已写的 src/**', () => {
-    const prepared = prepareGamePlayProject({ mode: '3d' })
+  it('重启后续写保留入口、配置及原模式，并跳过依赖和构建目录', () => {
+    const prepared = prepareGamePlayProject({ mode: '3d', title: 'Test game' })
+    const entries = ['src/main.js', 'index.template.html', 'package.json', 'build.mjs']
+    for (const path of entries) writeFileSync(join(prepared.projectAbs, path), `edited ${path}`)
+    for (const path of ['node_modules', 'dist']) {
+      mkdirSync(join(prepared.projectAbs, path))
+      writeFileSync(join(prepared.projectAbs, path, 'output.js'), 'output')
+    }
+    resetGamePlayJobsForTest()
     const again = prepareGamePlayProject({
-      mode: '3d',
+      mode: '2d',
       projectRelativeDir: prepared.projectRelativeDir
     })
     expect(again.jobId).toBe(prepared.jobId)
     expect(again.projectRelativeDir).toBe(prepared.projectRelativeDir)
+    expect(again.mode).toBe('3d')
+    expect(getGamePlayJob(prepared.jobId)?.title).toBe('Test game')
+    expect(again.files).toEqual(prepared.files)
+    for (const path of entries) {
+      expect(readFileSync(join(prepared.projectAbs, path), 'utf8')).toBe(`edited ${path}`)
+    }
+  })
+
+  it('旧工程从模板恢复模式，重复 prepare 不会替换正在构建的记录', async () => {
+    const { projectAbs, projectRelativeDir, jobId } = prepareGamePlayProject({ mode: '2d' })
+    rmSync(join(dirname(projectAbs), 'mode.json'))
+    resetGamePlayJobsForTest()
+    expect(startGamePlayBuild({ projectRelativeDir }).mode).toBe('2d')
+    prepareGamePlayProject({ projectRelativeDir, mode: '3d' })
+    expect(getGamePlayJob(jobId)?.status).toBe('building')
+    await finishBuild(projectRelativeDir, 'v1')
+    expect(getGamePlayJob(jobId)?.status).toBe('done')
+  })
+
+  it('试玩失败保留诊断和上次成品，复测时清除旧报告，只有警告也能通过', async () => {
+    const { projectAbs, projectRelativeDir, jobId } = prepareGamePlayProject({})
+    const published = join(projectAbs, 'dist', 'single.html')
+    mkdirSync(dirname(published))
+    writeFileSync(published, 'last good game')
+    const onSettled = vi.fn()
+    vi.mocked(runGamePlaySmokeTest).mockImplementationOnce(async ({ htmlRelativePath }) => {
+      expect(readFileSync(join(projectRoot, htmlRelativePath), 'utf8')).toBe('broken game')
+      expect(readFileSync(published, 'utf8')).toBe('last good game')
+      return evaluateGamePlaySmoke({
+        errors: ['ReferenceError: missing'],
+        warnings: [],
+        samples: [],
+        durationMs: 400,
+        htmlRelativePath
+      })
+    })
+    startGamePlayBuild({ projectRelativeDir, onSettled })
+    expect(buildState.deferred?.calls[0]?.stageOnly).toBe(true)
+    // Simulate build.mjs cleaning the old output before compilation.
+    rmSync(dirname(published), { recursive: true })
+    await finishBuild(projectRelativeDir, 'broken game')
+    setGamePlayJobAsset(jobId, 'invalid')
+    const job = getGamePlayJob(jobId)
+    expect(job?.status).toBe('error')
+    expect(job?.error).toContain('GRAPH_GAMEPLAY_SMOKE_FAILED')
+    expect(job?.smoke?.errors).toContain('ReferenceError: missing')
+    expect(job?.assetId).toBeUndefined()
+    expect(job?.buildHtmlRelativePath).toBeUndefined()
+    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }))
+    expect(readFileSync(published, 'utf8')).toBe('last good game')
+    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project'])
+
+    const retry = startGamePlayBuild({ projectRelativeDir })
+    expect(retry.smoke).toBeUndefined()
+    expect(retry.error).toBeUndefined()
+    vi.mocked(runGamePlaySmokeTest).mockImplementationOnce(async ({ htmlRelativePath }) =>
+      evaluateGamePlaySmoke({
+        errors: [],
+        warnings: ['static scene'],
+        samples: [{ meanLuma: 50, hash: 'frame', pixels: 100 }],
+        durationMs: 500,
+        htmlRelativePath
+      })
+    )
+    await finishBuild(projectRelativeDir, 'fixed game')
+    const success = getGamePlayJob(jobId)
+    expect(success?.status).toBe('done')
+    expect(success?.smoke?.status).toBe('warn')
+    expect(success?.smoke?.htmlRelativePath).toBe(`${projectRelativeDir}/dist/single.html`)
+    expect(readFileSync(published, 'utf8')).toBe('fixed game')
+    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project'])
+  })
+
+  it('构建脚本清空 dist 并报错仍能恢复原成品', async () => {
+    const { projectAbs, projectRelativeDir, jobId } = prepareGamePlayProject({})
+    startGamePlayBuild({ projectRelativeDir })
+    await finishBuild(projectRelativeDir, 'v1')
+    startGamePlayBuild({ projectRelativeDir })
+    rmSync(join(projectAbs, 'dist'), { recursive: true })
+    buildState.deferred?.reject(new Error('build failed'))
+    await settle()
+    expect(getGamePlayJob(jobId)?.status).toBe('error')
+    expect(readFileSync(join(projectAbs, 'dist', 'single.html'), 'utf8')).toBe('v1')
+    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project'])
+  })
+
+  it.each(['build', 'smoke'])('切换工程时 %s 不会把产物或同名记录带到新工程', async (stage) => {
+    const { projectAbs, projectRelativeDir, jobId } = prepareGamePlayProject({})
+    const other = join(testRoot, 'other')
+    cpSync(projectAbs, join(other, projectRelativeDir), { recursive: true })
+    const onSettled = vi.fn()
+    startGamePlayBuild({ projectRelativeDir, onSettled })
+    if (stage === 'build') projectRoot = other
+    else {
+      vi.mocked(runGamePlaySmokeTest).mockImplementationOnce(async ({ htmlRelativePath }) => {
+        projectRoot = other
+        return evaluateGamePlaySmoke({
+          errors: [],
+          warnings: [],
+          samples: [{ meanLuma: 50, hash: 'ok', pixels: 100 }],
+          durationMs: 900,
+          htmlRelativePath
+        })
+      })
+    }
+    await finishBuild(projectRelativeDir, 'candidate')
+    expect(runGamePlaySmokeTest).toHaveBeenCalledTimes(stage === 'build' ? 0 : 1)
+    expect(getGamePlayJobByProjectDir(projectRelativeDir)).toBeNull()
+    expect(listGamePlayJobs()).toEqual([])
+    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }))
+    expect(existsSync(join(other, projectRelativeDir, 'dist', 'single.html'))).toBe(false)
+    expect(existsSync(join(projectAbs, 'dist', 'single.html'))).toBe(false)
+    prepareGamePlayProject({ projectRelativeDir })
+    expect(getGamePlayJob(jobId)?.status).toBe('ready')
+    projectRoot = testRoot
+    expect(getGamePlayJob(jobId)?.error).toBe('GRAPH_GAMEPLAY_PROJECT_CHANGED')
   })
 })
