@@ -269,21 +269,17 @@ describe('dashscopeAdapter', () => {
       prompt: 'a cat',
       duration: 5,
       aspectRatio: '16:9',
-      resolution: '720p'
+      resolution: '480p'
     })
     expect(job.jobId).toBe('tv1')
     expect(job.pollingUrl).toContain('/api/v1/tasks/tv1')
     expect(postMock).toHaveBeenCalledWith(
       '/services/aigc/video-generation/video-synthesis',
-      expect.objectContaining({
+      {
         model: 'wan2.2-t2v-plus',
         input: { prompt: 'a cat' },
-        parameters: expect.objectContaining({
-          duration: 5,
-          ratio: '16:9',
-          resolution: '720P'
-        })
-      }),
+        parameters: { duration: 5, size: '832*480', watermark: false }
+      },
       expect.objectContaining({
         headers: { 'X-DashScope-Async': 'enable' }
       })
@@ -303,6 +299,29 @@ describe('dashscopeAdapter', () => {
     })
     expect(polled.status).toBe('completed')
     expect(polled.downloadUrl).toBe('https://cdn.example.com/v.mp4')
+  })
+
+  it.each([
+    ['wan2.6-t2v', { resolution: '720P', aspectRatio: '9:16' }, { size: '720*1280' }],
+    ['wan2.5-t2v-preview', { resolution: '480P', aspectRatio: '1:1' }, { size: '624*624' }],
+    ['wan2.2-t2v-plus', { resolution: '1080P' }, { size: '1920*1080' }],
+    ['wan2.6-t2v', { aspectRatio: '9:16' }, { size: '1080*1920' }],
+    ['wan2.1-t2v-turbo', { aspectRatio: '9:16' }, { size: '720*1280' }],
+    ['wan2.6-t2v', { size: '1088*832', aspectRatio: '9:16' }, { size: '1088*832' }],
+    ['wan2.6-t2v', {}, {}],
+    // 新协议的 2.7 仍走 resolution + ratio
+    [
+      'wan2.7-t2v',
+      { resolution: '720P', aspectRatio: '9:16' },
+      { resolution: '720P', ratio: '9:16' }
+    ]
+  ])('%s text-to-video maps %o to %o', async (modelId, input, expected) => {
+    postMock.mockResolvedValueOnce({
+      data: { output: { task_id: 'tv2', task_status: 'PENDING' } }
+    })
+    await dashscopeAdapter.submitVideo(provider(), modelId, { prompt: 'a cat', ...input })
+    const body = postMock.mock.calls[0]![1] as { parameters: Record<string, unknown> }
+    expect(body.parameters).toEqual({ duration: 5, watermark: false, ...expected })
   })
 
   it('submits image-to-video with img_url', async () => {
