@@ -439,6 +439,7 @@ export const IpcChannels = {
   HARNESS_DELETE_SCHEDULE: 'harness:delete-schedule',
   /** Harness：打开或定位 present 交付产物文件 */
   HARNESS_OPEN_FILE: 'harness:open-file',
+  HARNESS_LIST_FILES: 'harness:list-files',
   /** Harness：盘中实时转向（向当前正在运行的 Turn / 子代理立即注入纠偏指令，无需打断重跑） */
   HARNESS_STEER: 'harness:steer',
   /** Harness：实时切换当前常驻会话的沙箱受限模式（workspace-write ↔ danger-full-access） */
@@ -1638,6 +1639,28 @@ export interface DeleteHarnessScheduleInput {
 export type HarnessFileViewerKind =
   'markdown' | 'text' | 'image' | 'video' | 'audio' | 'html' | 'binary'
 
+export interface ListHarnessFilesInput {
+  workspace: string
+  /** Workspace-relative directory. Omit to list the root. */
+  directory?: string
+  /** A nonempty filter searches descendant file paths instead of listing children. */
+  query?: string
+}
+
+export interface HarnessFileEntry {
+  name: string
+  /** Workspace-relative path with forward slashes, suitable for openHarnessFile. */
+  path: string
+  isDirectory: boolean
+}
+
+export interface ListHarnessFilesResult {
+  ok: boolean
+  entries: HarnessFileEntry[]
+  truncated?: boolean
+  error?: string
+}
+
 export interface OpenHarnessFileInput {
   path?: string
   filePath?: string
@@ -2632,6 +2655,7 @@ export interface StudioApi {
 
   /** Harness：打开、定位、读取或保存交付物文件 */
   openHarnessFile: (input: OpenHarnessFileInput) => Promise<OpenHarnessFileResult>
+  listHarnessFiles: (input: ListHarnessFilesInput) => Promise<ListHarnessFilesResult>
 
   /** Harness：盘中实时转向（向正在运行的 Turn / 子代理立即注入纠偏指令） */
   steerHarnessTurn: (input: SteerHarnessTurnInput) => Promise<SteerHarnessTurnResult>

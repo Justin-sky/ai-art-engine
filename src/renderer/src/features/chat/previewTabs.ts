@@ -45,7 +45,7 @@ interface PreviewTab {
   content: Content
 }
 
-function fileKey({ path, workspace }: ChatPreviewFile): string {
+export function fileKey({ path, workspace }: ChatPreviewFile): string {
   const value = path.replace(/\\/g, '/')
   const base = workspace ? workspace.replace(/\\/g, '/').replace(/\/+$/, '') + '/' : ''
   const full = /^(?:[a-z]:)?\//i.test(value) ? value : base + value.replace(/^(?:\.\/)+/, '')
@@ -234,10 +234,14 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
     if (active.value === tab) active.value = tabs[index] ?? tabs[index - 1]
   }
 
-  function clear(): void {
-    tabs.length = 0
+  function backToChat(): void {
     active.value = undefined
   }
 
-  return { tabs, active, openFile, openChanges, chooseMatch, closeTab, clear }
+  function clear(): void {
+    tabs.length = 0
+    backToChat()
+  }
+
+  return { tabs, active, openFile, openChanges, chooseMatch, closeTab, backToChat, clear }
 }

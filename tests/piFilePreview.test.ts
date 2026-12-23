@@ -13,7 +13,7 @@ import { join, parse } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chatFileSpans } from '@shared/chatFileReferences'
 import { createPreviewSource, createPreviewTabs } from '@renderer/features/chat/previewTabs'
-import { openHarnessFile } from '../src/main/agent/piHarnessService'
+import { listHarnessFiles, openHarnessFile } from '../src/main/agent/piHarnessService'
 import { handleStudioMediaRequest } from '../src/main/studioMediaProtocol'
 import type { OpenHarnessFileInput } from '../src/shared/ipc'
 
@@ -65,6 +65,106 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(root, { recursive: true, force: true })
   vi.clearAllMocks()
+})
+
+describe('chat workspace file tree', () => {
+  it('lists only direct children, folders first, in natural order, with previewable paths', async () => {
+    for (const folder of ['src', 'docs', '.git', 'node_modules', 'Library', '.aiartengine-tmp']) {
+      mkdirSync(join(workspace, folder))
+      writeFileSync(join(workspace, folder, 'note.md'), folder)
+    }
+    for (const file of ['file10.txt', 'file2.txt', '.gitignore']) {
+      writeFileSync(join(workspace, file), '')
+    }
+    const result = await listHarnessFiles({ workspace })
+    expect(result.ok).toBe(true)
+    expect(result.truncated).toBe(false)
+    expect(result.entries.map((e) => e.name)).toEqual([
+      'docs',
+      'src',
+      '.gitignore',
+      'file2.txt',
+      'file10.txt',
+      'note.md'
+    ])
+    expect(result.entries[0]).toEqual({ name: 'docs', path: 'docs', isDirectory: true })
+    const children = await listHarnessFiles({ workspace, directory: 'src' })
+    expect(children.entries).toEqual([{ name: 'note.md', path: 'src/note.md', isDirectory: false }])
+    expect((await preview(children.entries[0].path)).content).toBe('src')
+    expect(desktop.open).not.toHaveBeenCalled()
+    expect(desktop.reveal).not.toHaveBeenCalled()
+  })
+
+  it('filters by literal file name or partial path, with no results from sibling projects or generated files', async () => {
+    for (const dir of ['Assets/Docs', 'Sample', 'Logs', 'node_modules', '.git']) {
+      mkdirSync(join(workspace, dir), { recursive: true })
+      writeFileSync(join(workspace, dir, '地图[1].md'), '')
+    }
+    writeFileSync(join(desktop.project, '地图[1].md'), '')
+    const search = async (query: string, directory?: string) =>
+      (await listHarnessFiles({ workspace, query, directory })).entries.map((e) => e.path)
+    expect(await search(' 地图[1].MD ')).toEqual(['Assets/Docs/地图[1].md', 'Sample/地图[1].md'])
+    expect(await search('docs\\地图')).toEqual(['Assets/Docs/地图[1].md'])
+    expect(await search('.md', 'Assets')).toEqual(['Assets/Docs/地图[1].md'])
+    expect(await search('*.md')).toEqual([])
+    expect(await search('note')).toEqual(['note.md'])
+  })
+
+  it('rejects invalid roots and traversal without falling back to the Studio project', async () => {
+    const failure = { ok: false, entries: [], error: expect.any(String) }
+    for (const path of [
+      '',
+      '.',
+      parse(workspace).root,
+      join(root, 'missing'),
+      join(workspace, 'note.md')
+    ]) {
+      expect(await listHarnessFiles({ workspace: path })).toEqual(failure)
+    }
+    for (const directory of [
+      outside,
+      '../chat-other',
+      'src/../../chat-other',
+      '..\\chat-other',
+      '/root',
+      'C:relative',
+      'file://host',
+      'src//folder',
+      'note.md',
+      'name\0x',
+      '.git',
+      'node_modules/lib'
+    ]) {
+      expect(await listHarnessFiles({ workspace, directory })).toEqual(failure)
+    }
+  })
+
+  it('accepts an explicitly selected workspace alias but never descends into nested junctions', async () => {
+    mkdirSync(join(outside, 'nested'))
+    writeFileSync(join(outside, 'nested', 'hidden.txt'), '')
+    symlinkSync(outside, join(workspace, 'escape'), 'junction')
+    mkdirSync(join(workspace, 'folder'))
+    symlinkSync(join(workspace, 'folder'), join(workspace, 'redirect'), 'junction')
+    const alias = join(root, 'alias')
+    symlinkSync(workspace, alias, 'junction')
+    const result = await listHarnessFiles({ workspace: alias })
+    expect(result.entries.map((e) => e.name)).toEqual(['folder', 'note.md'])
+    expect((await listHarnessFiles({ workspace, query: 'hidden' })).entries).toEqual([])
+    for (const directory of ['escape', 'escape/nested', 'redirect']) {
+      expect(await listHarnessFiles({ workspace, directory })).toMatchObject({
+        ok: false,
+        entries: []
+      })
+    }
+  })
+
+  it('flags incomplete file searches instead of silently dropping matches', async () => {
+    for (let i = 0; i < 201; i++) writeFileSync(join(workspace, i + '.txt'), '')
+    const result = await listHarnessFiles({ workspace, query: '.txt' })
+    expect(result.truncated).toBe(true)
+    expect(result.entries).toHaveLength(200)
+    expect((await listHarnessFiles({ workspace })).entries).toHaveLength(202)
+  })
 })
 
 describe('read-only chat file previews', () => {

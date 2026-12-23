@@ -3,11 +3,35 @@ import { computed, reactive, ref, watch, type Ref } from 'vue'
 type Side = 'projects' | 'preview'
 export type ColumnSizes = Partial<Record<Side, number>>
 export type ColumnBounds = { width: number; min: number; max: number }
-const FULLSCREEN = { projects: 226, minProjects: 196, minChat: 352, minPreview: 272, ratio: 0.36 }
-const COMPACT = { projects: 196, minProjects: 168, minChat: 240, minPreview: 200, ratio: 0.32 }
+const FULLSCREEN = {
+  projects: 226,
+  minProjects: 196,
+  minChat: 352,
+  minPreview: 196,
+  maxDefaultPreview: 300,
+  ratio: 0.21
+}
+const COMPACT = {
+  projects: 196,
+  minProjects: 168,
+  minChat: 240,
+  minPreview: 168,
+  maxDefaultPreview: 260,
+  ratio: 0.26
+}
 
 function clamp(width: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(width)))
+}
+
+function preferredPreview(total: number, sizes: ColumnSizes, fullscreen: boolean): number {
+  const { maxDefaultPreview, ratio } = fullscreen ? FULLSCREEN : COMPACT
+  return sizes.preview ?? Math.min(maxDefaultPreview, Math.round(total * ratio))
+}
+
+function needsOverlay(total: number, fullscreen: boolean): boolean {
+  const { minProjects, minChat, minPreview } = fullscreen ? FULLSCREEN : COMPACT
+  return total < minProjects + minChat + minPreview
 }
 
 // Limit what is rendered, without overwriting preferred sizes on window resize.
@@ -17,9 +41,9 @@ export function chatColumns(
   showPreview: boolean,
   fullscreen = true
 ) {
-  const { projects, minProjects, minChat, minPreview, ratio } = fullscreen ? FULLSCREEN : COMPACT
+  const { projects, minProjects, minChat, minPreview } = fullscreen ? FULLSCREEN : COMPACT
   const room = Math.max(minProjects, total - minChat)
-  const overlay = showPreview && room < minProjects + minPreview
+  const overlay = showPreview && needsOverlay(total, fullscreen)
   const left = clamp(
     sizes.projects ?? projects,
     minProjects,
@@ -29,7 +53,7 @@ export function chatColumns(
   const right = overlay
     ? rightMax
     : showPreview
-      ? clamp(sizes.preview ?? total * ratio, minPreview, rightMax)
+      ? clamp(preferredPreview(total, sizes, fullscreen), minPreview, rightMax)
       : 0
   return {
     projects: { width: left, min: minProjects, max: overlay ? room : room - right },
@@ -42,7 +66,11 @@ function createLayout(mode: 'fullscreen' | 'docked') {
   const sizes: ColumnSizes = {}
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
+    const { maxDefaultPreview } = mode === 'fullscreen' ? FULLSCREEN : COMPACT
     for (const key of ['projects', 'preview'] as const) {
+      // Old content panes were much wider. Preserve deliberate file-tree resizes.
+      if (key === 'preview' && saved?.fileTree !== true && saved?.preview > maxDefaultPreview)
+        continue
       if (Number.isFinite(saved?.[key]) && saved[key] > 0) sizes[key] = saved[key]
     }
   } catch {
@@ -51,16 +79,28 @@ function createLayout(mode: 'fullscreen' | 'docked') {
   return reactive({ storageKey, sizes, previewOpen: mode === 'fullscreen' })
 }
 
-export function useChatColumns(fullscreen: Readonly<Ref<boolean>>) {
+export function useChatColumns(
+  fullscreen: Readonly<Ref<boolean>>,
+  filesAvailable: () => boolean = () => true
+) {
   const panelRef = ref<HTMLElement>()
   const width = ref(0)
   const full = createLayout('fullscreen')
   const docked = createLayout('docked')
   const layout = computed(() => (fullscreen.value ? full : docked))
+  // A visible sidebar must never become a full cover over the chat just because
+  // the panel shrank. Only an explicit click opens the temporary file picker.
+  const narrow = computed(() => needsOverlay(width.value, fullscreen.value))
+  const pickerOpen = ref(false)
+  watch([narrow, fullscreen, filesAvailable], () => {
+    pickerOpen.value = false
+  })
   const previewOpen = computed({
-    get: () => layout.value.previewOpen,
+    get: () => filesAvailable() && (narrow.value ? pickerOpen.value : layout.value.previewOpen),
     set: (open: boolean) => {
-      layout.value.previewOpen = open
+      if (!filesAvailable()) return
+      if (narrow.value) pickerOpen.value = open
+      else layout.value.previewOpen = open
     }
   })
   watch(
@@ -87,12 +127,11 @@ export function useChatColumns(fullscreen: Readonly<Ref<boolean>>) {
     // After a window shrink, dragging the left handle should release space to
     // chat instead of moving the other handle back to its former position.
     const { width: preview, overlay } = columns.value.preview
-    const ratio = (fullscreen.value ? FULLSCREEN : COMPACT).ratio
     if (
       side === 'projects' &&
       preview &&
       !overlay &&
-      preview < Math.round(sizes.preview ?? width.value * ratio)
+      preview < preferredPreview(width.value, sizes, fullscreen.value)
     ) {
       sizes.preview = preview
     }
@@ -100,7 +139,10 @@ export function useChatColumns(fullscreen: Readonly<Ref<boolean>>) {
   }
   function saveColumns(): void {
     try {
-      localStorage.setItem(layout.value.storageKey, JSON.stringify(layout.value.sizes))
+      localStorage.setItem(
+        layout.value.storageKey,
+        JSON.stringify({ ...layout.value.sizes, fileTree: true })
+      )
     } catch {
       // Keep the in-memory preference.
     }

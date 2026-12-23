@@ -131,6 +131,7 @@ import { useDraftSave } from '../composables/useDraftSave'
 import ChatAssetPreview from './ChatAssetPreview.vue'
 import ChatColumnDivider from './ChatColumnDivider.vue'
 import ChatPreviewPane from './ChatPreviewPane.vue'
+import ChatFileTree from './ChatFileTree.vue'
 import ChatChangesCard from './ChatChangesCard.vue'
 import ChatOneSentenceGameCard from './ChatOneSentenceGameCard.vue'
 import ChatAssetPicker from './ChatAssetPicker.vue'
@@ -311,29 +312,12 @@ const localTimezoneLabel = computed(() => {
 
 let automationTimer: number | null = null
 
-/** 项目与会话栏常驻，两种视图分别保留列宽与预览开关。 */
+/** 项目与会话栏常驻，文件内容与聊天共用中间一栏。 */
 const { isChatFullscreen, exitChatFullscreen } = useWorkspaceFullscreen()
-const { panelRef, columns, previewOpen, resizeColumn, saveColumns, resetColumn } =
-  useChatColumns(isChatFullscreen)
-const previewHost = ref<HTMLElement>()
 const previewPane = ref<InstanceType<typeof ChatPreviewPane>>()
-const previewToggleLabel = computed(() =>
-  t(previewOpen.value ? 'studio.chat.previewPane.close' : 'studio.chat.previewPane.show')
-)
 const projectsFilterOpen = ref(false)
 const projectsFilterQuery = ref('')
 const conversationsSectionOpen = ref(true)
-
-function closePreviewOverlay(): void {
-  if (columns.value.preview.overlay) previewOpen.value = false
-}
-watch([activeId, activeChatScope], closePreviewOverlay)
-watch(
-  () => columns.value.preview.overlay,
-  (overlay) => {
-    if (overlay && automationsViewOpen.value) onCancelAutomationEditor()
-  }
-)
 
 const filteredSidebarSessions = computed(() => {
   const q = projectsFilterQuery.value.trim().toLowerCase()
@@ -628,7 +612,8 @@ function loadActiveMessages(): void {
 
 /** 切换会话：先保存当前会话状态（后台运行中的会话继续在独立 worker 中并行执行），再加载目标会话 */
 function onSessionChange(id: string): void {
-  if (!id || id === activeId.value) return
+  if (!id) return
+  if (id === activeId.value) return showCurrentChat()
   saveCurrentActiveSessionState()
   persistHistory()
   activateSession(id)
@@ -688,7 +673,7 @@ async function onAddChatProjectFolder(): Promise<void> {
 function onSelectProjectSession(targetScope: string, sessionId: string): void {
   automationsViewOpen.value = false
   const scopeChanged = targetScope.trim() !== activeChatScope.value
-  if (!scopeChanged && sessionId === activeId.value) return
+  if (!scopeChanged && sessionId === activeId.value) return showCurrentChat()
   saveCurrentActiveSessionState()
   persistHistory()
   activateProjectSession(targetScope, sessionId)
@@ -2828,6 +2813,32 @@ const workspaceLabel = computed(() => {
   return extractProjectFolderName(w)
 })
 
+const fileWorkspace = computed(() => (agents.value?.remote ? '' : agentWorkspace.value))
+const previewScope = computed(() =>
+  JSON.stringify([project.sessionEpoch, activeChatScope.value, activeId.value, fileWorkspace.value])
+)
+const { panelRef, columns, previewOpen, resizeColumn, saveColumns, resetColumn } = useChatColumns(
+  isChatFullscreen,
+  () => !!fileWorkspace.value
+)
+const previewToggleLabel = computed(() =>
+  t(previewOpen.value ? 'studio.chat.previewPane.hideFiles' : 'studio.chat.previewPane.showFiles')
+)
+function closePreviewOverlay(): void {
+  if (columns.value.preview.overlay) previewOpen.value = false
+}
+function showCurrentChat(): void {
+  closePreviewOverlay()
+  previewPane.value?.backToChat()
+}
+watch(previewScope, closePreviewOverlay)
+watch(
+  () => columns.value.preview.overlay,
+  (overlay) => {
+    if (overlay && automationsViewOpen.value) onCancelAutomationEditor()
+  }
+)
+
 function scrollToBottom(): void {
   void nextTick(() => {
     if (listRef.value) listRef.value.scrollTop = listRef.value.scrollHeight
@@ -3565,12 +3576,13 @@ async function previewChatFile(
   range?: ChatPreviewFile['range']
 ): Promise<void> {
   if (!path.trim()) return
-  previewOpen.value = true
+  closePreviewOverlay()
+  if (automationsViewOpen.value) onCancelAutomationEditor()
   await previewPane.value?.openFile({ path, workspace: root, range })
 }
 
 function previewChanges(msg: Extract<ChatMsg, { kind: 'changes' }>): void {
-  previewOpen.value = true
+  closePreviewOverlay()
   previewPane.value?.openChanges({
     id: msg.key,
     workspace: workspace.value,
@@ -3708,7 +3720,7 @@ async function onExportCurrentSession(): Promise<void> {
 function onClickSidebarAutomations(): void {
   automationsViewOpen.value = !automationsViewOpen.value
   if (automationsViewOpen.value) {
-    closePreviewOverlay()
+    showCurrentChat()
     if (!automationDraft.modelId && selectedKey.value) {
       automationDraft.modelId = selectedKey.value
     }
@@ -6542,7 +6554,7 @@ onBeforeUnmount(() => {
     />
 
     <!-- AI 对话工作区 -->
-    <div class="chat-main">
+    <div class="chat-main" :class="{ 'browsing-files': columns.preview.overlay }">
       <div class="chat-status" :class="{ warn: statusWarn }">
         <!--
           当前会话标题放在面板最上方：它回答的是「我在看哪段对话」，
@@ -6585,6 +6597,7 @@ onBeforeUnmount(() => {
           workspaceLabel
         }}</span>
         <button
+          v-if="fileWorkspace"
           type="button"
           class="chat-preview-toggle"
           :aria-pressed="previewOpen"
@@ -6830,6 +6843,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <ChatPreviewPane
+        :key="previewScope"
+        ref="previewPane"
+        @show-chat="!showScrollToBottom && scrollToBottom()"
+        @open="openPreviewInWorkbench"
+        @reveal="onOpenPresentFile($event.path, true)"
+      />
+
       <ChatGoalBar
         v-if="sessionGoal && !goalDismissed && !agents?.remote"
         class="harness-goal-bar"
@@ -7030,12 +7051,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div ref="previewHost" class="chat-messages-wrap">
+      <div class="chat-messages-wrap">
         <div
           ref="listRef"
           class="chat-messages"
           :class="{ 'follow-run': running && !showScrollToBottom }"
-          :inert="columns.preview.overlay"
           @scroll="onChatScroll"
         >
           <div v-if="!messages.length" class="chat-empty">
@@ -7621,7 +7641,7 @@ onBeforeUnmount(() => {
         </div>
 
         <button
-          v-show="showScrollToBottom && !columns.preview.overlay"
+          v-show="showScrollToBottom"
           type="button"
           class="chat-scroll-bottom"
           :title="t('studio.chat.scrollToBottom')"
@@ -8552,19 +8572,17 @@ onBeforeUnmount(() => {
       @commit="saveColumns"
       @reset="resetColumn('preview')"
     />
-    <Teleport v-if="previewHost" :to="previewHost" :disabled="!columns.preview.overlay">
-      <ChatPreviewPane
-        v-show="previewOpen"
-        :key="[project.sessionEpoch, activeChatScope, activeId].join(':')"
-        ref="previewPane"
-        :visible="previewOpen"
-        :class="{ 'column-overlay': columns.preview.overlay }"
-        :style="{ width: columns.preview.width + 'px' }"
-        @empty="closePreviewOverlay"
-        @open="openPreviewInWorkbench"
-        @reveal="onOpenPresentFile($event.path, true)"
-      />
-    </Teleport>
+    <ChatFileTree
+      v-if="previewOpen"
+      :key="previewScope"
+      :workspace="fileWorkspace"
+      :name="workspaceLabel"
+      :file="previewPane?.activeFile"
+      :style="{ width: columns.preview.width + 'px' }"
+      :class="{ 'column-overlay': columns.preview.overlay }"
+      @open="previewChatFile($event, fileWorkspace)"
+      @close="previewOpen = false"
+    />
 
     <ChatAssetPicker
       :open="mentionOpen"

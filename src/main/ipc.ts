@@ -75,6 +75,7 @@ import {
   getSessionSkills,
   handleApprovalResponse,
   handleAskUserResponse,
+  listHarnessFiles,
   notifyHarnessCanvasEvent,
   openDshSkillsDir,
   openHarnessFile,
@@ -799,6 +800,9 @@ export function registerIpcHandlers(): void {
   )
   handle(IpcChannels.HARNESS_OPEN_FILE, (input: import('@shared/ipc').OpenHarnessFileInput) =>
     openHarnessFile(input)
+  )
+  handle(IpcChannels.HARNESS_LIST_FILES, (input: import('@shared/ipc').ListHarnessFilesInput) =>
+    listHarnessFiles(input)
   )
   handle(IpcChannels.HARNESS_STEER, (input: import('@shared/ipc').SteerHarnessTurnInput) =>
     steerHarnessTurn(input)

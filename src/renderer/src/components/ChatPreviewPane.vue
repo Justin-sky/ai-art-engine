@@ -19,11 +19,10 @@ import { useProjectStore } from '../stores/project'
 import ChatChangesCard from './ChatChangesCard.vue'
 import ModelPreview from './ModelPreview.vue'
 
-const props = withDefaults(defineProps<{ visible?: boolean }>(), { visible: true })
 const emit = defineEmits<{
+  showChat: []
   open: [file: ChatPreviewFile]
   reveal: [file: ChatPreviewFile]
-  empty: []
 }>()
 const { t } = useStudioI18n()
 const project = useProjectStore()
@@ -34,6 +33,7 @@ const {
   openChanges: showChanges,
   chooseMatch,
   closeTab,
+  backToChat,
   clear
 } = createPreviewTabs(async (file) => {
   const result = await window.studio.openHarnessFile({
@@ -50,13 +50,16 @@ function openReviewFile(path: string): void {
   if (active.value?.content.kind === 'changes')
     void openFile({ path, workspace: active.value.content.review.workspace })
 }
-defineExpose({ openFile, openChanges })
+const activeFile = computed(() =>
+  active.value?.content.kind === 'changes' ? undefined : active.value?.file
+)
+defineExpose({ openFile, openChanges, activeFile, backToChat })
 
 const tabBar = ref<HTMLElement>()
 const media = ref<HTMLMediaElement>()
 const imageViewport = ref<HTMLElement>()
 const zoom = ref(100)
-const content = computed(() => (props.visible ? active.value?.content : undefined))
+const content = computed(() => active.value?.content)
 const sourceViewport = ref<HTMLElement>()
 const sourceHeight = ref(0)
 const sourceTop = ref(0)
@@ -112,15 +115,10 @@ function jumpToRange(): void {
   sourceTop.value = el.scrollTop
 }
 
-function closePreviewTab(tab: (typeof tabs)[number]): void {
-  closeTab(tab)
-  if (!tabs.length) emit('empty')
-}
-
 function revealActiveTab(): void {
   const bar = tabBar.value
   const tab = bar?.querySelector<HTMLElement>('.is-active')
-  if (!bar || !tab || !props.visible) return
+  if (!bar || !tab) return
   const right = tab.offsetLeft + tab.offsetWidth
   if (tab.offsetLeft < bar.scrollLeft) bar.scrollLeft = tab.offsetLeft
   else if (right > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = right - bar.clientWidth
@@ -142,14 +140,17 @@ watch(
 )
 
 watch(
-  [active, () => props.visible],
+  active,
   () => {
     media.value?.pause()
     zoom.value = 100
   },
   { flush: 'sync' }
 )
-watch([active, () => props.visible, () => tabs.length], revealActiveTab, { flush: 'post' })
+watch([active, () => tabs.length], revealActiveTab, { flush: 'post' })
+watch(active, (tab) => {
+  if (!tab) emit('showChat')
+})
 watch(
   tabBar,
   (bar, _, onCleanup) => {
@@ -209,18 +210,31 @@ async function copyCode(event: MouseEvent): Promise<void> {
 </script>
 
 <template>
-  <aside class="chat-preview-pane" :aria-label="t('studio.chat.previewPane.title')">
+  <section
+    v-if="tabs.length"
+    class="chat-preview-pane"
+    :class="{ 'is-viewing': !!active }"
+    :aria-label="t('studio.chat.previewPane.title')"
+    @keydown.esc.stop="backToChat"
+  >
     <header class="preview-header">
+      <button type="button" class="preview-back" :aria-pressed="!active" @click="backToChat">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path v-if="active" d="M7 3 2 8l5 5M2 8h12" />
+          <path
+            v-else
+            d="M3 2h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H7l-4 2v-2a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z"
+          />
+        </svg>
+        {{ t(active ? 'studio.chat.previewPane.back' : 'studio.chat.previewPane.chat') }}
+      </button>
       <div ref="tabBar" class="preview-tabs" @wheel="scrollTabs">
-        <span v-if="!tabs.length" class="preview-title">{{
-          t('studio.chat.previewPane.title')
-        }}</span>
         <div
           v-for="tab in tabs"
           :key="tab.key"
           class="preview-tab"
           :class="{ 'is-active': active === tab }"
-          @click.middle.prevent="closePreviewTab(tab)"
+          @click.middle.prevent="closeTab(tab)"
         >
           <button
             type="button"
@@ -235,7 +249,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
             type="button"
             class="icon-button close-tab"
             :title="t('studio.chat.previewPane.closeTab', { name: tab.name })"
-            @click="closePreviewTab(tab)"
+            @click="closeTab(tab)"
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
           </button>
@@ -287,17 +301,9 @@ async function copyCode(event: MouseEvent): Promise<void> {
         </button>
       </template>
     </div>
-    <div v-if="visible" :key="active?.key" class="preview-body">
-      <div v-if="!content" class="preview-message">
-        <svg viewBox="0 0 32 32" aria-hidden="true">
-          <rect x="4" y="5" width="24" height="22" rx="3" />
-          <circle cx="12" cy="12" r="2" />
-          <path d="m4 23 6-5 4 3 7-8 7 8" />
-        </svg>
-        {{ t('studio.chat.previewPane.empty') }}
-      </div>
+    <div v-if="active && content" :key="active.key" class="preview-body">
       <ChatChangesCard
-        v-else-if="content.kind === 'changes'"
+        v-if="content.kind === 'changes'"
         :key="active?.requestId"
         review
         :files="content.review.files"
@@ -324,7 +330,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
       </div>
       <div v-else-if="content.kind === 'failed'" class="preview-message" role="alert">
         {{ content.error || t('studio.chat.previewPane.failed') }}
-        <button v-if="active" type="button" class="retry" @click="openFile(active.file)">
+        <button type="button" class="retry" @click="openFile(active.file)">
           {{ t('studio.chat.previewPane.retry') }}
         </button>
       </div>
@@ -432,7 +438,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
         <pre v-else>{{ content.text }}</pre>
       </template>
     </div>
-  </aside>
+  </section>
 </template>
 
 <style scoped>
@@ -440,13 +446,16 @@ async function copyCode(event: MouseEvent): Promise<void> {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
+  flex: none;
   min-width: 0;
   min-height: 0;
-  height: 100%;
   overflow: hidden;
   background: var(--bg-panel);
   color: var(--text);
   font-size: 12px;
+}
+.chat-preview-pane.is-viewing {
+  flex: 1;
 }
 .preview-header,
 .preview-path,
@@ -464,17 +473,34 @@ async function copyCode(event: MouseEvent): Promise<void> {
   border-bottom: 1px solid var(--border);
   color: var(--text-muted);
 }
+.preview-header {
+  gap: 0;
+  height: 35px;
+  padding-right: 0;
+}
+.preview-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 100%;
+  flex: none;
+  padding: 0 11px;
+  border-right: 1px solid var(--border);
+  white-space: nowrap;
+}
+.preview-back svg {
+  width: 14px;
+}
 .preview-tabs {
   position: relative;
   align-items: stretch;
-  height: calc(var(--chat-header-height, 44px) - 1px);
+  height: 100%;
   flex: 1;
+  min-width: 0;
   gap: 0;
   overflow-x: auto;
   scrollbar-width: none;
-}
-.preview-title {
-  margin: auto 14px;
 }
 .preview-tab {
   flex: none;
@@ -482,11 +508,14 @@ async function copyCode(event: MouseEvent): Promise<void> {
   padding: 0 6px 0 12px;
   border-right: 1px solid var(--border);
 }
+.preview-back:hover,
+.preview-back[aria-pressed='true'],
 .preview-tab:hover,
 .preview-tab.is-active {
   background: var(--bg-elevated);
   color: var(--text);
 }
+.preview-back[aria-pressed='true'],
 .preview-tab.is-active {
   box-shadow: inset 0 -2px var(--accent);
 }
@@ -564,6 +593,7 @@ svg {
 }
 .preview-body {
   flex: 1;
+  min-width: 0;
   position: relative;
   min-height: 0;
   display: flex;

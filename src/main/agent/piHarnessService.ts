@@ -1,5 +1,6 @@
 import { app, dialog, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
 import {
   existsSync,
   mkdirSync,
@@ -59,6 +60,8 @@ import {
   type HarnessStatus,
   type HarnessSubagentView,
   type HarnessTodoItem,
+  type ListHarnessFilesInput,
+  type ListHarnessFilesResult,
   type OpenHarnessFileInput,
   type OpenHarnessFileResult,
   type RewindHarnessSessionInput,
@@ -175,7 +178,7 @@ import {
   resolvePersistentResume,
   validResumeBudget
 } from './piPersistentMode'
-import { findPreviewMatches } from './piWorkspaceFiles'
+import { findPreviewMatches, listWorkspaceEntries } from './piWorkspaceFiles'
 import { createPiWorkspaceTools } from './piWorkspaceTools'
 
 export { listStudioDomainSubagents }
@@ -3303,6 +3306,28 @@ function isPreviewRoot(path: string): boolean {
   if (!isAbsolute(path) || !isLocalPreviewPath(path)) return false
   const normalized = resolvePath(path)
   return normalized !== parse(normalized).root
+}
+
+const directoryUnavailable = defErrSimple(
+  'pi.preview.directoryUnavailable',
+  '无法读取目录，请检查当前聊天工程的路径和访问权限。',
+  'Unable to list this directory. Check the chat workspace path and permissions.'
+)
+
+export async function listHarnessFiles(
+  input: ListHarnessFilesInput
+): Promise<ListHarnessFilesResult> {
+  const unavailable = { ok: false, entries: [], error: formatBi(directoryUnavailable) }
+  try {
+    // Never fall back to a different open project or the app data directory.
+    const workspace = input?.workspace?.trim()
+    if (!workspace || !isPreviewRoot(workspace)) return unavailable
+    const root = await realpath(workspace)
+    if (!isPreviewRoot(root)) return unavailable
+    return await listWorkspaceEntries(root, input.directory, input.query)
+  } catch {
+    return unavailable
+  }
 }
 
 function isProjectModelPreview(project: string, candidate: string, absPath: string): boolean {

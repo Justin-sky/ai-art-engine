@@ -1,5 +1,6 @@
-import { readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { opendir, readdir, realpath } from 'node:fs/promises'
+import { join, relative } from 'node:path'
+import type { HarnessFileEntry, ListHarnessFilesResult } from '@shared/ipc'
 
 export const IGNORED_SEARCH_DIRS = new Set([
   '.git',
@@ -23,6 +24,81 @@ const skip = new Set(
 const MAX_DIRS = 50_000
 const MAX_ENTRIES = 1_000_000
 const MAX_MATCHES = 200
+const MAX_CHILDREN = 2_000
+const fileOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+function treeComponent(name: string, isDirectory: boolean): boolean {
+  if (!name || name === '.' || name === '..' || /[\\/\0:]/.test(name)) return false
+  if (process.platform === 'win32' && /[. ]$/.test(name)) return false
+  const key = name.toLowerCase()
+  return key !== '.git' && (!isDirectory || (!skip.has(key) && key !== '.aiartengine-tmp'))
+}
+
+/** Read one level, or search file names under a canonical chat workspace without reading contents. */
+export async function listWorkspaceEntries(
+  root: string,
+  directory = '',
+  query = ''
+): Promise<ListHarnessFilesResult> {
+  const start = directory.replace(/\\/g, '/')
+  const filter = query.trim().replace(/\\/g, '/').toLowerCase()
+  if (
+    start.length > 4096 ||
+    filter.length > 1024 ||
+    (start && !start.split('/').every((part) => treeComponent(part, true)))
+  )
+    throw new Error('Invalid workspace directory or filter')
+
+  const dirs = [start]
+  const entries: HarnessFileEntry[] = []
+  const limit = filter ? MAX_MATCHES : MAX_CHILDREN
+  const deadline = Date.now() + 3_000
+  let scanned = 0
+  let truncated = false
+  // Stream even a single wide directory, so opening the tree never loads the whole project.
+  scan: for (const dir of dirs) {
+    if (Date.now() > deadline) {
+      truncated = true
+      break
+    }
+    try {
+      const absolute = join(root, dir)
+      // Check the complete path, including intermediate junctions passed in by the renderer.
+      if (relative(absolute, await realpath(absolute))) throw new Error('Linked directory')
+      const stream = await opendir(absolute, { bufferSize: 128 })
+      for await (const item of stream) {
+        if (++scanned > MAX_ENTRIES || Date.now() > deadline) {
+          truncated = true
+          break scan
+        }
+        const isDirectory = item.isDirectory()
+        if ((!isDirectory && !item.isFile()) || !treeComponent(item.name, isDirectory)) continue
+        const path = dir ? dir + '/' + item.name : item.name
+        if (filter) {
+          if (isDirectory) {
+            if (dirs.length < MAX_DIRS) dirs.push(path)
+            else truncated = true
+            continue
+          }
+          if (!path.toLowerCase().includes(filter)) continue
+        }
+        if (entries.length === limit) {
+          truncated = true
+          break scan
+        }
+        entries.push({ name: item.name, path, isDirectory })
+      }
+    } catch (error) {
+      if (dir === start) throw error
+      // A child may have been removed or become inaccessible during a recursive search.
+      truncated = true
+    }
+  }
+  entries.sort(
+    (a, b) => Number(b.isDirectory) - Number(a.isDirectory) || fileOrder.compare(a.path, b.path)
+  )
+  return { ok: true, entries, truncated }
+}
 
 function pathKey(path: string): string {
   return process.platform === 'win32' ? path.toLowerCase() : path

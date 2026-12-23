@@ -470,6 +470,7 @@ const api: StudioApi = {
   rsiLibrary: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_RSI_LIBRARY, input),
   deleteHarnessSchedule: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_DELETE_SCHEDULE, input),
   openHarnessFile: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_OPEN_FILE, input),
+  listHarnessFiles: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_LIST_FILES, input),
   steerHarnessTurn: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_STEER, input),
   setHarnessSandboxMode: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_SET_SANDBOX_MODE, input),
   notifyHarnessCanvasEvent: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_CANVAS_EVENT, input),

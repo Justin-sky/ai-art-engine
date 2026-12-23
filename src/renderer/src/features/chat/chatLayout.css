@@ -8,18 +8,28 @@
   border-right: 0;
 }
 
-.chat-panel .chat-preview-pane {
+.chat-panel .chat-file-tree {
   flex: none;
   min-width: 0;
+  font-size: 12px;
+}
+
+/* Keep the transcript and draft mounted while a file occupies the center column. */
+.chat-panel .chat-preview-pane.is-viewing ~ * {
+  display: none !important;
+}
+
+.chat-panel .chat-main.browsing-files > :not(.chat-status) {
+  visibility: hidden;
 }
 
 .chat-panel .chat-messages-wrap {
   isolation: isolate;
 }
 
-.chat-panel .chat-preview-pane.column-overlay {
+.chat-panel .chat-file-tree.column-overlay {
   position: absolute;
-  top: 0;
+  top: var(--chat-header-height);
   right: 0;
   bottom: 0;
   height: auto;
