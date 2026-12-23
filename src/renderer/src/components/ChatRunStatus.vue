@@ -138,10 +138,8 @@ const summary = computed(() => {
 }
 .run-label {
   white-space: nowrap;
-  overflow: hidden;
 }
-.run-action,
-.summary {
+.run-label > span:not(.pulse) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -156,22 +154,36 @@ const summary = computed(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: currentColor;
-  animation: breathe 1.4s ease-in-out infinite;
+  background: var(--accent);
+  animation: run-pulse 1.35s ease-out infinite;
 }
-.waiting {
+.pulse.waiting {
   animation: none;
-  color: var(--warning);
+  background: var(--warning);
 }
-@keyframes breathe {
-  50% {
-    opacity: 0.35;
-    transform: scale(0.8);
+@keyframes run-pulse {
+  0% {
+    transform: scale(0.9);
+    box-shadow: 0 0 0 0 var(--accent-45);
+  }
+  35% {
+    transform: scale(1.1);
+  }
+  85%,
+  100% {
+    transform: scale(0.9);
+    box-shadow: 0 0 0 5px transparent;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pulse {
-    animation: none;
+  .pulse:not(.waiting) {
+    animation: run-glow 1.8s ease-in-out infinite;
+    box-shadow: 0 0 0 3px var(--accent-22);
+  }
+  @keyframes run-glow {
+    50% {
+      opacity: 0.52;
+    }
   }
 }
 .rule {
