@@ -45,6 +45,7 @@ export type VideoPollResult = {
   /**
    * 上游资源 id（空间世界：World.id）。空间世界导出端点 `worlds/{id}:export` 只认它，
    * 所以生成阶段就要把它带回来，落进任务记录并透给下游「空间世界导出」节点。
+   * 视频（loopling）：完成时回写任务 id，下载失败后重新打开工程可凭它再取一次。
    */
   resourceId?: string
   /**

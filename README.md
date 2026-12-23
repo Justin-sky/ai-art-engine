@@ -224,7 +224,7 @@
 
 1. **下载安装**：前往 [GitHub Releases](https://github.com/Justin-sky/ai-art-engine/releases) 下载对应系统安装包（Windows `.exe` · macOS Intel/Apple Silicon `.dmg` · Linux `.AppImage`），内置独立运行时，开箱即用。
 2. **⚡ 零 Key 极速体验**：新建工作区进入画布，打开左侧 **◈ AI 对话**，点击 **「⚡ 零 Key 极速体验」** —— 无需配置任何 API Key，即可体验「仙侠装备界面 3D 全息爆炸拆层 → 导出可改字 PSD 与 Unity / Godot 代码」。
-3. **接入任意模型开始创作**：在 **设置 → 模型** 中填入你自己的 API Key（支持 OpenRouter、DeepSeek、OpenAI、Google Gemini / Veo 3.1、火山方舟 Seedream/Seedance、可灵 Kling、MiniMax、通义千问、智谱、Kimi、ElevenLabs、Meshy、Tripo、Rodin、World Labs、NewAPI，以及本机免费的 **ComfyUI / Ollama / vLLM / LM Studio**），直接向 AI 说出你的愿望，或从顶栏 **技能市场** 一键安装行业工作流！
+3. **接入任意模型开始创作**：在 **设置 → 模型** 中填入你自己的 API Key（支持 OpenRouter、DeepSeek、OpenAI、Google Gemini / Veo 3.1、火山方舟 Seedream/Seedance、可灵 Kling、MiniMax、通义千问、智谱、Kimi、ElevenLabs、Meshy、Tripo、Rodin、World Labs、NewAPI、loopling，以及本机免费的 **ComfyUI / Ollama / vLLM / LM Studio**），直接向 AI 说出你的愿望，或从顶栏 **技能市场** 一键安装行业工作流！
 
 ### 🔌 让 Claude Code / Codex / Cursor 通过 MCP 接管创作
 

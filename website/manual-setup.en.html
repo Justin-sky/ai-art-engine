@@ -356,6 +356,13 @@
                   video submitted async then polled.
                 </li>
                 <li>
+                  <strong>loopling</strong>: video (text to video, first / first + last frame, references,
+                  depending on the model); requires an API Key starting with <code>lpl_</code>, fixed Base URL
+                  <code>https://loopling.ai/v1</code>, model catalog from <code>/models</code>. Requests carry
+                  <code>metadata.client</code> = <code>ai-art-engine</code>, which only says they come from this
+                  app.
+                </li>
+                <li>
                   <strong>Meshy</strong>: text-to-3D / image-to-3D (including multi-image to 3D; API Key;
                   default Base URL <code>https://api.meshy.ai</code>).
                 </li>
@@ -566,6 +573,12 @@
                     >https://www.magicrouter.ai/docs/api</a
                   >
                 </li>
+                <li>
+                  loopling API Key (starts with <code>lpl_</code>):
+                  <a href="https://loopling.ai/developers/keys" target="_blank" rel="noopener noreferrer"
+                    >https://loopling.ai/developers/keys</a
+                  >
+                </li>
               </ul>
             </li>
             <li>Enter a display name, Base URL and key (which can be shown or hidden).</li>
@@ -593,7 +606,8 @@
               polling; Zhipu supports GLM text and CogView images; vLLM supports text and video (Wan T2V / I2V);
               Ollama / LM Studio are text only, though multimodal understanding can pass images into text nodes;
               ModelScope supports text and image with async text-to-image jobs; ComfyUI supports image / video /
-              audio and has no text tab; MagicRouter supports text / image / video; Meshy / Tripo / Rodin
+              audio and has no text tab; MagicRouter supports text / image / video; loopling supports video
+              only; Meshy / Tripo / Rodin
               (Hyper3D) / Luma AI / Lux3D only expose a 3D model tab, while World Labs (Marble) only exposes
               a spatial world tab; a custom provider's tabs follow its
               endpoint type &mdash; OpenAI compatible / Gemini give text + image, Anthropic gives text only,

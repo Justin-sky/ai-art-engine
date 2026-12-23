@@ -46,6 +46,8 @@ export const COMFYUI_DEFAULT_BASE_URL = 'http://127.0.0.1:8189'
 export const TELA_DEFAULT_BASE_URL = 'http://127.0.0.1:17890'
 /** MagicRouter（多供应商聚合，OpenAI 兼容；文本 / 图片 / 视频） */
 export const MAGICROUTER_DEFAULT_BASE_URL = 'https://api.magicrouter.ai/v1'
+/** loopling（多厂商视频模型，一个 API Key；仅视频） */
+export const LOOPLING_DEFAULT_BASE_URL = 'https://loopling.ai/v1'
 /** Hyper3D Rodin（3D 模型生成） */
 export const HYPER3D_DEFAULT_BASE_URL = 'https://api.hyper3d.com/api/v2'
 /** Luma Genie（Dream Machine，3D 模型生成） */
@@ -109,6 +111,7 @@ export type ModelProviderKind =
   | 'magicrouter'
   /** NewAPI 中转网关（自建，OpenAI 兼容；按 /api/pricing 端点元数据区分对话与出图） */
   | 'newapi'
+  | 'loopling'
   | 'tripo'
   | 'meshy'
   | 'hyper3d'
@@ -311,6 +314,12 @@ export const MODEL_PROVIDER_KINDS: readonly ModelProviderKindMeta[] = [
     /** 自建网关，默认地址是占位值，必须改成用户自己的站；出图按 /api/pricing 元数据判定 */
     defaultBaseUrl: NEWAPI_DEFAULT_BASE_URL,
     credentialsUrl: 'https://docs.newapi.pro/zh/docs'
+  },
+  {
+    id: 'loopling',
+    label: 'loopling',
+    defaultBaseUrl: LOOPLING_DEFAULT_BASE_URL,
+    credentialsUrl: 'https://loopling.ai/developers/keys'
   },
   {
     id: 'tripo',

@@ -70,6 +70,7 @@ function settingsModalitiesBase(provider: ModelProviderInstance): ModelModality[
   if (provider.providerKind === 'dashscope') return ['text', 'image', 'video', 'audio']
   if (provider.providerKind === 'volcengine-ark') return ['text', 'image', 'video', 'audio']
   if (provider.providerKind === 'magicrouter') return ['text', 'image', 'video']
+  if (provider.providerKind === 'loopling') return ['video']
   if (isModel3dProviderKind(provider.providerKind)) return ['model3d']
   if (isWorldProviderKind(provider.providerKind)) return ['spatialWorld']
   if (provider.providerKind === 'openrouter') {

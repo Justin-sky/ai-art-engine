@@ -115,7 +115,12 @@ vi.mock('../src/main/services/modelProviders', () => ({
         ]
       }
     },
-    pollVideo: async () => ({ status: 'failed', progress: 100, error: 'poll boom' }),
+    pollVideo: async () => ({
+      status: 'completed',
+      progress: 100,
+      downloadUrl: 'https://cdn.example.com/clip.mp4',
+      resourceId: VIDEO_ID
+    }),
     pollModel3d: async () => ({ status: 'failed', progress: 100, error: 'poll boom' }),
     pollSpatialWorldExport: async () => ({ status: 'failed', progress: 100, error: 'poll boom' }),
     downloadVideoToFile: async (_provider: unknown, _url: string, dest: string) => {
@@ -124,6 +129,8 @@ vi.mock('../src/main/services/modelProviders', () => ({
     }
   }
 }))
+
+const VIDEO_ID = 'vgen_0b7c6f1e-2d4a-4e8b-9c3f-5a1d7e2b8c40'
 
 const { videoJobService, shouldRecoverJob } = await import('../src/main/services/videoJobService')
 
@@ -249,6 +256,20 @@ describe('reopening the project tops the artifact back up', () => {
       'Cache/Models/output.spz',
       'Cache/Models/output.png'
     ])
+  })
+
+  it('collects a finished video again when only its download had failed', async () => {
+    const poll = capturePoll()
+    seedJob({ kind: 'video', providerJobId: VIDEO_ID, pollingUrl: '', status: 'running' })
+    videoJobService.resumePending()
+    await poll.run()
+    expect(h.state.jobs.get('job-1')).toMatchObject({ status: 'failed', resourceId: VIDEO_ID })
+
+    h.state.downloadShouldFail = false
+    videoJobService.resumePending()
+    await poll.run()
+    expect(h.state.jobs.get('job-1')!.status).toBe('succeeded')
+    expect(h.state.attached).toHaveLength(1)
   })
 
   it('does not touch a job that never produced an upstream resource', async () => {

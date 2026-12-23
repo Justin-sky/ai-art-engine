@@ -757,6 +757,7 @@ export default {
         tela: 'Get the node MCP API key (Tela Studio → LAN MCP service):',
         magicrouter: 'Get MagicRouter API key (starts with mr-):',
         newapi: 'NewAPI panel → Tokens → add a token, then copy the string starting with sk-:',
+        loopling: 'Get loopling API key (starts with lpl_):',
         tripo: 'Get Tripo API key:',
         hyper3d: 'Get Rodin (Hyper3D) API key:',
         luma: 'Get Luma AI API key:',
@@ -953,6 +954,10 @@ export default {
           'MagicRouter text-to-image / image editing via /images/generations (reference images use the image / images fields); the catalog is fetched from /models/live.',
         video:
           'MagicRouter video (happyhorse / wan2.7): async POST /videos/generations, poll GET /videos/generations/{id}; supports t2v / i2v / r2v / videoedit.'
+      },
+      looplingModalityHint: {
+        video:
+          'loopling video: one API key for video models from several makers; the catalog comes from GET /v1/models. Text to video, first / first + last frame and references, depending on the model. Async POST /v1/video/generations, then polling; local images are uploaded to /v1/files first.'
       },
       typesafeModalityHint: {
         decisions:
