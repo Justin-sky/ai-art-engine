@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import JSZip from 'jszip'
 import {
   cpSync,
   existsSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
@@ -44,6 +46,11 @@ vi.mock('../src/main/services/projectService', () => ({
     getRoot: () => projectRoot
   }
 }))
+
+const saveBinaryFile = vi.hoisted(() => vi.fn())
+vi.mock('../src/main/services/dialogService', () => ({ dialogService: { saveBinaryFile } }))
+
+const { manageGameVersions } = await import('../src/main/services/gameVersionService')
 
 let projectRoot = ''
 
@@ -125,6 +132,7 @@ describe('可玩 HTML 作业：契约（纯函数）', () => {
   })
 
   it('从工程路径取 jobId，并归一化模式', () => {
+    expect(gamePlayJobIdOf('Games/job-9/project')).toBe('job-9')
     expect(gamePlayJobIdOf('Cache/GamePlayJobs/job-9/project')).toBe('job-9')
     expect(gamePlayJobIdOf('Cache/GamePlayJobs/../x/project')).toBeNull()
     expect(normalizeGamePlayJobMode('3d')).toBe('3d')
@@ -170,6 +178,7 @@ describe('可玩 HTML 作业：契约（纯函数）', () => {
       }
     ]
     expect(findGamePlayAssetByProject(assets, 'Cache/GamePlayJobs/j1/project')?.id).toBe('a2')
+    expect(findGamePlayAssetByProject(assets, 'Games/j1/project')?.id).toBe('a2')
     expect(findGamePlayAssetByProject(assets, 'Cache/GamePlayJobs/j2/project')).toBeUndefined()
     expect(findGamePlayAssetByProject(assets, '')).toBeUndefined()
     expect(findGamePlayAssetByProject([], 'Cache/GamePlayJobs/j1/project')).toBeUndefined()
@@ -208,7 +217,7 @@ describe('可玩 HTML 作业：服务', () => {
 
   it('prepare 落脚手架并返回工程路径与文件清单', () => {
     const prepared = prepareGamePlayProject({ mode: '3d', title: '低多边形太空站' })
-    expect(prepared.projectRelativeDir).toBe(`Cache/GamePlayJobs/${prepared.jobId}/project`)
+    expect(prepared.projectRelativeDir).toBe(`Games/${prepared.jobId}/project`)
     expect(existsSync(join(prepared.projectAbs, 'build.mjs'))).toBe(true)
     expect(existsSync(join(prepared.projectAbs, 'src', 'core', 'rng.js'))).toBe(true)
     expect(existsSync(join(prepared.projectAbs, 'src', 'assets', 'geometry', 'crystal.js'))).toBe(
@@ -226,6 +235,121 @@ describe('可玩 HTML 作业：服务', () => {
       false
     )
     expect(existsSync(join(prepared.projectAbs, 'src', 'assets', 'texture', 'panel.js'))).toBe(true)
+  })
+
+  it('stores design, scene, media and code changes; restores with a rescue checkpoint and playable history', async () => {
+    const { projectAbs, projectRelativeDir, jobId } = prepareGamePlayProject({ mode: '2d' })
+    const input = { workspace: projectRoot, projectRelativeDir }
+    const save = (name: string, value: string | Buffer) =>
+      writeFileSync(join(projectAbs, name), value)
+    save('src/main.js', 'same\nv1\nend')
+    save('GAME_DESIGN.md', 'design')
+    save('game-studio.json', '{"goals":[]}')
+    save('src/image.png', Buffer.from([0, 123, 42]))
+    save('.env', 'private')
+    startGamePlayBuild(input)
+    await finishBuild(projectRelativeDir, 'first-build')
+    const first = await manageGameVersions({ ...input, action: 'list' })
+    const versionId = first.versions[0].id
+    expect(first.currentId).toBe(versionId)
+    expect(first.versions[0].status).toBe('passed')
+    expect(readFileSync(join(projectRoot, first.versions[0].entry!), 'utf8')).toBe('first-build')
+    save('src/main.js', 'same\nv2\nend')
+    save('src/image.png', Buffer.from([0, 42]))
+    save('src/boss.js', 'boss')
+    save('game-studio.json', '{"goals":["boss"]}')
+    rmSync(join(projectAbs, 'GAME_DESIGN.md'))
+    startGamePlayBuild(input)
+    await finishBuild(projectRelativeDir, 'second-build')
+    const second = await manageGameVersions({ ...input, action: 'diff', versionId })
+    expect(second.currentId).not.toBe(first.currentId)
+    expect(second.changes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'src/main.js',
+          kind: 'modified',
+          diff: expect.stringContaining('-v1\n+v2')
+        }),
+        expect.objectContaining({ path: 'src/boss.js', kind: 'added' }),
+        expect.objectContaining({ path: 'GAME_DESIGN.md', kind: 'deleted' }),
+        expect.objectContaining({ path: 'game-studio.json', kind: 'modified' }),
+        expect.objectContaining({ path: 'src/image.png', beforeBytes: 3, afterBytes: 2 })
+      ])
+    )
+    expect(second.changes?.find((c) => c.path === 'src/image.png')?.diff).toBeUndefined()
+    save('src/new.js', 'unsaved')
+    const restored = await manageGameVersions({ ...input, action: 'restore', versionId })
+    expect(restored.currentId).toBe(first.currentId)
+    expect(restored.versions[0].status).toBe('checkpoint')
+    expect(readFileSync(join(projectAbs, 'src/main.js'), 'utf8')).toBe('same\nv1\nend')
+    expect(readFileSync(join(projectAbs, 'GAME_DESIGN.md'), 'utf8')).toBe('design')
+    expect(readFileSync(join(projectAbs, 'dist/single.html'), 'utf8')).toBe('first-build')
+    expect(existsSync(join(projectAbs, 'src/new.js'))).toBe(false)
+    expect(getGamePlayJob(jobId)?.status).toBe('done')
+    saveBinaryFile.mockResolvedValueOnce('export.zip')
+    expect((await manageGameVersions({ ...input, action: 'export' })).exported).toBe(true)
+    const zip = await JSZip.loadAsync(saveBinaryFile.mock.calls[0][0].data)
+    expect(await zip.file('play/index.html')?.async('string')).toBe('first-build')
+    expect(await zip.file('project/src/main.js')?.async('string')).toBe('same\nv1\nend')
+    expect(zip.file('project/.env')).toBeNull()
+    expect(zip.file('project/src/new.js')).toBeNull()
+    const diff = await manageGameVersions({
+      ...input,
+      action: 'diff',
+      versionId,
+      compareTo: second.currentId
+    })
+    expect(diff.changes).toEqual(second.changes)
+    await manageGameVersions({ ...input, action: 'restore', versionId: restored.versions[0].id })
+    expect(readFileSync(join(projectAbs, 'src/new.js'), 'utf8')).toBe('unsaved')
+    expect(readFileSync(join(projectAbs, 'dist/single.html'), 'utf8')).toBe('first-build')
+    expect(readFileSync(join(projectAbs, '.env'), 'utf8')).toBe('private')
+  })
+
+  it('rejects an edit mid-build, persists the report and keeps the last playable after restart', async () => {
+    const { projectAbs, projectRelativeDir, jobId } = prepareGamePlayProject({})
+    const input = { projectRelativeDir, workspace: projectRoot }
+    startGamePlayBuild(input)
+    await finishBuild(projectRelativeDir, 'valid')
+    const { currentId } = await manageGameVersions({ ...input, action: 'list' })
+    startGamePlayBuild(input)
+    await expect(
+      manageGameVersions({ ...input, action: 'restore', versionId: currentId })
+    ).rejects.toThrow('BUILDING')
+    writeFileSync(join(projectAbs, 'src/main.js'), 'edits after compile')
+    await finishBuild(projectRelativeDir, 'stale')
+    resetGamePlayJobsForTest()
+    expect(getGamePlayJob(jobId)?.error).toContain('SOURCE_CHANGED')
+    expect(listGamePlayJobs()[0].status).toBe('error')
+    const history = await manageGameVersions({ ...input, action: 'list' })
+    expect(history.currentId).toBe(currentId)
+    expect(history.versions.map((v) => v.status)).toEqual(['failed', 'passed'])
+    expect(history.versions[0].entry).toBeUndefined()
+    expect(readFileSync(join(projectAbs, 'dist/single.html'), 'utf8')).toBe('valid')
+    expect(readFileSync(join(projectAbs, 'src/main.js'), 'utf8')).toBe('edits after compile')
+  })
+
+  it('rejects cross-workspace, traversal and linked files before making any changes', async () => {
+    const { projectAbs, projectRelativeDir } = prepareGamePlayProject({})
+    const input = { workspace: projectRoot, projectRelativeDir, action: 'checkpoint' as const }
+    const { versions } = await manageGameVersions(input)
+    const id = versions[0].id
+    await expect(manageGameVersions({ ...input, workspace: dirname(projectRoot) })).rejects.toThrow(
+      'BAD_PROJECT'
+    )
+    await expect(
+      manageGameVersions({ ...input, action: 'restore', versionId: '../invalid' })
+    ).rejects.toThrow()
+    const path = join(dirname(projectAbs), 'versions', id, 'manifest.json')
+    const manifest = JSON.parse(readFileSync(path, 'utf8'))
+    manifest.sources[0].path = '../outside'
+    writeFileSync(path, JSON.stringify(manifest))
+    await expect(
+      manageGameVersions({ ...input, action: 'restore', versionId: id })
+    ).rejects.toThrow('BAD_PROJECT')
+    expect(existsSync(join(dirname(projectAbs), 'outside'))).toBe(false)
+    symlinkSync(projectRoot, join(projectAbs, 'src', 'linked'), 'junction')
+    await expect(manageGameVersions(input)).rejects.toThrow('BAD_PROJECT')
   })
 
   it('build 走 building → done，并带上产物路径与体积', async () => {
@@ -395,7 +519,7 @@ describe('可玩 HTML 作业：服务', () => {
     expect(job?.buildHtmlRelativePath).toBeUndefined()
     expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }))
     expect(readFileSync(published, 'utf8')).toBe('last good game')
-    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project'])
+    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project', 'versions'])
 
     const retry = startGamePlayBuild({ projectRelativeDir })
     expect(retry.smoke).toBeUndefined()
@@ -415,7 +539,7 @@ describe('可玩 HTML 作业：服务', () => {
     expect(success?.smoke?.status).toBe('warn')
     expect(success?.smoke?.htmlRelativePath).toBe(`${projectRelativeDir}/dist/single.html`)
     expect(readFileSync(published, 'utf8')).toBe('fixed game')
-    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project'])
+    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project', 'versions'])
   })
 
   it('构建脚本清空 dist 并报错仍能恢复原成品', async () => {
@@ -428,7 +552,7 @@ describe('可玩 HTML 作业：服务', () => {
     await settle()
     expect(getGamePlayJob(jobId)?.status).toBe('error')
     expect(readFileSync(join(projectAbs, 'dist', 'single.html'), 'utf8')).toBe('v1')
-    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project'])
+    expect(readdirSync(dirname(projectAbs)).sort()).toEqual(['mode.json', 'project', 'versions'])
   })
 
   it.each(['build', 'smoke'])('切换工程时 %s 不会把产物或同名记录带到新工程', async (stage) => {

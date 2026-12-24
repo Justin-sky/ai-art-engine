@@ -14,7 +14,7 @@ AI Art Engine（`v9.0.0`）采用类似 Unity Editor 的 **「微内核（Editor
 | **Preload（类型化桥）**  | `src/preload/index.ts`                                    | Renderer 与 Main 之间唯一的 `contextIsolation` 安全受控桥接（`window.studio`），契约统一声明于 `src/shared/ipc.ts`。                                                                                                |
 | **Renderer（工作台）**   | `src/renderer/src/`                                       | Editor Kernel、Dockview 多窗工作台、强类型节点图画布、10+ 全屏 Dive 专业子工作台、Three.js 3D 导演台、AI 对话面板（`ChatPanel.vue`）与技能市场界面。                                                                |
 | **Shared（纯逻辑契约）** | `src/shared/`                                             | 零宿主耦合的领域模型、节点图拓扑与执行器、参数自省与 `SmartPatch`、Machinations v2 仿真与逆向求解器、漫剧 21 题材引擎、UI 16 类控件规范、PNG 隐写与剪映草稿编译器。                                                 |
-| **隔离工作子进程**       | `src/main/yolo/yoloWorker.ts` · 受控隐藏窗口 / 静默子进程 | ① ONNX Runtime 本地视觉推理运行在独立 `utilityProcess` 中（崩溃可自愈，不阻塞主事件循环）；② 网页图文提取与可玩 HTML5 冒烟门禁运行在受控隐藏窗口中，工作区 `bash` 工具强制 `windowsHide: true` 与进程树级超时清理。 |
+| **隔离工作子进程**       | `src/main/yolo/yoloWorker.ts` · 受控隐藏窗口 / 静默子进程 | ONNX Runtime 本地视觉推理运行在独立 `utilityProcess` 中（崩溃可自愈，不阻塞主事件循环）。网页图文提取与可玩 HTML5 冒烟门禁使用受控隐藏窗口。AI 对话中的 `bash` 启用 `windowsHide: true`，不限时，取消时清理进程树。 |
 
 ### 1.2 多工程工作区（Multi-Project Workspaces）与原子持久化
 

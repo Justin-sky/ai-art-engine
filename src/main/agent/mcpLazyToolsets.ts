@@ -167,6 +167,8 @@ export const BUILTIN_LAZY_TOOLSETS: ReadonlyArray<ToolsetCatalogEntry> = [
       'gameplay_prepare_project',
       'gameplay_build',
       'gameplay_job_status',
+      'gameplay_inspect',
+      'gameplay_candidate',
       'game_tile_pbr_process',
       'game_audio_variants',
       'game_bundle_export',

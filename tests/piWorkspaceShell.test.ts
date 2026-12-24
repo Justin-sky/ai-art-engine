@@ -3,7 +3,7 @@ import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPiWorkspaceTools } from '../src/main/agent/piWorkspaceTools'
 
-async function runShell(command: string, timeoutMs?: number) {
+async function runShell(command: string, legacyArgs: { timeoutMs?: number } = {}) {
   const commands: string[] = []
   const tools = createPiWorkspaceTools({
     getWorkspaceRoot: () => process.cwd(),
@@ -13,7 +13,7 @@ async function runShell(command: string, timeoutMs?: number) {
     }
   })
   const bash = tools.find((tool) => tool.name === 'bash')!
-  const result = await bash.execute('test-shell', { command, timeoutMs })
+  const result = await bash.execute('test-shell', { command, ...legacyArgs })
   const output = result.content.find((block) => block.type === 'text')?.text ?? ''
   return { ...result, output, commands }
 }
@@ -49,19 +49,34 @@ it('reports a silent running command before completion and stops on cancellation
   const sleep = process.platform === 'win32' ? 'Start-Sleep -Seconds 10' : 'sleep 10'
   const command = `echo before; ${sleep}; echo unreachable`
   const shell = tools.find((tool) => tool.name === 'bash')!
-  const result = await shell.execute('abort', { command, timeoutMs: 4500 }, controller.signal)
+  const result = await shell.execute('abort', { command }, controller.signal)
   expect(result.details).toMatchObject({ exitCode: 130, timedOut: false })
   expect(commands).toEqual(['echo before', sleep])
 }, 8000)
 
-it('实际执行时仍遵守显式指定的短超时', async () => {
-  const result = await runShell(
-    process.platform === 'win32' ? 'Start-Sleep -Seconds 10' : 'sleep 10',
-    1000
-  )
-  expect(result.details).toMatchObject({ exitCode: 124, timedOut: true })
-  expect(result.isError).toBe(true)
+it('does not advertise a command timeout to the model', () => {
+  const tools = createPiWorkspaceTools({ getWorkspaceRoot: () => process.cwd() })
+  const shell = tools.find((tool) => tool.name === 'bash')!
+  expect(shell.parameters).not.toHaveProperty('properties.timeoutMs')
 })
+
+it.each([{}, { timeoutMs: 1000 }])(
+  'waits for the process to exit past the former ten-minute limit with args %j',
+  async (args) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const running = runShell('echo completed', args)
+      // Advance time before the real child process can deliver its exit event.
+      vi.advanceTimersByTime(600_001)
+      const result = await running
+      expect(result.output).toBe('completed')
+      expect(result.details).toMatchObject({ exitCode: 0, timedOut: false })
+      expect(result.isError).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+)
 
 it.runIf(process.platform === 'win32')('末尾悬空的连接符报语法错误，不执行前半段', async () => {
   const result = await runShell("Write-Output 'SHOULD_NOT_RUN' &&")

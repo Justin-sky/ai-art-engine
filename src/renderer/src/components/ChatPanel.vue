@@ -68,6 +68,8 @@ import { useWorkspaceFullscreen } from '../composables/useWorkspaceFullscreen'
 import { useChatColumns } from '../features/chat/chatColumns'
 import { fileKey, type ChatPreviewFile } from '../features/chat/previewTabs'
 import { gameEntryPath } from '../features/chat/gameWorkspace'
+import { gameTask } from '@shared/gameStudio'
+import { gameDevelopmentIntent, type GameBinding } from '@shared/gameAgent'
 import {
   extractProjectFolderName,
   formatChatSessionRelativeAge,
@@ -114,11 +116,6 @@ import {
   selectRoundOutputs
 } from '@shared/outputScan'
 import {
-  CHAT_SHOWCASE_STARTERS,
-  buildZeroKeyLiveDemoGraph,
-  type ChatShowcaseStarter
-} from '@shared/chatShowcaseStarters'
-import {
   appendRunDelta,
   beginRun,
   chatRows,
@@ -127,14 +124,12 @@ import {
   setRunAnswer
 } from '../features/chat/runActivity'
 import { resolveChatNextActions, type ChatNextActionPill } from '@shared/chatNextActions'
-import { buildCanvasStarterGraph } from '@shared/graph'
 import { isModelFilePath } from '@shared/import'
 import { resolvePreviewMediaPath } from '@shared/media/thumbnailPath'
 import { ensureModelPreviewUrl } from '../features/media/ensureModelPreviewUrl'
 import { openGamePlaySandboxDialog } from '../features/media/gamePlaySandboxDialog'
 import { readGraphRunText } from '../features/graph/readGraphRunText'
 import { gameHtmlBrowserIssue } from '@shared/gamePlay'
-import { useDraftSave } from '../composables/useDraftSave'
 import ChatAssetPreview from './ChatAssetPreview.vue'
 import ChatColumnDivider from './ChatColumnDivider.vue'
 import ChatPreviewPane from './ChatPreviewPane.vue'
@@ -226,8 +221,6 @@ function onComposerResizePointerUp(event: PointerEvent): void {
 
 const { t, locale } = useStudioI18n()
 const isEnChat = computed(() => /^en/i.test(locale.value))
-const { createDraftAndOpen } = useDraftSave()
-const showcaseStarters = CHAT_SHOWCASE_STARTERS
 
 /** 历史会话与 Codex 风格多项目树：多项目/多会话持久化 + 顶栏 Projects 树与工具栏切换 */
 const {
@@ -319,7 +312,7 @@ const localTimezoneLabel = computed(() => {
 let automationTimer: number | null = null
 
 /** 中间始终显示对话，文件预览和工程目录共用右侧栏。 */
-const { isChatFullscreen, exitChatFullscreen } = useWorkspaceFullscreen()
+const { isChatExpanded, showWorkspace } = useWorkspaceFullscreen()
 const previewPane = ref<InstanceType<typeof ChatPreviewPane>>()
 const projectsFilterOpen = ref(false)
 const projectsFilterQuery = ref('')
@@ -2830,7 +2823,7 @@ const previewScope = computed(() =>
   JSON.stringify([project.sessionEpoch, activeChatScope.value, activeId.value, fileWorkspace.value])
 )
 const { panelRef, columns, previewOpen, resizeColumn, saveColumns, resetColumn } = useChatColumns(
-  isChatFullscreen,
+  isChatExpanded,
   () => !!fileWorkspace.value,
   () => !!previewPane.value?.hasTabs,
   () => !!previewPane.value?.gameActive
@@ -2860,10 +2853,15 @@ function appendGameDraft(text: string): void {
   window.getSelection()?.collapse(input, input.childNodes.length)
   insertPlainText((draft.value.trim() ? '\n' : '') + text)
 }
-function editGameAsset(id: string): void {
-  if (!workspaceStore.canOpenEditorForAssetId(id)) return
-  workspaceStore.openEditorForAssetId(id)
-  if (isChatFullscreen.value) exitChatFullscreen()
+function sendGameGoal(text: string): void {
+  const canSend =
+    !draft.value.trim() &&
+    !running.value &&
+    !preparingTask &&
+    !hasAgentAttachments() &&
+    mode.value === 'craft'
+  appendGameDraft(text)
+  if (canSend && draft.value.trim() === text.trim()) void onSend()
 }
 const previewToggleLabel = computed(() => {
   if (previewPane.value?.hasTabs)
@@ -3702,7 +3700,7 @@ async function onOpenPresentFile(
         ['canvas', 'screenplay', 'world', 'beat', 'director'].includes(matchedAsset.type)))
   ) {
     workspaceStore.openEditorForAssetId(matchedAsset.id)
-    if (inWorkbench && isChatFullscreen.value) exitChatFullscreen()
+    if (inWorkbench && isChatExpanded.value) showWorkspace()
     return
   }
 
@@ -3735,7 +3733,7 @@ async function onOpenPresentFile(
     sizeBytes: res.sizeBytes,
     caption
   })
-  if (inWorkbench && isChatFullscreen.value) exitChatFullscreen()
+  if (inWorkbench && isChatExpanded.value) showWorkspace()
 }
 
 /** 导出指定会话或当前会话为 dsh .zip 归档包 */
@@ -5381,15 +5379,44 @@ async function runTask(
   resolvingCanvasContextSessionId = targetSessionId
   const canvasContext = options.resume || team || rt.rsi ? undefined : buildActiveCanvasContext()
   resolvingCanvasContextSessionId = ''
-  if (
-    gameSelection &&
-    gameSelection.workspace === effectiveWorkspace &&
-    !taskForHarness.includes(gameSelection.data)
-  ) {
-    taskForHarness += '\n\n' + t('studio.chat.gameWorkspace.context', { data: gameSelection.data })
+  let gameDevelopment: GameBinding | undefined
+  if (gameSelection && gameSelection.workspace === effectiveWorkspace) {
+    const selected = JSON.parse(gameSelection.data)
+    if (
+      effectiveMode === 'craft' &&
+      selected.projectRelativeDir &&
+      text.length <= 32000 &&
+      (executionInput.rsi ? executionInput.rsi.allowEdits : !team || team.allowEdits) &&
+      gameDevelopmentIntent(text, !!selected.feedbackId)
+    ) {
+      gameDevelopment = {
+        projectRelativeDir: selected.projectRelativeDir,
+        objective: text,
+        feedbackId: selected.feedbackId,
+        candidateId: selected.candidateId
+      }
+    }
+    taskForHarness = gameTask(
+      taskForHarness,
+      gameSelection.data,
+      t('studio.chat.gameWorkspace.context', { data: gameSelection.data })
+    )
   }
   let result: { started: boolean; message?: string }
   try {
+    if (
+      gameSelection &&
+      gameSelection.workspace === effectiveWorkspace &&
+      previewPane.value?.gameContext?.workspace === gameSelection.workspace &&
+      JSON.parse(previewPane.value.gameContext.data).directory ===
+        JSON.parse(gameSelection.data).directory
+    ) {
+      await previewPane.value.beforeGameTask(!!gameDevelopment)
+      if (rt.clientAbortSeq !== myAbortSeq) {
+        endSessionCanvasEffects(targetSessionId, 'aborted')
+        return
+      }
+    }
     result = await window.studio.runHarnessTask({
       task: taskForHarness,
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
@@ -5402,6 +5429,7 @@ async function runTask(
           }
         : {}),
       ...executionInput,
+      ...(gameDevelopment ? { gameDevelopment } : {}),
       ...(options.resume
         ? { persistentResume: options.resume.reason, persistentGoalId: options.resume.id }
         : {}),
@@ -5412,6 +5440,9 @@ async function runTask(
       sandboxMode: team ? 'workspace-write' : effectiveSandboxMode,
       ...(canvasContext ? { canvasContext } : {})
     })
+    if (result.started && gameDevelopment?.feedbackId && isForeground()) {
+      previewPane.value?.consumeFeedback(gameDevelopment.feedbackId)
+    }
   } catch (err) {
     if (rt.clientAbortSeq !== myAbortSeq) {
       endSessionCanvasEffects(targetSessionId, 'aborted')
@@ -5526,43 +5557,6 @@ async function onSend(): Promise<void> {
   referenced.value = []
   resetEditor()
   // 当前会话正在执行：转入当前会话自己的发送队列；其它会话正在跑时互不影响，直接并行启动
-  if (running.value || preparingTask) {
-    enqueueSend(task)
-    return
-  }
-  await runTask(task)
-}
-
-/**
- * 首屏「免 Key 秒开样板间」：立即打开预置 6 层仙侠装备 UI 与图层分离状态的交互画布，
- * 无需配置任何 API Key 即可双击进入图层分离工作台体验 3D 全息爆炸视图与 PSD/引擎导出。
- */
-function onLaunchZeroKeyDemo(): void {
-  const demoName = isEnChat.value
-    ? 'Xianxia UI · 6-Layer 3D Showcase'
-    : '仙侠装备界面UI · 6层3D样板间'
-  createDraftAndOpen('canvas', {
-    name: demoName,
-    genParams: {
-      canvasKind: 'free',
-      graphJson: buildZeroKeyLiveDemoGraph(locale.value)
-    }
-  })
-}
-
-async function onClickShowcaseStarter(card: ChatShowcaseStarter): Promise<void> {
-  if (!(mode.value === 'craft' && execution.value === 'rsi') && !buildActiveWorkspaceContext()) {
-    createDraftAndOpen('canvas', {
-      name: isEnChat.value ? card.titleEn : card.titleZh,
-      genParams: {
-        canvasKind: 'free',
-        graphJson: buildCanvasStarterGraph()
-      }
-    })
-    await nextTick()
-  }
-  const promptText = isEnChat.value ? card.promptEn : card.promptZh
-  const task = buildTask(promptText)
   if (running.value || preparingTask) {
     enqueueSend(task)
     return
@@ -6026,8 +6020,8 @@ onBeforeUnmount(() => {
     class="chat-panel sidebar-open"
     :class="{
       'asset-drag-over': assetDragOver,
-      'is-compact': !isChatFullscreen,
-      'is-fullscreen': isChatFullscreen
+      'is-compact': !isChatExpanded,
+      'is-fullscreen': isChatExpanded
     }"
     @dragenter="onChatDragEnter"
     @dragover="onChatDragOver"
@@ -6675,7 +6669,7 @@ onBeforeUnmount(() => {
           class="chat-game-toggle"
           :title="t('studio.chat.gameWorkspace.title')"
           :aria-label="t('studio.chat.gameWorkspace.title')"
-          :aria-pressed="previewOpen && !!previewPane?.gameActive"
+          :aria-pressed="!!previewPane?.gameContext || (previewOpen && !!previewPane?.gameActive)"
           @click="openGameWorkspace()"
         >
           <svg
@@ -7149,72 +7143,10 @@ onBeforeUnmount(() => {
           @scroll="onChatScroll"
         >
           <div v-if="!messages.length" class="chat-empty">
-            <div class="chat-empty-hero">
-              <div class="chat-empty-title">{{ agents ? agentLabel : t('studio.chat.empty') }}</div>
-              <div v-if="agents" class="chat-empty-hint">{{ agentHint }}</div>
-              <div v-if="statusWarn && status?.message" class="chat-empty-hint">
-                {{ status.message }}
-              </div>
-              <div v-if="!agents" class="zero-key-demo-banner">
-                <div class="zero-key-demo-info">
-                  <span class="zero-key-demo-badge">⚡ ZERO-KEY LIVE DEMO</span>
-                  <strong class="zero-key-demo-title">
-                    {{
-                      isEnChat
-                        ? 'Instant 6-Layer Xianxia UI + 3D Exploded PSD Workbench'
-                        : '免配 Key 秒开：仙侠装备 UI · 6 层 3D 爆炸拆解样板间'
-                    }}
-                  </strong>
-                  <span class="zero-key-demo-desc">
-                    {{
-                      isEnChat
-                        ? 'Pre-loaded with 6 transparent UI layers & auto-grouped folders. Test 3D exploded view, PSD export, and HTML5/Godot/Unity exporters in 1 click.'
-                        : '内置 6 张高清矢量透明图层与游戏 UI 自动分组，一键体验「🧊 3D 全息层叠爆炸视图」、导出真实 PSD 与可点击 HTML5/Godot/Unity 预制体。'
-                    }}
-                  </span>
-                </div>
-                <button type="button" class="zero-key-demo-btn" @click="onLaunchZeroKeyDemo">
-                  {{ isEnChat ? '🚀 Open Live Demo' : '🚀 秒开样板间' }}
-                </button>
-              </div>
-            </div>
-
-            <div v-if="!agents" class="showcase-starter-section">
-              <div class="showcase-starter-header">
-                <span>{{
-                  isEnChat
-                    ? '✨ 1-Click Blockbuster Workflows'
-                    : '✨ 一句话爆款创作配方（点击即在当前画布搭图运行）'
-                }}</span>
-              </div>
-              <div class="showcase-starter-grid">
-                <button
-                  v-for="card in showcaseStarters"
-                  :key="card.id"
-                  type="button"
-                  class="showcase-starter-card"
-                  @click="onClickShowcaseStarter(card)"
-                >
-                  <div class="showcase-card-top">
-                    <span class="showcase-card-icon" :style="{ background: card.accent }">
-                      {{ card.icon }}
-                    </span>
-                    <span class="showcase-card-badge">
-                      {{ isEnChat ? card.badgeEn : card.badgeZh }}
-                    </span>
-                  </div>
-                  <div class="showcase-card-title">
-                    {{ isEnChat ? card.titleEn : card.titleZh }}
-                  </div>
-                  <div class="showcase-card-desc">
-                    {{ isEnChat ? card.descEn : card.descZh }}
-                  </div>
-                  <div class="showcase-card-foot">
-                    <code class="showcase-card-pipeline">{{ card.pipelineTag }}</code>
-                    <span class="showcase-card-go">▶</span>
-                  </div>
-                </button>
-              </div>
+            <div class="chat-empty-title">{{ agents ? agentLabel : t('studio.chat.empty') }}</div>
+            <div v-if="agents" class="chat-empty-hint">{{ agentHint }}</div>
+            <div v-if="statusWarn && status?.message" class="chat-empty-hint">
+              {{ status.message }}
             </div>
           </div>
           <template v-for="{ msg, i } in visibleRows" :key="`${activeId}:${i}:${msg.kind}`">
@@ -8691,9 +8623,10 @@ onBeforeUnmount(() => {
       :workspace="fileWorkspace"
       :workspace-name="workspaceLabel"
       :session-id="activeId"
+      :agents="agents"
       :class="{ 'column-overlay': columns.preview.overlay }"
       @prompt="appendGameDraft"
-      @edit-asset="editGameAsset"
+      @develop="sendGameGoal"
       @open="openPreviewInWorkbench"
       @reveal="onOpenPresentFile($event.path, true)"
       @close="previewOpen = false"
@@ -10108,6 +10041,10 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.7;
   color: var(--text-muted);
+}
+
+.chat-empty-title {
+  font-size: 13px;
 }
 
 /* 环境未就绪时的具体原因（Node / dsh 运行体 / MCP / 模型），避免只看到顶部一行被截断的提示 */
@@ -12872,197 +12809,6 @@ onBeforeUnmount(() => {
 
 .md-body .md-pre code {
   font-family: inherit;
-}
-
-.chat-empty-hero {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 100%;
-  margin-bottom: 12px;
-}
-
-.chat-empty-title {
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.zero-key-demo-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, #f59e0b 16%, var(--bg-elevated)),
-    color-mix(in srgb, #6366f1 16%, var(--bg-panel))
-  );
-  border: 1px solid color-mix(in srgb, #f59e0b 45%, var(--border));
-  text-align: left;
-}
-
-.zero-key-demo-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 160px;
-  flex: 1 1 180px;
-}
-
-.zero-key-demo-badge {
-  align-self: flex-start;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-  background: linear-gradient(135deg, #f59e0b, #ef4444);
-  color: #fff;
-}
-
-.zero-key-demo-title {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.zero-key-demo-desc {
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.4;
-}
-
-.zero-key-demo-btn {
-  flex-shrink: 0;
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(251, 191, 36, 0.55);
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.zero-key-demo-btn:hover {
-  filter: brightness(1.08);
-}
-
-.showcase-starter-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-}
-
-.showcase-starter-header {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--text-muted);
-}
-
-.showcase-starter-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
-  gap: 8px;
-  width: 100%;
-}
-
-.showcase-starter-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  gap: 6px;
-  padding: 10px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    transform 0.16s ease;
-}
-
-.showcase-starter-card:hover {
-  border-color: var(--accent);
-  transform: translateY(-1px);
-}
-
-.showcase-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 6px;
-}
-
-.showcase-card-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.showcase-card-badge {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-}
-
-.showcase-card-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.3;
-}
-
-.showcase-card-desc {
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.35;
-}
-
-.showcase-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  margin-top: auto;
-  padding-top: 4px;
-}
-
-.showcase-card-pipeline {
-  font-size: 10px;
-  color: var(--text-muted);
-  font-family: var(--mono);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.showcase-card-go {
-  font-size: 10px;
-  color: var(--accent);
 }
 
 .asset-next-pills {

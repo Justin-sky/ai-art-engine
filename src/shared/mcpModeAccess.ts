@@ -111,6 +111,8 @@ const GENERATE_TOOLS = new Set([
   'decide',
   'transcribe_audio',
   'gameplay_build',
+  'gameplay_candidate',
+  'gameplay_inspect',
   // 教学成片合成：内含 TTS + ffmpeg 导出，产物不可逆
   'tutorial_compose',
   // 语义时间线：分析 / 构建会触达模型或 ffmpeg 长任务

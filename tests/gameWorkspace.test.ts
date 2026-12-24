@@ -1,16 +1,18 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, dirname, parse } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildGameWorkspace,
   createGameWorkspace,
+  gameStudio,
   exportGameWorkspaceHtml,
   gameWorkspaceJob,
   inspectGameWorkspace,
   readGameWorkspaceHtml
 } from '../src/main/services/gameWorkspaceService'
 import { writeNodeGamePlayScaffold } from '../src/main/services/gamePlayScaffold'
+import { initialGamePlan } from '../src/renderer/src/features/chat/useGameProduction'
 
 const mock = vi.hoisted(() => ({
   current: '',
@@ -33,7 +35,7 @@ vi.mock('../src/main/services/mcpServerService', () => ({ startTrackedGamePlayBu
 
 let temp: string
 let workspace: string
-const projectRelativeDir = 'Cache/GamePlayJobs/example/project'
+const projectRelativeDir = 'Games/example/project'
 function write(path: string, body = 'data') {
   const abs = join(workspace, path)
   mkdirSync(dirname(abs), { recursive: true })
@@ -98,8 +100,9 @@ describe('chat game workspace inspection', () => {
     const page = projectRelativeDir + '/dist/single.html'
     write(page)
     write(projectRelativeDir + '/dist/index.html')
-    write('Cache/GamePlayJobs/example/mode.json', '{"title":"Galaxy"}')
-    write('Cache/GamePlayJobs/example/.check-temp.html')
+    write('Games/example/mode.json', '{"title":"Galaxy"}')
+    write('Games/example/.check-temp.html')
+    write('Games/example/versions/previous/single.html')
     write('Assets/GamePlayable/city.html')
     write('.aiartengine/graph-outputs/demo/play.html')
     write('other.HTML')
@@ -124,6 +127,37 @@ describe('chat game workspace inspection', () => {
     const detached = await inspectGameWorkspace(workspace)
     expect(detached.projects.every((p) => !p.buildable)).toBe(true)
     expect(detached.isStudio).toBe(false)
+  })
+
+  it('migrates a managed legacy game once, without touching the original or reverting an edit', async () => {
+    const legacy = 'Cache/GamePlayJobs/example/project'
+    writeNodeGamePlayScaffold(join(workspace, legacy), '2d')
+    write('Cache/GamePlayJobs/example/mode.json', '{"title":"Original","mode":"2d"}')
+    write(legacy + '/src/main.js', 'legacy')
+    write(legacy + '/dist/single.html', 'known game')
+    write(legacy + '/package-lock.json', '{}')
+    write(legacy + '/node_modules/test.js', 'ignore')
+    const detached = await inspectGameWorkspace(workspace)
+    expect(detached.projects.find((p) => p.path === legacy)).toMatchObject({ buildable: false })
+    mock.current = workspace
+    const info = await inspectGameWorkspace(workspace)
+    expect(info.projects.find((p) => p.path === projectRelativeDir)).toMatchObject({
+      buildable: true,
+      title: 'Original',
+      entry: projectRelativeDir + '/dist/single.html'
+    })
+    expect(readFileSync(join(workspace, projectRelativeDir, 'src/main.js'), 'utf8')).toBe('legacy')
+    expect(readFileSync(join(workspace, projectRelativeDir, 'package-lock.json'), 'utf8')).toBe(
+      '{}'
+    )
+    expect(() =>
+      readFileSync(join(workspace, projectRelativeDir, 'node_modules/test.js'))
+    ).toThrow()
+    write(projectRelativeDir + '/src/main.js', 'edited')
+    const next = await inspectGameWorkspace(workspace)
+    expect(next.entries.map((e) => e.path)).toEqual([projectRelativeDir + '/dist/single.html'])
+    expect(readFileSync(join(workspace, projectRelativeDir, 'src/main.js'), 'utf8')).toBe('edited')
+    expect(readFileSync(join(workspace, legacy, 'src/main.js'), 'utf8')).toBe('legacy')
   })
 
   it('caps returned files and flags a partial scan', async () => {
@@ -190,6 +224,61 @@ describe('read-only HTML and user-controlled export', () => {
 })
 
 describe('managed game operations', () => {
+  it('preserves the legacy game when an existing task requests a direct rebuild', async () => {
+    mock.current = workspace
+    const legacy = 'Cache/GamePlayJobs/example/project'
+    writeNodeGamePlayScaffold(join(workspace, legacy), '2d')
+    await buildGameWorkspace({ workspace, projectRelativeDir: legacy })
+    expect(mock.build).toHaveBeenCalledWith({ projectRelativeDir, sessionId: undefined })
+    expect(readFileSync(join(workspace, legacy, 'src/main.js'), 'utf8')).toBe(
+      readFileSync(join(workspace, projectRelativeDir, 'src/main.js'), 'utf8')
+    )
+  })
+  it('separates plan and scene revisions and never overwrites a concurrent edit', async () => {
+    const target = { workspace, projectRelativeDir }
+    writeNodeGamePlayScaffold(join(workspace, projectRelativeDir), '2d')
+    await expect(gameStudio({ ...target, action: 'open' })).rejects.toThrow()
+    mock.current = workspace
+    const before = await gameStudio({ ...target, action: 'open' })
+    expect(before.revision).toBe('')
+    const plan = initialGamePlan((k) => k, 'Test game')
+    const save = { ...target, action: 'save' as const, revision: before.revision, plan }
+    const after = await gameStudio(save)
+    expect(after.revision).toBeTruthy()
+    await expect(gameStudio(save)).rejects.toThrow('GAME_PLAN_CONFLICT')
+    const scene = JSON.parse(
+      readFileSync(join(workspace, projectRelativeDir, 'src/scene.json'), 'utf8')
+    )
+    scene.objects[0].x = 124
+    const edit = { ...target, action: 'scene' as const, revision: before.sceneRevision!, scene }
+    mock.job.mockReturnValue({ status: 'building' })
+    await expect(gameStudio(edit)).rejects.toThrow('GAME_BUILD_BUSY')
+    mock.job.mockReturnValue(null)
+    await expect(
+      gameStudio({ ...edit, scene: { objects: scene.objects.slice(1) } })
+    ).rejects.toThrow('GAME_PLAN_CONFLICT')
+    await gameStudio(edit)
+    await expect(gameStudio(edit)).rejects.toThrow('GAME_PLAN_CONFLICT')
+    const result = await gameStudio({ ...target, action: 'open' })
+    expect(result.plan).toEqual(plan)
+    expect(result.sceneRevision).not.toBe(before.sceneRevision)
+    write(projectRelativeDir + '/game-studio.json', '{}')
+    await expect(gameStudio({ ...target, action: 'open' })).rejects.toThrow('GAME_PLAN_INVALID')
+  })
+  it('checks texture location, signature and byte count at the host', async () => {
+    mock.current = workspace
+    writeNodeGamePlayScaffold(join(workspace, projectRelativeDir), '2d')
+    const texture = (path: string) =>
+      gameStudio({ workspace, projectRelativeDir, action: 'texture', path })
+    write('Assets/actor.png', 'data')
+    await expect(texture('Assets/actor.png')).rejects.toThrow()
+    write('Assets/actor.png', 'x'.repeat(256 * 1024 + 1))
+    await expect(texture('Assets/actor.png')).rejects.toThrow('GAME_WORKSPACE_TOO_LARGE')
+    writeFileSync(join(workspace, 'Assets/actor.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+    expect((await texture('Assets/actor.png')).texture).toMatch(/^data:image\/png/)
+    await expect(texture('Assets/../Assets/actor.png')).rejects.toThrow()
+    await expect(texture('../other.png')).rejects.toThrow()
+  })
   it('creates only a fresh scaffold and never passes an existing path to prepare', async () => {
     const input = { workspace, mode: '3d' as const, title: ' Hello ', projectRelativeDir }
     await expect(createGameWorkspace(input)).rejects.toThrow()
@@ -227,11 +316,11 @@ describe('managed game operations', () => {
     await expect(buildGameWorkspace(target)).rejects.toThrow()
     expect(mock.build).toHaveBeenCalledTimes(1)
   })
-  it('does not create or build through a linked cache', async () => {
+  it('does not create or build through a linked games directory', async () => {
     mock.current = workspace
     mkdirSync(join(temp, 'outside'))
-    symlinkSync(join(temp, 'outside'), join(workspace, 'Cache'), 'junction')
-    writeNodeGamePlayScaffold(join(temp, 'outside/GamePlayJobs/example/project'), '2d')
+    symlinkSync(join(temp, 'outside'), join(workspace, 'Games'), 'junction')
+    writeNodeGamePlayScaffold(join(temp, 'outside/example/project'), '2d')
     await expect(createGameWorkspace({ workspace, mode: '2d', title: 'x' })).rejects.toThrow()
     await expect(buildGameWorkspace({ workspace, projectRelativeDir })).rejects.toThrow()
     await expect(gameWorkspaceJob({ workspace, projectRelativeDir })).rejects.toThrow()

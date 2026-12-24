@@ -541,11 +541,11 @@ async function runGenActivity<T>(
 /**
  * 可玩 HTML cook 成功后登记 / 更新 gamePlay 资产。
  *
- * 为什么要建资产：工程与单文件都落在 `Cache/GamePlayJobs/**`，没有资产就等于「关掉这条对话
+ * 为什么要建资产：工程与单文件都落在 `Games/**`，没有资产就等于「关掉这条对话
  * 就找不回这个游戏」。去重键是工程目录——对话里「再暗一点」会反复 build，每次都新建资产
  * 会把资产库刷爆，所以同一个工程只更新同一条资产的 genParams。
  */
-function ensureGamePlayAsset(input: {
+export function ensureGamePlayAsset(input: {
   projectRelativeDir: string
   title?: string
   mode: string
@@ -2404,6 +2404,62 @@ const TOOL_DEFS: McpToolDef[] = [
     }
   },
   {
+    name: 'gameplay_inspect',
+    title: 'Game Studio · inspect & replay',
+    description:
+      'Observe a managed game in an isolated player. context returns the design, decisions, histories, versions and optional feedback screenshot. diff takes versionId. observe captures screen and state. play uses plan {seed,steps:[{code:"ArrowRight",frames:48}],assertions:[{path:"score",op:"gte",value:1}]} or feedbackId recording. test uses locked project checks and an independent seed. Returns image, actual state, input, errors, contacts and metrics. Never infer gameplay success from startup alone.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectRelativeDir: { type: 'string' },
+        action: { type: 'string', enum: ['context', 'diff', 'observe', 'play', 'test'] },
+        feedbackId: { type: 'string' },
+        versionId: { type: 'string' },
+        plan: { type: 'object', additionalProperties: true }
+      },
+      required: ['projectRelativeDir', 'action']
+    },
+    handler: async (args, ctx) => {
+      assertProjectOpen()
+      return (await import('./gameAgentService')).gameAgentInspect(args, ctx.signal)
+    }
+  },
+  {
+    name: 'gameplay_candidate',
+    title: 'Game Studio · isolated iteration',
+    description:
+      'Stage a game fix without changing the live game. Start once with objective and optional additional fixed input and assertions. Reuse candidateId for read (path), patch (files with complete UTF-8 content or asset base64, paths relative to game), verify (build, run and check) and status. Correct failed attempts and verify again. The user alone accepts or discards a revision in Game Studio.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectRelativeDir: { type: 'string' },
+        action: { type: 'string', enum: ['status', 'read', 'start', 'patch', 'verify'] },
+        candidateId: { type: 'string' },
+        objective: { type: 'string' },
+        path: { type: 'string' },
+        plan: { type: 'object', additionalProperties: true },
+        files: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              content: { type: 'string' },
+              base64: { type: 'string' },
+              delete: { type: 'boolean' }
+            },
+            required: ['path']
+          }
+        }
+      },
+      required: ['projectRelativeDir', 'action']
+    },
+    handler: async (args, ctx) => {
+      assertProjectOpen()
+      return (await import('./gameAgentService')).gameAgentCandidate(args, ctx.signal)
+    }
+  },
+  {
     name: 'gameplay_prepare_project',
     title: '准备可玩 HTML 工程',
     description:
@@ -2421,8 +2477,7 @@ const TOOL_DEFS: McpToolDef[] = [
         },
         projectRelativeDir: {
           type: 'string',
-          description:
-            '可选：已有工程相对路径（如 Cache/GamePlayJobs/<id>/project），用于续写而不是新建'
+          description: '可选：已有工程相对路径（如 Games/<id>/project），用于续写而不是新建'
         },
         title: { type: 'string', description: '游戏名（可选，用于资产命名与产物卡标题）' }
       }
@@ -2483,8 +2538,7 @@ const TOOL_DEFS: McpToolDef[] = [
       const jobId = optionalString(args, 'jobId')
       if (!jobId) return { jobs: listGamePlayJobs() }
       const job = getGamePlayJob(jobId)
-      if (!job)
-        throw new Error('作业不存在（应用重启后内存记录会清空，磁盘工程仍在 Cache/GamePlayJobs）')
+      if (!job) throw new Error('作业不存在，请检查当前工程与游戏作业 ID')
       return job
     }
   },

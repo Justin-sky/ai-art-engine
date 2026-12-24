@@ -3,6 +3,8 @@ import { effectScope, reactive, nextTick, type EffectScope } from 'vue'
 import {
   gameContext,
   gameEntryPath,
+  gamePages,
+  gameProjectChanges,
   gameTargets,
   gamePreference
 } from '@renderer/features/chat/gameWorkspace'
@@ -33,6 +35,33 @@ const fixture = (): GameWorkspaceInfo => ({
 })
 
 describe('right-hand game tab', () => {
+  it('uses the same three navigation labels for all project types', () => {
+    expect(Object.entries(gamePages)).toEqual([
+      ['play', 'agentPlay'],
+      ['changes', 'agentChanges'],
+      ['versions', 'agentHistory']
+    ])
+  })
+  it('scopes external changes to the selected game or single HTML file, including moved files', () => {
+    const entry = (path: string, oldPath?: string) => ({
+      path,
+      oldPath,
+      status: 'modified' as const,
+      hash: '',
+      additions: 1,
+      deletions: 0
+    })
+    const files = [
+      entry('arena/index.html'),
+      entry('arena2/other.js'),
+      entry('moved.js', 'arena/old.js'),
+      entry('arena/code.js')
+    ]
+    const external = { kind: 'html5' as const, path: 'arena', buildable: false }
+    expect(gameProjectChanges(external, files)).toEqual([files[0], files[2], files[3]])
+    expect(gameProjectChanges({ ...external, path: 'arena/index.html' }, files)).toEqual([files[0]])
+    expect(gameProjectChanges({ ...external, path: '.' }, files)).toEqual(files)
+  })
   it('stays separate from source tabs, including a file with the same name', async () => {
     const read = vi.fn(
       async () => ({ ok: true, kind: 'text', absPath: 'Game', content: 'source' }) as const
@@ -194,6 +223,34 @@ describe('chat game lifecycle', () => {
     await game.save()
     expect(game.exported.value).toBe(true)
     expect(api.exportGameWorkspaceHtml).toHaveBeenCalledWith({ workspace, path: output })
+  })
+  it('marks a verified build ready for replay only after its own HTML arrives', async () => {
+    const { game } = start()
+    await flush()
+    await game.run()
+    expect(game.html.value).toBe('v1')
+    api.buildGameWorkspace.mockResolvedValue({ status: 'building' })
+    await game.build()
+    const received = Promise.withResolvers<unknown>()
+    api.readGameWorkspaceHtml
+      .mockReturnValueOnce(received.promise)
+      .mockResolvedValue({ fingerprint: 'new' })
+    api.gameWorkspaceJob.mockResolvedValue({
+      status: 'done',
+      updatedAt: 'v2',
+      smoke: { ok: true },
+      buildHtmlRelativePath: output
+    })
+    await vi.advanceTimersByTimeAsync(1750)
+    expect(game.job.value?.updatedAt).toBe('v2')
+    expect(game.html.value).toBe('v1')
+    expect(game.loadedAt.value).toBe('')
+    received.resolve({ html: 'new build', fingerprint: 'new' })
+    await flush()
+    expect(game.html.value).toBe('new build')
+    expect(game.loadedAt.value).toBe('v2')
+    game.select('play.html')
+    expect(game.loadedAt.value).toBe('')
   })
   it('selects a new project even when a bounded scan did not list it', async () => {
     const { game } = start()

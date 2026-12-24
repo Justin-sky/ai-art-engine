@@ -34,9 +34,19 @@ import {
   RsiOutputLimit,
   type RsiInfer
 } from './rsiQuery'
+import type { RsiQuery } from './rsiQuery'
 import { RsiWorkspace } from './rsiWorkspace'
 
+export interface GameVerification {
+  readonly projectRelativeDir: string
+  initialCandidate(ws: RsiWorkspace): Promise<Candidate>
+  prepare(query: RsiQuery, signal: AbortSignal): Promise<string>
+  verify(candidate: Candidate, signal: AbortSignal): Promise<string>
+  ready(candidate: Candidate, signal: AbortSignal): Promise<string>
+  close(): Promise<void>
+}
 interface RunOptions {
+  game?: GameVerification
   home: string
   workspace: string
   id: string
@@ -55,6 +65,7 @@ interface RunOptions {
 }
 
 interface Checkpoint {
+  gameProject?: string
   workspace: string
   objective: string
   config: RsiConfig
@@ -197,6 +208,7 @@ function loadRun(
     const saved = readJsonFile<Checkpoint>(path)
     if (
       saved.workspace !== workspace ||
+      saved.gameProject !== options.game?.projectRelativeDir ||
       saved.objective !== objective ||
       !isDeepStrictEqual(saved.config, config) ||
       !Array.isArray(saved.progress?.history) ||
@@ -222,6 +234,7 @@ function loadRun(
     workspace,
     objective,
     config,
+    ...(options.game ? { gameProject: options.game.projectRelativeDir } : {}),
     verified: false,
     best: { answer: '', files: {}, changes: '', evidence: [] },
     originals: {},
@@ -366,6 +379,11 @@ export async function runRsiLoop(
     }
     if (options.budget) publish()
     if (remaining <= 0) throw new RsiLimit('time')
+    const gameContext = options.game ? await options.game.prepare(query, signal) : ''
+    if (options.game && !options.resume) {
+      state.best = await options.game.initialCandidate(ws)
+      p.files = Object.keys(state.best.files)
+    }
     checkRsiUsage(config, p)
     if (!p.history.length) {
       publish('baseline')
@@ -400,7 +418,7 @@ export async function runRsiLoop(
           (await propose({
             ws,
             config,
-            objective,
+            objective: gameContext ? objective + '\n' + gameContext : objective,
             query,
             progress: p,
             best: state.best,
@@ -423,6 +441,10 @@ export async function runRsiLoop(
         state.pending = candidate
         publish('test')
         const failures = await checkCandidate(ws, candidate.files, config)
+        if (!failures.length && options.game) {
+          const issue = await options.game.verify(candidate, signal)
+          if (issue) failures.push(issue)
+        }
         if (failures.length) {
           verdict = {
             score: 0,
@@ -515,6 +537,13 @@ export async function runRsiLoop(
       signal.throwIfAborted()
       if (p.files.length) {
         if (!config.allowEdits) throw fail(badRun)
+        if (options.game) {
+          // Never write to the game workspace via the generic RSI file committer.
+          // Only the user can publish a tested revision from the preview.
+          const detail = await options.game.ready(state.best, signal)
+          publish('approve')
+          return success(detail)
+        }
         publish('approve')
         const approved = await options.approve(formatBi(question), changes, signal)
         signal.throwIfAborted()

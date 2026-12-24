@@ -61,6 +61,34 @@ afterEach(() => {
 })
 
 describe('Host-controlled acceptance', () => {
+  it('retries a failed game replay and stages the verified result for a human without committing it', async () => {
+    const verify = vi.fn().mockResolvedValueOnce('replay missed the target').mockResolvedValue('')
+    const ready = vi.fn(async () => 'play candidate')
+    options.game = {
+      projectRelativeDir: 'Games/demo/project',
+      prepare: async () => 'play the selected scene',
+      initialCandidate: async () => ({ files: {}, changes: '', answer: '', evidence: [] }),
+      verify,
+      ready,
+      close: async () => {}
+    }
+    options.config.allowEdits = true
+    options.infer = script(
+      change,
+      { answer: 'improved game', actions: [write('revised')] },
+      passed,
+      passed
+    )
+    const result = await runRsiLoop(options)
+    expect(result.completed).toBe(true)
+    expect(result.text).toContain('play candidate')
+    expect(verify).toHaveBeenCalledTimes(2)
+    expect(ready).toHaveBeenCalledTimes(1)
+    expect(requests[1].prompt).toContain('replay missed the target')
+    expect(options.approve).not.toHaveBeenCalled()
+    expect(readFileSync(file, 'utf8')).toBe('first')
+    await expect(runRsiLoop({ ...options, resume: true, game: undefined })).rejects.toThrow()
+  })
   it('announces review milestones once, without disclosing unaccepted proposals or grader messages', async () => {
     const stages: string[] = []
     const notes: string[] = []

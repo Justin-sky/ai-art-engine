@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createShellOutputBuffer, resolveShellTimeoutMs } from '../src/main/agent/piShellOutput'
+import { createShellOutputBuffer } from '../src/main/agent/piShellOutput'
 import { createWindowsShellProgress } from '../src/main/agent/piWindowsShell'
 
-describe('Pi 工作区终端超时与输出', () => {
+describe('Pi 工作区终端输出', () => {
   it('separates fragmented PowerShell progress from ordinary stderr without losing bytes', () => {
     const source = "echo '中文'; git status"
     const seen: string[] = []
@@ -23,13 +23,6 @@ describe('Pi 工作区终端超时与输出', () => {
     progress.flush()
     expect(seen).toEqual(['git status', 'git status'])
     expect(stderr.join('')).toBe('前' + other + '后\x1e')
-  })
-
-  it('默认等待 10 分钟，并将指定超时限制在 1 秒至 10 分钟之间', () => {
-    expect(resolveShellTimeoutMs(undefined)).toBe(600_000)
-    expect(resolveShellTimeoutMs(120_000)).toBe(120_000)
-    expect(resolveShellTimeoutMs(500)).toBe(1_000)
-    expect(resolveShellTimeoutMs(900_000)).toBe(600_000)
   })
 
   it('清除完整和跨分片的 ANSI 颜色码，保留中文与普通方括号', () => {

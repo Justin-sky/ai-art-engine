@@ -42,6 +42,8 @@ files:
 # 但 .node 文件不能直接从 asar 内 dlopen——需解包到 app.asar.unpacked 供加载。
 asarUnpack:
   - node_modules/onnxruntime-node/**
+  - node_modules/esbuild/**
+  - node_modules/@esbuild/**
 extraResources:
   - from: resources/icon.png
     to: icon.png

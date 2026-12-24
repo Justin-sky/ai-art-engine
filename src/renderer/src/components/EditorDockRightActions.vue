@@ -1,6 +1,17 @@
 <template>
   <div v-if="isChatGroup" class="editor-dock-right-actions">
     <button
+      v-if="isChatOnly && !isChatFullscreen"
+      type="button"
+      class="chat-workspace-toggle"
+      @pointerdown.stop
+      @mousedown.stop
+      @dblclick.stop
+      @click.stop="showWorkspace"
+    >
+      {{ t('studio.panel.showWorkspace') }}
+    </button>
+    <button
       type="button"
       class="chat-tab-fullscreen-btn"
       :class="{ 'is-active': isChatFullscreen }"
@@ -61,7 +72,8 @@ const props = defineProps<{
 }>()
 
 const { t } = useStudioI18n()
-const { isChatFullscreen, toggleChatFullscreen } = useWorkspaceFullscreen()
+const { isChatFullscreen, toggleChatFullscreen, isChatOnly, showWorkspace } =
+  useWorkspaceFullscreen()
 
 const groupRef = shallowRef<DockviewGroupPanel | null>(null)
 const activePanelId = ref('')
@@ -134,10 +146,12 @@ function onToggle(): void {
 .editor-dock-right-actions {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   height: 100%;
   padding-right: 6px;
 }
 
+.chat-workspace-toggle,
 .chat-tab-fullscreen-btn {
   display: inline-flex;
   align-items: center;
@@ -162,6 +176,7 @@ function onToggle(): void {
     border-color 0.14s ease;
 }
 
+.chat-workspace-toggle:hover,
 .chat-tab-fullscreen-btn:hover {
   color: var(--text);
   background: var(--bg-hover);

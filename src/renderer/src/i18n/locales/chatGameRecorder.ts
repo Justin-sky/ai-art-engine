@@ -1,0 +1,52 @@
+export const recorderMessages = {
+  'zh-CN': {
+    record: '录制',
+    start:
+      '从开局录制方向键、WASD、回车、空格、R 重开及单指或鼠标操作，最多 1800 帧。结束后还原当前进度。',
+    watch: '回放',
+    stop: '停止',
+    frames: '{n} 帧',
+    edit: '请先返回试玩',
+    saving: '结束中',
+    marking: '点选游戏中的位置，Esc 取消',
+    cancel: '取消标记',
+    mark: '标记位置',
+    feedback: '反馈这里',
+    feedbackHint: '将当前画面、对象、状态和最近日志带入对话草稿',
+    import: '导入输入记录',
+    export: '导出输入记录',
+    invalid: '输入记录格式不正确',
+    failed: '未完成操作，请重试',
+    outside: '请点在画布内',
+    matched: '末帧状态一致',
+    changed: '末帧状态变化',
+    unverified: '无状态可对比',
+    limit: '已录满 1800 帧',
+    unavailable: '未接入输入录制，可向 AI 反馈画面'
+  },
+  'en-US': {
+    record: 'Record',
+    start:
+      'Record arrow keys, WASD, Enter, Space, R to restart and a single pointer for up to 1,800 frames from a fresh start. Your current progress is restored afterwards.',
+    watch: 'Replay',
+    stop: 'Stop',
+    frames: '{n} frames',
+    edit: 'Resume play first',
+    saving: 'Stopping',
+    marking: 'Click a point in the game. Esc cancels.',
+    cancel: 'Cancel marker',
+    mark: 'Mark a point',
+    feedback: 'Add feedback',
+    feedbackHint: 'Add the current frame, object, state and recent logs to a chat draft',
+    import: 'Import input recording',
+    export: 'Export input recording',
+    invalid: 'Invalid input recording',
+    failed: 'Could not complete action. Try again.',
+    outside: 'Click within the canvas',
+    matched: 'Final state matched',
+    changed: 'Final state changed',
+    unverified: 'No state to compare',
+    limit: 'Reached 1,800 frames',
+    unavailable: 'Input recording unavailable. You can still share a frame with the AI.'
+  }
+}

@@ -14,12 +14,7 @@ import {
   sanitizeInlineBinaryAndDataUrls,
   VISION_HARD_MAX_RAW_BYTES
 } from './piPayloadGuard'
-import {
-  createShellOutputBuffer,
-  MAX_SHELL_TIMEOUT_MS,
-  resolveShellTimeoutMs,
-  truncateShellOutput
-} from './piShellOutput'
+import { createShellOutputBuffer, truncateShellOutput } from './piShellOutput'
 import {
   createWindowsShellProgress,
   resolveWindowsPowerShell,
@@ -626,7 +621,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
     name: 'bash',
     label: '终端命令执行 (Shell)',
     description:
-      'Execute a non-interactive shell command (PowerShell on Windows, bash on macOS/Linux) in the project workspace with hidden console window. Never launch browsers (msedge/chrome) or edit .canvas.asset.json.',
+      'Execute a non-interactive shell command (PowerShell on Windows, bash on macOS/Linux) in the project workspace with hidden console window. Waits for exit or cancellation without a time limit. Never launch browsers (msedge/chrome) or edit .canvas.asset.json.',
     parameters: {
       type: 'object',
       properties: {
@@ -640,10 +635,6 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         cwd: {
           type: 'string',
           description: 'Optional working directory (defaults to current workspace root).'
-        },
-        timeoutMs: {
-          type: 'integer',
-          description: `Optional timeout in milliseconds (default and maximum: ${MAX_SHELL_TIMEOUT_MS}). Allow the default for git commits, formatting, builds and test suites.`
         }
       },
       required: ['command']
@@ -666,14 +657,12 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       const cwd = params.cwd
         ? resolveTargetAbs(String(params.cwd), workspaceRoot)
         : resolvePath(workspaceRoot)
-      const timeoutMs = resolveShellTimeoutMs(params.timeoutMs)
 
       const isWin = process.platform === 'win32'
       const shellBin = isWin ? resolveWindowsPowerShell() : '/bin/bash'
       return await new Promise<RuntimeToolResult>((resolve) => {
         const stdout = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
         const stderr = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
-        let timedOut = false
         let settled = false
 
         // Coalesce bursts in loops, but make a long-running command visible even if it is silent.
@@ -729,28 +718,24 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         const finish = (exitCode: number | null, errText?: string): void => {
           if (settled) return
           clearTimeout(pending)
-          if (!timedOut && !signal?.aborted) report()
+          if (!signal?.aborted) report()
           settled = true
           windowsProgress?.flush()
-          clearTimeout(timer)
           if (signal) signal.removeEventListener('abort', onAbort)
 
           const combined = [stdout.text().trimEnd(), stderr.text().trimEnd(), errText?.trim()]
             .filter(Boolean)
             .join('\n')
           const output = truncateShellOutput(combined || '(无输出)', MAX_BASH_OUTPUT_CHARS)
-          const isError =
-            timedOut || Boolean(signal?.aborted) || (exitCode !== 0 && exitCode !== null)
-          const prefix = timedOut
-            ? `[命令执行超时（>${timeoutMs}ms），已终止进程树]\n`
-            : signal?.aborted
-              ? '[命令已被中止]\n'
-              : exitCode !== 0
-                ? `[退出码: ${exitCode}]\n`
-                : ''
+          const isError = Boolean(signal?.aborted) || (exitCode !== 0 && exitCode !== null)
+          const prefix = signal?.aborted
+            ? '[命令已被中止]\n'
+            : exitCode !== 0
+              ? `[退出码: ${exitCode}]\n`
+              : ''
           resolve({
             content: [{ type: 'text', text: `${prefix}${output}` }],
-            details: { exitCode, timedOut },
+            details: { exitCode, timedOut: false },
             isError
           })
         }
@@ -759,12 +744,6 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           killProcessTree(child.pid)
           finish(130)
         }
-
-        const timer = setTimeout(() => {
-          timedOut = true
-          killProcessTree(child.pid)
-          finish(124)
-        }, timeoutMs)
 
         if (signal?.aborted) {
           onAbort()

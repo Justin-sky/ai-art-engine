@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { gameTeamBrief, roleBriefs } from '@shared/gameStudio'
+import { rolesForGameGoal } from '@shared/gameAgent'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +29,8 @@ export type TeamEvent =
   | { type: 'delta'; text: string }
 
 export interface TeamContext {
+  gameGoal?: string
+  objective?: string
   plan: AgentPlan
   pi?: RsiInfer
   event: (event: TeamEvent) => void
@@ -106,7 +110,22 @@ function isPlainReply(text: string): boolean {
  * reach the host. Never send CLI transcript fragments to the UI as an answer. */
 function memberAgent(ctx: TeamContext, member: AgentMember): RsiInfer {
   const infer: RsiInfer = async (request) => {
-    const { signal, role, system, prompt } = request
+    const { signal, role, prompt } = request
+    const specialization = ctx.gameGoal
+      ? rolesForGameGoal(ctx.gameGoal)
+          .filter((_, i) => i % ctx.plan.members.length === ctx.plan.members.indexOf(member))
+          .map((key) => key + ': ' + roleBriefs[key])
+          .join('\n')
+      : gameTeamBrief(
+          ctx.objective ?? '',
+          ctx.plan.members.indexOf(member),
+          ctx.plan.members.length
+        )
+    const system = specialization
+      ? request.system +
+        '\nGame production responsibilities (follow the response format and assigned permissions above):\n' +
+        specialization
+      : request.system
     signal.throwIfAborted()
     const taskId = randomUUID()
     const tool = { type: 'tool' as const, id: taskId, name: name[member.id] + ' · ' + role }
@@ -125,7 +144,7 @@ function memberAgent(ctx: TeamContext, member: AgentMember): RsiInfer {
       signal.throwIfAborted()
       const response: Awaited<ReturnType<RsiInfer>> & { usd?: number } =
         id === 'pi'
-          ? await ctx.pi!(request)
+          ? await ctx.pi!({ ...request, system })
           : await runExternal({
               id,
               model: member.model,

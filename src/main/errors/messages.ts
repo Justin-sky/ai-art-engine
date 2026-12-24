@@ -1,5 +1,24 @@
 import { defErr, defErrSimple } from '@shared/errors/appError'
 
+/** Host-owned confirmation. Never display trust prompts supplied by project files. */
+export const nativeEditorPrompt = {
+  'zh-CN': {
+    title: '运行本地游戏引擎',
+    message: '仅运行可信工程。编辑器会执行项目脚本，并可能更新缓存、依赖和工程元数据。',
+    cancel: '取消',
+    allow: '信任并运行一次',
+    choose: '选择本地游戏编辑器'
+  },
+  'en-US': {
+    title: 'Run local game engine',
+    message:
+      'Only run trusted projects. The editor executes project scripts and may update caches, dependencies and project metadata.',
+    cancel: 'Cancel',
+    allow: 'Trust and run once',
+    choose: 'Choose a local game editor'
+  }
+}
+
 /**
  * main 进程服务 / 仓储 / 存储层的共享错误条目。
  * 仅 main 进程使用；assetPackage 完整性家族按 code 归组，其余个性文案在调用点内联。

@@ -17,7 +17,7 @@ import {
 } from './incoming'
 import { resolveMentionSources } from './context'
 import type { GraphValue, NodeExecuteContext } from './types'
-import { gamePlayJobError } from '../../gamePlayJob'
+import { gamePlayJobError, resolveGamePlayProjectRelativeDir } from '../../gamePlayJob'
 
 function readStoredHtml(ctx: NodeExecuteContext): string {
   const fromParams = ctx.node.params.gamePlayHtml?.trim() || ctx.node.params.text?.trim() || ''
@@ -59,12 +59,12 @@ async function resolveIncomingProjectDir(ctx: NodeExecuteContext): Promise<strin
 
   // 兼容旧链路：上游仍以 text / texts 携带工程路径
   for (const v of selected) {
-    if (v.kind === 'text' && v.relativePath?.includes('GamePlayJobs')) {
+    if (v.kind === 'text' && v.relativePath && resolveGamePlayProjectRelativeDir(v.relativePath)) {
       return v.relativePath.replace(/\\/g, '/')
     }
     if (v.kind === 'texts') {
       for (const item of v.items) {
-        if (item.relativePath?.includes('GamePlayJobs')) {
+        if (item.relativePath && resolveGamePlayProjectRelativeDir(item.relativePath)) {
           return item.relativePath.replace(/\\/g, '/')
         }
       }
@@ -72,16 +72,16 @@ async function resolveIncomingProjectDir(ctx: NodeExecuteContext): Promise<strin
   }
 
   const fromAuto = autoIncomingTextForInstruction(instructionRaw, selected, mentionSources)
-  const match = /Cache\/GamePlayJobs\/[^\s\n]+/i.exec(fromAuto)
+  const match = /(?:Cache\/GamePlayJobs|Games)\/[\w-]+\/project\b/i.exec(fromAuto)
   if (match?.[0]) return match[0].replace(/\\/g, '/')
 
   for (const item of flattenTextsValues(selected)) {
-    if (item.relativePath?.includes('GamePlayJobs')) {
+    if (item.relativePath && resolveGamePlayProjectRelativeDir(item.relativePath)) {
       return item.relativePath.replace(/\\/g, '/')
     }
   }
   for (const item of flattenTextValues(selected)) {
-    if (item.relativePath?.includes('GamePlayJobs')) {
+    if (item.relativePath && resolveGamePlayProjectRelativeDir(item.relativePath)) {
       return item.relativePath.replace(/\\/g, '/')
     }
   }
@@ -96,11 +96,14 @@ async function commitGamePlay(
 ): Promise<Record<string, GraphValue>> {
   // 有落盘路径时不要把整页 HTML 塞进 params（卡片 textPreview / 响应式图文档都会拖垮拖拽）
   const buildPath = extra?.buildPath?.trim() || ''
+  const projectDir =
+    resolveGamePlayProjectRelativeDir(buildPath.replace(/\/dist\/single\.html$/, '')) ??
+    extra?.projectDir
   const params = {
     gamePlayHtml: buildPath ? '' : html,
     gamePlayMode: mode,
     text: '',
-    ...(extra?.projectDir ? { gamePlayProjectDir: extra.projectDir } : {}),
+    ...(projectDir ? { gamePlayProjectDir: projectDir } : {}),
     ...(buildPath ? { gamePlayBuildHtmlPath: buildPath, gamePlayHtmlPath: buildPath } : {})
   }
   ctx.node.params = { ...ctx.node.params, ...params }

@@ -1,7 +1,17 @@
-import { lstat, open, opendir, realpath } from 'node:fs/promises'
+import { lstat, open, opendir, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import {
+  studioPlanFile,
+  studioSceneFile,
+  validGamePlan,
+  type GameStudioInput,
+  type GameStudioResponse
+} from '@shared/gameStudio'
+import { MAX_GAME_TEXTURE_BYTES, normalizeGameScene } from '@shared/gameRuntime'
 import { basename, isAbsolute, join, parse, relative } from 'node:path'
 import {
   GAME_PLAY_PROJECT_ROOT,
+  LEGACY_GAME_PLAY_PROJECT_ROOT,
   gamePlayJobIdOf,
   type GamePlayJobSnapshot
 } from '@shared/gamePlayJob'
@@ -16,6 +26,7 @@ import type {
   GameWorkspaceProject
 } from '@shared/gameWorkspace'
 import { dialogService } from './dialogService'
+import { migrateLegacyGameProject } from './gameProjectStorage'
 import { projectService } from './projectService'
 import { getGamePlayJobByProjectDir, prepareGamePlayProject } from './gamePlayJobService'
 import { gamePlayBuildFiles } from './gamePlayScaffold'
@@ -135,7 +146,9 @@ function managedDir(path: string): boolean {
   return (
     !!id &&
     /^[a-zA-Z0-9][\w-]{0,127}$/.test(id) &&
-    path === `${GAME_PLAY_PROJECT_ROOT}/${id}/project`
+    [GAME_PLAY_PROJECT_ROOT, LEGACY_GAME_PLAY_PROJECT_ROOT].some(
+      (base) => path === `${base}/${id}/project`
+    )
   )
 }
 
@@ -224,8 +237,7 @@ export async function createGameWorkspace(
   const selected = await sameStudio(root)
   if (!selected || (input.mode !== '2d' && input.mode !== '3d') || typeof input.title !== 'string')
     invalid()
-  if (await optionalPath(root, 'Cache', true))
-    await optionalPath(root, GAME_PLAY_PROJECT_ROOT, true)
+  await optionalPath(root, GAME_PLAY_PROJECT_ROOT, true)
   if (selected !== currentProject()) invalid()
   const { projectRelativeDir } = prepareGamePlayProject({
     mode: input.mode,
@@ -240,11 +252,19 @@ export async function buildGameWorkspace(
   const root = await workspaceRoot(input?.workspace)
   const selected = await sameStudio(root)
   if (!selected) invalid()
-  await verifyScaffold(root, input.projectRelativeDir)
+  let projectRelativeDir = input.projectRelativeDir
+  if (
+    managedDir(projectRelativeDir) &&
+    projectRelativeDir.startsWith(LEGACY_GAME_PLAY_PROJECT_ROOT + '/')
+  ) {
+    if (selected !== currentProject()) invalid()
+    projectRelativeDir = migrateLegacyGameProject(root, projectRelativeDir)
+  }
+  await verifyScaffold(root, projectRelativeDir)
   const { startTrackedGamePlayBuild } = await import('./mcpServerService')
   if (selected !== currentProject()) invalid()
   return startTrackedGamePlayBuild({
-    projectRelativeDir: input.projectRelativeDir,
+    projectRelativeDir,
     sessionId: input.sessionId
   })
 }
@@ -268,6 +288,119 @@ async function metadata(root: string, path: string): Promise<Record<string, unkn
     // Bad or incomplete metadata is not a reason to skip the rest of the workspace.
   }
   return {}
+}
+
+const editing = new Set<string>()
+async function studioDocument(root: string, file: string, limit: number) {
+  if (!(await optionalPath(root, file, false))) return { fingerprint: '', html: undefined }
+  return readText(root, file, limit)
+}
+
+/** Only host-created projects have writable game data. The renderer never supplies an output filename. */
+export async function gameStudio(input: GameStudioInput): Promise<GameStudioResponse> {
+  const root = await workspaceRoot(input?.workspace)
+  const studio = await sameStudio(root)
+  const path = input.projectRelativeDir
+  if (!studio || !managedDir(path)) invalid()
+  const project = (await checkedPath(root, path, true)).abs
+  if (input.action === 'texture') {
+    const source = input.path
+    if (
+      typeof source !== 'string' ||
+      !/\.(png|webp|jpe?g)$/i.test(source) ||
+      !(/^(Assets|Output)\//i.test(source) || source.startsWith(path + '/'))
+    )
+      invalid()
+    const file = await checkedPath(root, source)
+    if (file.stat.size > MAX_GAME_TEXTURE_BYTES) throw new Error('GAME_WORKSPACE_TOO_LARGE')
+    const handle = await open(file.abs, 'r')
+    try {
+      const stat = await handle.stat()
+      if (
+        stat.ino !== file.stat.ino ||
+        stat.dev !== file.stat.dev ||
+        stat.size !== file.stat.size ||
+        !stat.isFile() ||
+        stat.nlink !== 1
+      )
+        invalid()
+      const data = Buffer.alloc(stat.size)
+      if ((await handle.read(data, 0, data.length, 0)).bytesRead !== stat.size) invalid()
+      const mime =
+        data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+          ? 'png'
+          : data.subarray(0, 3).toString('hex') === 'ffd8ff'
+            ? 'jpeg'
+            : data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP'
+              ? 'webp'
+              : ''
+      if (!mime || currentProject() !== studio) invalid()
+      return { revision: '', texture: 'data:image/' + mime + ';base64,' + data.toString('base64') }
+    } finally {
+      await handle.close()
+    }
+  }
+  const limit = 4 * 1024 * 1024
+  if (input.action === 'open') {
+    const doc = await studioDocument(project, studioPlanFile, limit)
+    const scene = await studioDocument(project, studioSceneFile, limit)
+    const plan = doc.html === undefined ? undefined : JSON.parse(doc.html)
+    if (plan !== undefined && !validGamePlan(plan)) throw new Error('GAME_PLAN_INVALID')
+    return { revision: doc.fingerprint, sceneRevision: scene.fingerprint, plan }
+  }
+  if (input.action !== 'save' && input.action !== 'scene') invalid()
+  if (editing.has(project)) throw new Error('GAME_PLAN_CONFLICT')
+  editing.add(project)
+  try {
+    await verifyScaffold(root, path)
+    if (input.action === 'scene' && getGamePlayJobByProjectDir(path)?.status === 'building')
+      throw new Error('GAME_BUILD_BUSY')
+    const file = input.action === 'save' ? studioPlanFile : studioSceneFile
+    const value =
+      input.action === 'save'
+        ? validGamePlan(input.plan)
+          ? input.plan
+          : null
+        : normalizeGameScene(input.scene)
+    if (!value) throw new Error('GAME_PLAN_INVALID')
+    const source = JSON.stringify(value, null, 2) + '\n'
+    if (Buffer.byteLength(source) > limit) throw new Error('GAME_WORKSPACE_TOO_LARGE')
+    const doc = await studioDocument(project, file, limit)
+    if (doc.fingerprint !== input.revision) throw new Error('GAME_PLAN_CONFLICT')
+    if (input.action === 'scene') {
+      await checkedPath(project, 'src', true)
+      const before = doc.html ? normalizeGameScene(JSON.parse(doc.html)) : null
+      const after = normalizeGameScene(value)
+      if (!before || !after) throw new Error('GAME_PLAN_INVALID')
+      if (
+        before.objects.length !== after.objects.length ||
+        before.objects.some(
+          (o, i) => o.id !== after.objects[i].id || 'z' in o !== 'z' in after.objects[i]
+        )
+      )
+        throw new Error('GAME_PLAN_CONFLICT')
+    } else if (doc.html !== undefined && !validGamePlan(JSON.parse(doc.html)))
+      throw new Error('GAME_PLAN_INVALID')
+    if (currentProject() !== studio) invalid()
+    const destination = join(project, file)
+    const temp = destination + '.' + randomUUID() + '.tmp'
+    await writeFile(temp, source, { flag: 'wx' })
+    try {
+      if ((await studioDocument(project, file, limit)).fingerprint !== input.revision)
+        throw new Error('GAME_PLAN_CONFLICT')
+      await checkedPath(root, path, true)
+      if (currentProject() !== studio) invalid()
+      if (input.action === 'scene' && getGamePlayJobByProjectDir(path)?.status === 'building')
+        throw new Error('GAME_BUILD_BUSY')
+      await rename(temp, destination)
+    } catch (e) {
+      await unlink(temp).catch(() => {})
+      throw e
+    }
+    return { revision: (await readText(project, file, limit)).fingerprint }
+  } finally {
+    editing.delete(project)
+  }
 }
 
 function entryRank(path: string): number {
@@ -308,37 +441,48 @@ export async function inspectGameWorkspace(workspace: string): Promise<GameWorks
   }
 
   // Prioritize the host's outputs even when Assets contains a very large art collection.
-  const jobs = await checkedPath(root, GAME_PLAY_PROJECT_ROOT, true).catch(() => null)
-  if (jobs) {
-    const dir = await opendir(jobs.abs).catch(() => null)
-    if (dir)
-      for await (const item of dir) {
-        if (++visited > MAX_VISITS || projects.length >= MAX_PROJECTS || Date.now() > deadline) {
-          truncated = true
-          break
+  const known = new Set<string>()
+  for (const base of [GAME_PLAY_PROJECT_ROOT, LEGACY_GAME_PLAY_PROJECT_ROOT]) {
+    const jobs = await checkedPath(root, base, true).catch(() => null)
+    if (jobs) {
+      const dir = await opendir(jobs.abs).catch(() => null)
+      if (dir)
+        for await (const item of dir) {
+          if (++visited > MAX_VISITS || projects.length >= MAX_PROJECTS || Date.now() > deadline) {
+            truncated = true
+            break
+          }
+          let path = base + '/' + item.name + '/project'
+          if (!item.isDirectory() || !managedDir(path) || known.has(item.name)) continue
+          const project = await checkedPath(root, path, true).catch(() => null)
+          if (!project) continue
+          if (base === LEGACY_GAME_PLAY_PROJECT_ROOT && selected && selected === currentProject()) {
+            try {
+              if (selected === currentProject()) path = migrateLegacyGameProject(root, path)
+            } catch {
+              // Keep the original playable game available when the copy cannot be made.
+            }
+          }
+          known.add(item.name)
+          const metadataPath = path.slice(0, -'project'.length) + 'mode.json'
+          const [output, data, buildable] = await Promise.all([
+            entry(path + '/dist/single.html', path),
+            metadata(root, metadataPath),
+            selected
+              ? verifyScaffold(root, path).then(
+                  () => true,
+                  () => false
+                )
+              : false
+          ])
+          const job =
+            selected && selected === currentProject() ? getGamePlayJobByProjectDir(path) : null
+          const title =
+            job?.title ||
+            (typeof data.title === 'string' ? data.title.trim().slice(0, 128) : undefined)
+          record({ path, kind: 'studio', title, buildable, entry: output })
         }
-        const path = GAME_PLAY_PROJECT_ROOT + '/' + item.name + '/project'
-        if (!item.isDirectory() || !managedDir(path)) continue
-        const project = await checkedPath(root, path, true).catch(() => null)
-        if (!project) continue
-        const metadataPath = GAME_PLAY_PROJECT_ROOT + '/' + item.name + '/mode.json'
-        const [output, data, buildable] = await Promise.all([
-          entry(path + '/dist/single.html', path),
-          metadata(root, metadataPath),
-          selected
-            ? verifyScaffold(root, path).then(
-                () => true,
-                () => false
-              )
-            : false
-        ])
-        const job =
-          selected && selected === currentProject() ? getGamePlayJobByProjectDir(path) : null
-        const title =
-          job?.title ||
-          (typeof data.title === 'string' ? data.title.trim().slice(0, 128) : undefined)
-        record({ path, kind: 'studio', title, buildable, entry: output })
-      }
+    }
   }
 
   const dirs = ['']
@@ -373,6 +517,11 @@ export async function inspectGameWorkspace(workspace: string): Promise<GameWorks
       const file = prefix + item.name
       names.add(name)
       if (item.isDirectory()) {
+        if (
+          (name === 'versions' && managedDir(path + '/project')) ||
+          (name === 'dist' && managedDir(path))
+        )
+          continue
         if (file === '.aiartengine') children.push(studioOutput)
         if (name.startsWith('.') || SKIP.has(name) || name === 'cache') continue
         if (dirs.length + children.length >= MAX_DIRS || file.split('/').length > 9) {
@@ -451,7 +600,7 @@ export async function inspectGameWorkspace(workspace: string): Promise<GameWorks
       const found = await entry(page)
       output ??= found
     }
-    if (kind || output)
+    if ((kind || output) && !managedDir(path))
       record({ path: path || '.', kind: kind ?? 'html5', buildable: false, entry: output })
   }
   if (entries.length) kinds.add('html5')

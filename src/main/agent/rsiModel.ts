@@ -11,14 +11,31 @@ export * from './rsiQuery'
 /** Every call gets a fresh transcript, no native tools, hooks, secrets or previous judge messages. */
 export function rsiInference(
   resolved: ResolvedPiChatModel,
-  onOutput?: (chars: number) => void
+  onOutput?: (chars: number) => void,
+  gameImage?: () => string | undefined
 ): RsiInfer {
   const { model, apiKey, thinkingLevel } = resolved
-  const context = (system: string, prompt: string) =>
-    normalizeContext({
+  const context = (system: string, prompt: string) => {
+    const image =
+      gameImage && model.input?.includes('image')
+        ? gameImage?.()?.match(/^data:(image\/(?:jpeg|png|webp));base64,([a-zA-Z0-9+/=]+)$/)
+        : undefined
+    return normalizeContext({
       systemPrompt: system,
-      messages: [{ role: 'user', content: prompt, timestamp: Date.now() }]
+      messages: [
+        {
+          role: 'user',
+          content: image
+            ? [
+                { type: 'text', text: prompt },
+                { type: 'image', mimeType: image[1], data: image[2] }
+              ]
+            : prompt,
+          timestamp: Date.now()
+        }
+      ]
     })
+  }
   const infer: RsiInfer = async ({ system, prompt, maxTokens, signal }) => {
     const requestContext = context(system, prompt)
     const ceiling = clampMaxTokensToContext(
@@ -69,6 +86,10 @@ export function rsiInference(
   }
   infer.outputLimit = (system, prompt) =>
     clampMaxTokensToContext(model, context(system, prompt), model.maxTokens || Infinity)
+  if (gameImage && model.input?.includes('image')) {
+    // Bounded game screenshots are up to 960×540. Providers report actual usage after inference.
+    infer.mediaInputTokens = () => (gameImage() ? 1024 : 0)
+  }
   infer.reasoningTokens = thinkingLevel === 'off' ? 0 : thinkingBudgetForLevel(thinkingLevel)
   infer.modelMaxTokens = model.maxTokens || undefined
   if (model.api === 'anthropic-messages' && infer.reasoningTokens) infer.minimumOutput = 2048

@@ -19,9 +19,12 @@ interface GamePane {
 export function useGameWorkspace(props: Readonly<GamePane>, changed: () => void) {
   const workspace = props.workspace
   const preference = gamePreference(workspace)
+  const binding = gamePreference(workspace, props.sessionId)
   const info = shallowRef<GameWorkspaceInfo>()
-  const selected = ref(preference.path)
-  const override = ref<GameWorkspaceKind | undefined>(preference.engine)
+  const selected = ref(binding.path ?? preference.path)
+  const override = ref<GameWorkspaceKind | undefined>(
+    binding.path ? binding.engine : preference.engine
+  )
   const requested = ref<string>()
   const targets = computed(() => (info.value ? gameTargets(info.value, requested.value) : []))
   const target = computed(() => targets.value.find((p) => p.path === selected.value))
@@ -39,6 +42,7 @@ export function useGameWorkspace(props: Readonly<GamePane>, changed: () => void)
   )
   const selectedFile = computed(() => (entry.value ? { path: entry.value, workspace } : undefined))
   const html = shallowRef('')
+  const loadedAt = ref('')
   const error = ref('')
   const pollError = ref('')
   const working = ref(false)
@@ -51,9 +55,14 @@ export function useGameWorkspace(props: Readonly<GamePane>, changed: () => void)
   let runAfterBuild = false
   let disposed = false
 
-  watch([override, selected], () => preference.save(override.value, selected.value))
+  watch([override, selected], () => {
+    preference.save(override.value, selected.value)
+    if (props.sessionId) binding.save(override.value, selected.value)
+  })
   function stop() {
     html.value = ''
+    loadedAt.value = ''
+    job.value = undefined
     fingerprint = undefined
     runAfterBuild = false
     exported.value = false
@@ -93,6 +102,7 @@ export function useGameWorkspace(props: Readonly<GamePane>, changed: () => void)
       html.value = result.html
       exported.value = false
     }
+    loadedAt.value = job.value?.status === 'done' ? job.value.updatedAt : loadedAt.value
     fingerprint = result.fingerprint
   }
   async function updateJob(id: number, snapshot: GamePlayJobSnapshot | null) {
@@ -135,6 +145,9 @@ export function useGameWorkspace(props: Readonly<GamePane>, changed: () => void)
       (path ? targets.value.find((p) => p.entry === path) : undefined) ??
       created ??
       target.value ??
+      targets.value.find(
+        (p) => p.path === selected.value?.replace(/^Cache\/GamePlayJobs\//, 'Games/')
+      ) ??
       targets.value[0]
     if (selected.value !== next?.path || previous !== next?.entry || path) {
       stop()
@@ -237,9 +250,11 @@ export function useGameWorkspace(props: Readonly<GamePane>, changed: () => void)
     entry,
     selectedFile,
     html,
+    loadedAt,
     error: computed(() => error.value || pollError.value),
     building,
     busy,
+    stop,
     exported,
     select,
     refresh,

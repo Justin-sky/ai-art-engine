@@ -2,6 +2,12 @@ import type { AppSettings, AssetFolder, AssetInfo, AssetType, ProjectConfig } fr
 import type { ApprovalAnswer, ApprovalRequestView } from './dshApproval'
 import type { ExternalMcpServer } from './externalMcp'
 import type { GitFileDiffInput, GitFileDiffResult, GitStatusResult } from './git'
+import type {
+  GameNativeRequest,
+  GameNativeJobRequest,
+  GameNativeStatus,
+  GameNativeRun
+} from './gameNative'
 import type { GamePlayJobSnapshot } from './gamePlayJob'
 import type {
   CreateGameWorkspaceInput,
@@ -12,6 +18,9 @@ import type {
 } from './gameWorkspace'
 import type { PiThinkingLevel } from './piThinking'
 import type { RsiBudget, RsiConfig, RsiProgress, RsiLibraryInput, RsiLibrary } from './rsi'
+import type { GameStudioInput, GameStudioResponse } from './gameStudio'
+import type { GameBinding, GameDeskInput, GameDeskResult } from './gameAgent'
+import type { GameVersionInput, GameVersionResult } from './gameVersions'
 import type { ProjectOutputFile } from './outputScan'
 import type { SkillMarketManifest } from './skillMarket'
 import type { ScriptNodeSummary } from './graph/scriptNode'
@@ -71,6 +80,9 @@ export const IpcChannels = {
   DIALOG_SELECT_PROJECT: 'dialog:select-project',
   DIALOG_SELECT_FILES: 'dialog:select-files',
 
+  GAME_NATIVE: 'game-native:request',
+  GAME_NATIVE_JOB: 'game-native:job',
+
   // Assets
   ASSET_LIST: 'asset:list',
   ASSET_IMPORT: 'asset:import',
@@ -122,6 +134,9 @@ export const IpcChannels = {
   GAME_WORKSPACE_CREATE: 'game-workspace:create',
   GAME_WORKSPACE_BUILD: 'game-workspace:build',
   GAME_WORKSPACE_JOB: 'game-workspace:job',
+  GAME_STUDIO: 'game-workspace:studio',
+  GAME_AGENT_DESK: 'game-workspace:agent-desk',
+  GAME_VERSIONS: 'game-workspace:versions',
   /** 游戏资产包：直接同步写入外部 Godot 4 / Unity 工程本地目录（保留已有 Unity .meta GUID） */
   GAME_ENGINE_SYNC_BUNDLE: 'game-engine:sync-bundle',
   ASSET_FIND_REFERENCES: 'asset:find-references',
@@ -1138,6 +1153,7 @@ export interface SetHarnessSandboxModeInput {
 
 /** Harness：一次对话任务输入（渲染层 → 主进程） */
 export interface HarnessRunInput {
+  gameDevelopment?: GameBinding
   agents?: import('./agents').AgentPlan
   /** 用户发给 agent 的任务文本 */
   task: string
@@ -1535,7 +1551,14 @@ export interface HarnessGoalView {
   rsi?: RsiProgress
   resumeOptions?: Pick<
     HarnessRunInput,
-    'model' | 'providerId' | 'thinkingLevel' | 'workspace' | 'sandboxMode' | 'rsi' | 'agents'
+    | 'model'
+    | 'providerId'
+    | 'thinkingLevel'
+    | 'workspace'
+    | 'sandboxMode'
+    | 'rsi'
+    | 'agents'
+    | 'gameDevelopment'
   >
   id?: string
   goalId?: string
@@ -2097,6 +2120,8 @@ export interface StudioApi {
   selectDirectory: () => Promise<string | null>
   selectProject: () => Promise<string | null>
   selectFiles: (filters?: { name: string; extensions: string[] }[]) => Promise<string[]>
+  gameNative: (input: GameNativeRequest) => Promise<GameNativeStatus>
+  gameNativeJob: (input: GameNativeJobRequest) => Promise<GameNativeRun>
   /** 主进程写系统剪贴板文本（弹窗/脱离窗口等无文档焦点场景的可靠路径） */
   writeClipboardText: (text: string) => Promise<void>
   /** 登记可玩 HTML，返回 iframe 可用的 studio-gameplay:// URL */
@@ -2111,6 +2136,9 @@ export interface StudioApi {
   createGameWorkspace: (input: CreateGameWorkspaceInput) => Promise<{ projectRelativeDir: string }>
   buildGameWorkspace: (input: GameWorkspaceJobInput) => Promise<GamePlayJobSnapshot>
   gameWorkspaceJob: (input: GameWorkspaceJobInput) => Promise<GamePlayJobSnapshot | null>
+  gameStudio: (input: GameStudioInput) => Promise<GameStudioResponse>
+  gameAgentDesk: (input: GameDeskInput) => Promise<GameDeskResult>
+  manageGameVersions: (input: GameVersionInput) => Promise<GameVersionResult>
 
   listAssets: () => Promise<AssetInfo[]>
   importAssets: (input: ImportAssetsInput) => Promise<ImportAssetsResult>

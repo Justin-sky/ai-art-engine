@@ -21,6 +21,8 @@ export interface RsiInfer {
   reasoningTokens?: number
   modelMaxTokens?: number
   minimumOutput?: number
+  /** Reserve input for non-text data. The provider's usage settles the reservation. */
+  mediaInputTokens?: () => number
 }
 
 export class RsiLimit extends Error {
@@ -128,7 +130,11 @@ export function createRsiQuery(
         ? { ...data, workspace: { folder: basename(workspace), root: PROJECT_ROOT_REF } }
         : data
     )
-    const input = estimateTokenCount(system) + estimateTokenCount(prompt) + 32
+    const input =
+      estimateTokenCount(system) +
+      estimateTokenCount(prompt) +
+      32 +
+      (infer.mediaInputTokens?.() ?? 0)
     const room = infer.outputLimit?.(system, prompt) ?? Infinity
     const min = infer.minimumOutput ?? 128
     const tokenCap = rsiCeiling(config.maxTokens)

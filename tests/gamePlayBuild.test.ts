@@ -67,6 +67,18 @@ describe('可玩 HTML 构建服务', () => {
     }
   })
 
+  it('拒绝把 dist 以外的文件打包到试玩版本', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gp-inline-'))
+    try {
+      mkdirSync(join(dir, 'dist'))
+      writeFileSync(join(dir, 'private.js'), 'private')
+      writeFileSync(join(dir, 'dist', 'index.html'), '<script src="../private.js"></script>')
+      expect(() => inlineDistToSingleHtml(join(dir, 'dist'))).toThrow(/GRAPH_GAMEPLAY_BAD_PROJECT/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('拒绝非法工程路径与缺少 package.json / build.mjs 的目录', async () => {
     const root = mkdtempSync(join(tmpdir(), 'gp-build-'))
     try {
@@ -137,7 +149,7 @@ describe('asset.gamePlay 节点（兼容层）', () => {
     })
     const buildGamePlayProject = vi.fn(async () => ({
       html: SAMPLE_GAME_HTML_2D,
-      buildHtmlRelativePath: 'Cache/GamePlayJobs/abc/project/dist/single.html'
+      buildHtmlRelativePath: 'Games/abc/project/dist/single.html'
     }))
     const ctx = {
       node,
@@ -151,6 +163,7 @@ describe('asset.gamePlay 节点（兼容层）', () => {
       expect.objectContaining({ projectRelativeDir: 'Cache/GamePlayJobs/abc/project' })
     )
     expect(node.params.gamePlayHtml).toBe('')
+    expect(node.params.gamePlayProjectDir).toBe('Games/abc/project')
     expect(node.params.text).toBe('')
     expect(node.params.gamePlayBuildHtmlPath).toContain('single.html')
     expect(node.params.gamePlayHtmlPath).toContain('single.html')

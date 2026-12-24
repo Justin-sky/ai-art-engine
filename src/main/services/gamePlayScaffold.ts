@@ -10,6 +10,7 @@
  */
 import { mkdirSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
+import { sampleScene, STUDIO_RUNTIME } from './gamePlayStudioTemplate'
 
 type ScaffoldFile = { path: string; content: string }
 
@@ -58,6 +59,8 @@ export function writeNodeGamePlayScaffold(
     { path: 'src/core/rng.js', content: CORE_RNG },
     { path: 'src/core/palette.js', content: CORE_PALETTE },
     { path: 'src/core/registry.js', content: CORE_REGISTRY },
+    { path: 'src/core/studio.js', content: STUDIO_RUNTIME },
+    { path: 'src/scene.json', content: JSON.stringify(sampleScene(is3d), null, 2) + '\n' },
     { path: 'src/assets/texture/panel.js', content: ASSET_TEXTURE_PANEL },
     { path: 'src/assets/audio/sfx.js', content: ASSET_AUDIO_SFX },
     { path: 'src/assets/geometry/crystal.js', content: ASSET_GEOMETRY_CRYSTAL },
@@ -98,14 +101,32 @@ function indexTemplate(mode: '2d' | '3d'): string {
         height: 100%;
         display: block;
       }
-      #hud {
+      #hud, #hud[data-guide]::after {
         position: fixed;
-        left: 12px;
-        top: 10px;
-        color: #fff;
-        font: 14px/1.4 system-ui, sans-serif;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+        border-radius: 7px;
+        border: 1px solid #91cfff33;
+        padding: 5px 10px;
+        color: #f0f9ff;
+        background: #051025c9;
+        font: 600 12px/1.4 system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
         pointer-events: none;
+      }
+      #hud { left: 12px; top: 10px; }
+      #hud:empty { display: none; }
+      #hud[data-guide]::after {
+        content: attr(data-guide);
+        color: #abd3ef;
+        font-weight: 400;
+        right: 12px;
+        bottom: 10px;
+      }
+      @media (max-height: 190px), (max-width: 380px) {
+        #hud { font-size: 10px; left: 5px; top: 5px; padding: 2px 5px; }
+        #hud[data-guide]::after { display: none; }
+      }
+      @media (max-height: 85px), (max-width: 150px) {
+        #hud { display: none; }
       }
     </style>
   </head>
@@ -436,10 +457,17 @@ export function build(ctx) {
   const geometry = new THREE.IcosahedronGeometry(ctx.size || 0.5, ctx.detail == null ? 1 : ctx.detail)
   const position = geometry.getAttribute('position')
   const vector = new THREE.Vector3()
+  // Non-indexed triangles must share displacement at coincident vertices.
+  const points = new Map()
   for (let i = 0; i < position.count; i += 1) {
     vector.fromBufferAttribute(position, i)
-    vector.multiplyScalar(r.range(0.72, 1.28))
-    vector.y *= r.range(1.05, 1.5)
+    const key = vector.toArray().join(',')
+    if (points.has(key)) vector.copy(points.get(key))
+    else {
+      vector.multiplyScalar(r.range(0.72, 1.28))
+      vector.y *= r.range(1.05, 1.5)
+      points.set(key,vector.clone())
+    }
     position.setXYZ(i, vector.x, vector.y, vector.z)
   }
   position.needsUpdate = true
@@ -499,13 +527,14 @@ export function build(ctx) {
 `
 
 const SAMPLE_MAIN_2D = `import { createGameSeed, createRng, rngHelpers } from './core/rng.js'
+import { controls, objects, installStudio } from './core/studio.js'
 import { createPalette } from './core/palette.js'
 import { defineAsset, buildAsset, listAssets } from './core/registry.js'
 import { build as buildPanel } from './assets/texture/panel.js'
 import { createSfxBank } from './assets/audio/sfx.js'
 
 /** Seed 2D sample — dsh agent should replace / extend under src/. */
-const seed = createGameSeed()
+let seed = createGameSeed()
 const rng = createRng(seed)
 const rand = rngHelpers(rng)
 const palette = createPalette(rng)
@@ -529,77 +558,207 @@ const ensureAudio = () => {
   return audio
 }
 
-let player = { x: 60, y: 60 }
-let velocity = { x: 2.2, y: 1.6 }
-let score = 0
-let target = { x: rand.range(80, 420), y: rand.range(80, 300) }
+// Logical coordinates stay stable when the dock is resized.
+const width = canvas.width = 640
+const height = canvas.height = 360
+canvas.style.objectFit = 'contain'
+const sky = ctx.createRadialGradient(360, 80, 0, 320, 180, 430)
+sky.addColorStop(0, '#183653')
+sky.addColorStop(1, '#050d22')
+if (hud?.dataset) {
+  hud.dataset.guide = 'WASD / hold to move   ·   R reset'
+  hud.title = 'Seed ' + seed + ' · assets ' + listAssets().length
+}
+const [pilot, beacon] = objects
+const spawn = (item) => ({ x: item.x, y: item.y })
+let player, target, score, frame, random, collisions
 const keys = new Set()
-window.__AIART_GAME_STATE__ = () => ({ seed, score, player: { ...player }, target: { ...target } })
+const textures = new Map()
+const stars = Array.from({length: 90}, () => ({
+  x: rand.range(0,width), y: rand.range(0,height), size: rand.range(0.6,1.6)
+}))
 
-window.addEventListener('keydown', (event) => {
-  ensureAudio()
-  if (event.key === 'r' || event.key === 'R') reset()
-  keys.add(event.key)
-})
-window.addEventListener('keyup', (event) => keys.delete(event.key))
-
-function reset() {
-  player = { x: 60, y: 60 }
+function reset(nextSeed) {
+  seed = nextSeed
+  random = rngHelpers(createRng(seed))
+  player = spawn(pilot)
+  target = spawn(beacon)
+  collisions = []
   score = 0
-  target = { x: rand.range(80, 420), y: rand.range(80, 300) }
+  frame = 0
+}
+function save() {
+  return { seed, score, frame, player: {...player}, target: {...target}, random, collisions }
+}
+function restore(saved) {
+  ;({seed,score,frame,player,target,random,collisions} = saved)
+}
+window.__AIART_GAME_STATE__ = () => ({
+  seed, frame, score, won: score >= 6, playerRange: pilot.range, player: {...player}, target: {...target}, collisions:collisions.slice(-4)
+})
+function focus(active) {
+  keys.clear()
+  if (!active && audio) audio.suspend().catch(() => {})
+}
+window.addEventListener('blur', () => focus(false))
+window.addEventListener('keydown', (event) => {
+  if (!controls.active || controls.editing || controls.replay) return
+  if (event.isTrusted) ensureAudio()
+  if (event.code === 'KeyR') reset(seed)
+  keys.add(event.key.toLowerCase())
+})
+window.addEventListener('keyup', event => keys.delete(event.key.toLowerCase()))
+
+function advance(pressed,pointer) {
+  frame++
+  if (score >= 6) return
+  const down = (code) => pressed.has(code) || pressed.has(code.toLowerCase())
+  let x = Number(down('ArrowRight') || down('d')) - Number(down('ArrowLeft') || down('a'))
+  let y = Number(down('ArrowDown') || down('s')) - Number(down('ArrowUp') || down('w'))
+  if(!x&&!y&&pointer?.down){
+    x=(pointer.x*width-player.x)/3
+    y=(pointer.y*height-player.y)/3
+  }
+  const speed = 3 / Math.max(1, Math.hypot(x,y))
+  player.x = Math.max(pilot.size, Math.min(width - pilot.size, player.x + x * speed))
+  player.y = Math.max(pilot.size, Math.min(height - pilot.size, player.y + y * speed))
+  if (Math.hypot(player.x - target.x, player.y - target.y) <= pilot.range + beacon.size + beacon.range) {
+    score++
+    collisions.push({frame,a:pilot.id,b:beacon.id})
+    if (audio && !controls.replay) sfx.pickup(audio)
+    target = { x: random.range(32,width-32), y: random.range(40,height-32) }
+  }
 }
 
-function loop() {
-  const w = canvas.clientWidth
-  const h = canvas.clientHeight
-  if (canvas.width !== w) canvas.width = w
-  if (canvas.height !== h) canvas.height = h
-  target.x = Math.max(14, Math.min(w - 14, target.x))
-  target.y = Math.max(14, Math.min(h - 14, target.y))
-  if (keys.has('ArrowLeft') || keys.has('a') || keys.has('A')) player.x -= 3
-  if (keys.has('ArrowRight') || keys.has('d') || keys.has('D')) player.x += 3
-  if (keys.has('ArrowUp') || keys.has('w') || keys.has('W')) player.y -= 3
-  if (keys.has('ArrowDown') || keys.has('s') || keys.has('S')) player.y += 3
-  player.x += velocity.x
-  player.y += velocity.y
-  if (player.x < 12 || player.x > w - 12) velocity.x *= -1
-  if (player.y < 12 || player.y > h - 12) velocity.y *= -1
-  player.x = Math.max(12, Math.min(w - 12, player.x))
-  player.y = Math.max(12, Math.min(h - 12, player.y))
-
-  if (Math.hypot(player.x - target.x, player.y - target.y) < 22) {
-    score += 1
-    if (audio) sfx.pickup(audio)
-    target = { x: rand.range(40, Math.max(80, w - 40)), y: rand.range(40, Math.max(80, h - 40)) }
+const ring = (p, radius, color, fill=false) => {
+  ctx.beginPath()
+  ctx.arc(p.x,p.y,radius,0,Math.PI*2)
+  if (fill) {
+    ctx.fillStyle = color
+    ctx.fill()
+  } else {
+    ctx.strokeStyle = color
+    ctx.stroke()
   }
+}
 
-  ctx.fillStyle = palette.dark
-  ctx.fillRect(0, 0, w, h)
-  ctx.globalAlpha = 0.18
+function draw() {
+  const editing = controls.editing && !controls.replay
+  const time = frame / 60
+  const origin = editing ? pilot : player
+  const destination = editing ? beacon : target
+  ctx.fillStyle = sky
+  ctx.fillRect(0,0,width,height)
+  ctx.globalAlpha = 0.045
   ctx.fillStyle = pattern
-  ctx.fillRect(0, 0, w, h)
+  ctx.fillRect(0,0,width,height)
   ctx.globalAlpha = 1
-
-  ctx.fillStyle = palette.accent
-  ctx.beginPath()
-  ctx.arc(target.x, target.y, 14, 0, Math.PI * 2)
-  ctx.fill()
-
-  ctx.fillStyle = palette.base
-  ctx.beginPath()
-  ctx.arc(player.x, player.y, 12, 0, Math.PI * 2)
-  ctx.fill()
-
-  if (hud) {
-    hud.textContent =
-      'seed ' + seed + ' · score ' + score + ' · WASD/arrows · R reset · assets ' + listAssets().length
+  ctx.fillStyle = '#adcfe677'
+  for (const star of stars) ctx.fillRect(star.x,star.y,star.size,star.size)
+  ctx.strokeStyle = '#82c6ed19'
+  ctx.lineWidth = 1
+  for (let x=0; x<width; x+=40) {
+    ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,height); ctx.stroke()
   }
-  requestAnimationFrame(loop)
+  for (let y=0; y<height; y+=40) {
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(width,y); ctx.stroke()
+  }
+  if (controls.debug && !controls.replay) {
+    ctx.setLineDash([5,5])
+    ctx.strokeStyle = '#fff9'
+    ctx.beginPath()
+    ctx.moveTo(origin.x,origin.y)
+    ctx.lineTo(destination.x,destination.y)
+    ctx.stroke()
+    ctx.setLineDash([])
+  }
+  for (const item of [beacon,pilot]) {
+    if (item===beacon && score>=6 && !editing) continue
+    const p = item===pilot ? origin : destination
+    const size = item.size
+    const image = textures.get(item.id)
+    ctx.lineWidth = 2
+    ctx.shadowBlur = 18
+    ctx.shadowColor = item.color
+    if (image?.complete && image.naturalWidth) {
+      ctx.drawImage(image,p.x-size,p.y-size,size*2,size*2)
+    } else if (item===beacon) {
+      ring(p,size,item.color)
+      ring(p,size*0.48,item.color,true)
+      ring(p,size+5+Math.sin(time*4)*4,item.color+'60')
+      for (let i=0; i<3; i++) {
+        const a=time*1.6+i*Math.PI*2/3
+        ring({x:p.x+size*Math.cos(a), y:p.y+size*Math.sin(a)}, 2.6, '#fff5bf', true)
+      }
+    } else {
+      ctx.fillStyle = item.color
+      ctx.beginPath()
+      ctx.moveTo(p.x+size,p.y)
+      ctx.lineTo(p.x-size,p.y-size)
+      ctx.lineTo(p.x-size*0.55,p.y)
+      ctx.lineTo(p.x-size,p.y+size)
+      ctx.closePath()
+      ctx.fill()
+      ctx.fillStyle = '#ffffff88'
+      ctx.beginPath()
+      ctx.moveTo(p.x+size,p.y)
+      ctx.lineTo(p.x-size,p.y-size)
+      ctx.lineTo(p.x-size*0.55,p.y)
+      ctx.fill()
+      const flame = size*(0.42+Math.sin(time*12)*0.12)
+      ctx.fillRect(p.x-size-flame,p.y-1,flame,2)
+    }
+    ctx.shadowBlur = 0
+    if (controls.debug && !controls.replay) {
+      ctx.lineWidth = 1
+      ring(p,size,'#ffd56a')
+      if (item.range)ring(p,item.range+(item===pilot?0:item.size),'#77ffd5')
+    }
+    if (editing && item.id === controls.selected) {
+      ctx.setLineDash([4,3])
+      ring(p,size+9,'#fff')
+      ctx.setLineDash([])
+    }
+  }
+  const label = (score>=6?'Complete · ':'')+'Relays   '+score+' / 6'
+  if (hud && hud.textContent!==label) hud.textContent=label
 }
-requestAnimationFrame(loop)
+function apply(item, old) {
+  if (item.x!==old.x || item.y!==old.y) {
+    if (item===pilot) player=spawn(item)
+    else target=spawn(item)
+  }
+  if (item.texture!==old.texture) {
+    textures.delete(item.id)
+    if (item.texture) {
+      const image = new Image()
+      textures.set(item.id,image)
+      image.src=item.texture
+    }
+  }
+}
+function point(e) {
+  const box=canvas.getBoundingClientRect()
+  const scale=Math.min(box.width/width,box.height/height)
+  if (!scale) return null
+  return {x:(e.clientX-box.left-box.width/2)/scale+width/2,y:(e.clientY-box.top-box.height/2)/scale+height/2}
+}
+function pick(e) {
+  const p=point(e)
+  return p && objects.find(item=>Math.hypot(item.x-p.x,item.y-p.y)<=Math.max(16,item.size))
+}
+function inspect(p,id) {
+  const visible=controls.editing&&!controls.replay?objects:
+    [{...pilot,...player},...(score<6?[{...beacon,...target}]:[])]
+  return visible.find(item=>p?Math.hypot(item.x-p.x*width,item.y-p.y*height)<=Math.max(16,item.size):item.id===id)
+}
+reset(seed)
+for (const item of objects) apply(item,{})
+installStudio(canvas,{ keys, reset, save, restore, draw, advance, apply, point, pick, focus, inspect })
 `
 
 const SAMPLE_MAIN_3D = `import * as THREE from 'three'
+import { controls, objects, installStudio } from './core/studio.js'
 import { createGameSeed, createRng, rngHelpers } from './core/rng.js'
 import { createPalette } from './core/palette.js'
 import { defineAsset, buildAsset, listAssets } from './core/registry.js'
@@ -609,10 +768,10 @@ import { build as buildRing } from './assets/level/ring.js'
 import { createSfxBank } from './assets/audio/sfx.js'
 
 /** Seed 3D sample — dsh agent should replace / extend under src/. */
-const seed = createGameSeed()
+let seed = createGameSeed()
 const rng = createRng(seed)
 const rand = rngHelpers(rng)
-const palette = createPalette(rng)
+const palette = createPalette(rng,{ baseHue:rand.range(206,228), scheme:'analogous' })
 const sfx = createSfxBank({ baseFreq: rand.range(320, 460), noiseSeed: rand.int(1, 1000000000) })
 
 defineAsset({ id: 'geometry_crystal', kind: 'geometry', build: (ctx) => buildCrystal(ctx) })
@@ -624,17 +783,21 @@ const hud = document.getElementById('hud')
 const canvas = document.createElement('canvas')
 root.appendChild(canvas)
 
+if (hud?.dataset) {
+  hud.dataset.guide = 'WASD + mouse   ·   R reset'
+  hud.title = 'Seed ' + seed + ' · assets ' + listAssets().length
+}
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
 const scene = new THREE.Scene()
-scene.background = new THREE.Color(palette.sky)
-scene.fog = new THREE.Fog(palette.sky, 12, 34)
+scene.background = new THREE.Color(0x071222)
+scene.fog = new THREE.Fog(0x071222, 17, 34)
 
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 120)
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.25)
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.25)
 keyLight.position.set(4, 7, 5)
 scene.add(keyLight)
-scene.add(new THREE.AmbientLight(palette.light, 0.45))
+scene.add(new THREE.HemisphereLight(0xe4f4ff,0x4d74b9,1.05))
 const rimLight = new THREE.PointLight(palette.accent, 12, 26)
 rimLight.position.set(-6, 4, -6)
 scene.add(rimLight)
@@ -642,6 +805,8 @@ scene.add(rimLight)
 const floorMaterial = buildAsset('material_metal', {
   rng,
   palette,
+  color: 0x41658a,
+  emissive: 0x183860,
   repeat: 6,
   roughness: 0.85,
   metalness: 0.05,
@@ -651,17 +816,38 @@ const floor = new THREE.Mesh(new THREE.CircleGeometry(16, 48), floorMaterial)
 floor.rotation.x = -Math.PI / 2
 scene.add(floor)
 
+// Thin illuminated lanes on the arena, distinct from the optional debug rings.
+for (const radius of [2.4, 6.15, 7.85, 12.6, 15.8]) {
+  const lane = new THREE.Mesh(
+    new THREE.RingGeometry(radius-0.024, radius, 128),
+    new THREE.MeshBasicMaterial({ color: radius>15?0x63cfff:0x375579 })
+  )
+  lane.rotation.x=-Math.PI/2
+  lane.position.y=0.008
+  scene.add(lane)
+}
+const guides = []
+for(let i=0;i<96;i++){
+  const a=i*Math.PI/48
+  const x=Math.cos(a), z=Math.sin(a)
+  const radius=i%8===0?8.55:8.15
+  guides.push(7.95*x,0.01,7.95*z,radius*x,0.01,radius*z)
+}
+const ticks = new THREE.BufferGeometry()
+ticks.setAttribute('position', new THREE.Float32BufferAttribute(guides,3))
+scene.add(new THREE.LineSegments(ticks, new THREE.LineBasicMaterial({color:0x6395bd})))
+
 const level = buildAsset('level_ring', { rng, palette, count: 10, radius: 7 })
 const crystalGeometry = buildAsset('geometry_crystal', { rng, palette, size: 0.42, detail: 1 })
 const crystalMaterial = new THREE.MeshStandardMaterial({
   color: new THREE.Color(palette.accent),
   emissive: new THREE.Color(palette.accent),
-  emissiveIntensity: 0.7,
+  emissiveIntensity: 0.3,
   roughness: 0.35,
   metalness: 0.1
 })
 const pickups = level.items.map((item) => {
-  const mesh = new THREE.Mesh(crystalGeometry, crystalMaterial)
+  const mesh = new THREE.Mesh(crystalGeometry, crystalMaterial.clone())
   mesh.position.set(item.x, item.y, item.z)
   mesh.scale.setScalar(item.scale)
   mesh.userData.spin = item.spin
@@ -679,13 +865,24 @@ const player = new THREE.Mesh(
 player.position.set(0, 0.6, 0)
 scene.add(player)
 
-let score = 0
-let heading = 0
-let hurt = 0
-let audio = null
+const meshes = [player,...pickups]
+const shadow = new THREE.CircleGeometry(1, 28)
+const shadowMaterial=new THREE.MeshBasicMaterial({color:0x040918, transparent:true, opacity:0.55})
+const shadows=meshes.map(()=>{
+  const disc=new THREE.Mesh(shadow,shadowMaterial)
+  disc.rotation.x=-Math.PI/2
+  scene.add(disc)
+  return disc
+})
+const pilot = objects[0]
+const position = new THREE.Vector3()
+const follow = new THREE.Vector3()
 const keys = new Set()
+let frame, score, heading, hurt, phase, collisions
+let audio = null
 window.__AIART_GAME_STATE__ = () => ({
-  seed, score, remaining: pickups.length - score, position: player.position.toArray()
+  seed, frame, score, won: score===pickups.length, remaining: pickups.length-score,
+  playerRange:pilot.range, position:position.toArray(), collisions:collisions.slice(-4)
 })
 
 function ensureAudio() {
@@ -693,80 +890,207 @@ function ensureAudio() {
   if (audio.state === 'suspended') audio.resume()
   return audio
 }
-
-function reset() {
-  score = 0
-  hurt = 0
-  player.position.set(0, 0.6, 0)
-  heading = 0
-  for (const item of pickups) {
-    item.visible = true
-    item.userData.taken = false
+function focus(active) {
+  keys.clear()
+  if (!active && audio) audio.suspend().catch(()=>{})
+}
+function reset(nextSeed) {
+  seed=nextSeed
+  phase=createRng(seed)()*2*Math.PI
+  collisions=[]
+  score=frame=hurt=heading=0
+  position.set(pilot.x,pilot.y,pilot.z)
+  follow.set(position.x,6.4,position.z+11)
+  for(const item of pickups) item.userData.taken=false
+}
+function save() {
+  return {
+    seed,frame,score,hurt,heading,phase,collisions,position:position.clone(),follow:follow.clone(),
+    taken:pickups.map(item=>item.userData.taken)
   }
 }
+function restore(saved) {
+  ;({seed,frame,score,hurt,heading,phase,collisions}=saved)
+  position.copy(saved.position)
+  follow.copy(saved.follow)
+  pickups.forEach((item,i)=>{item.userData.taken=saved.taken[i]})
+}
 
+window.addEventListener('blur',()=>focus(false))
 window.addEventListener('keydown', (event) => {
-  ensureAudio()
-  if (event.key === 'r' || event.key === 'R') reset()
-  keys.add(event.key)
+  if(!controls.active||controls.editing||controls.replay)return
+  if(event.isTrusted)ensureAudio()
+  if(event.code==='KeyR')reset(seed)
+  keys.add(event.key.toLowerCase())
 })
-window.addEventListener('keyup', (event) => keys.delete(event.key))
-canvas.addEventListener('pointermove', (event) => {
-  const rect = canvas.getBoundingClientRect()
-  heading = ((event.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2.4
-})
+window.addEventListener('keyup', event=>keys.delete(event.key.toLowerCase()))
 
-camera.position.set(0, 6.4, 11)
-
-function loop() {
-  const w = canvas.clientWidth
-  const h = canvas.clientHeight
-  renderer.setSize(w, h, false)
-  camera.aspect = w / Math.max(1, h)
-  camera.updateProjectionMatrix()
-
-  const forward =
-    (keys.has('ArrowUp') || keys.has('w') || keys.has('W') ? 1 : 0) -
-    (keys.has('ArrowDown') || keys.has('s') || keys.has('S') ? 1 : 0)
-  const strafe =
-    (keys.has('ArrowRight') || keys.has('d') || keys.has('D') ? 1 : 0) -
-    (keys.has('ArrowLeft') || keys.has('a') || keys.has('A') ? 1 : 0)
-  const speed = 0.085
-  player.position.x += (strafe * Math.cos(heading) + forward * Math.sin(heading)) * speed
-  player.position.z += (forward * Math.cos(heading) - strafe * Math.sin(heading)) * speed
-  player.position.x = Math.max(-15, Math.min(15, player.position.x))
-  player.position.z = Math.max(-15, Math.min(15, player.position.z))
-  player.rotation.y = heading
-
+function crystalHeight(obj) {
+  return obj.y+0.12*Math.sin(phase+frame*0.047+obj.z)
+}
+function advance(pressed,pointer) {
+  frame++
+  if(pointer)heading=(pointer.x-0.5)*2.4
+  const down=key=>pressed.has(key)||pressed.has(key.toLowerCase())
+  let forward = Number(down('ArrowDown') || down('s')) - Number(down('ArrowUp') || down('w'))
+  if(pointer?.down&&!forward)forward=Math.max(-1,Math.min(1,(pointer.y-0.5)*3))
+  const strafe = Number(down('ArrowRight') || down('d')) - Number(down('ArrowLeft') || down('a'))
+  const speed = 0.085 / Math.max(1,Math.hypot(strafe,forward))
+  position.x += (strafe * Math.cos(heading) + forward * Math.sin(heading)) * speed
+  position.z += (forward * Math.cos(heading) - strafe * Math.sin(heading)) * speed
+  position.x = Math.max(-15, Math.min(15, position.x))
+  position.z = Math.max(-15, Math.min(15, position.z))
   for (const item of pickups) {
     if (item.userData.taken) continue
-    item.rotation.y += item.userData.spin * 0.02
-    item.position.y += Math.sin(performance.now() * 0.002 + item.position.x) * 0.002
-    if (item.position.distanceTo(player.position) < 1.05) {
+    const obj=item.userData.object
+    item.position.y=crystalHeight(obj)
+    if (item.position.distanceTo(position) <= pilot.range+obj.size+obj.range) {
       item.userData.taken = true
-      item.visible = false
-      score += 1
-      if (audio) sfx.pickup(audio)
-      if (score >= pickups.length && audio) sfx.win(audio)
+      collisions.push({frame,a:pilot.id,b:obj.id})
+      score++
+      if (audio && !controls.replay) {
+        sfx.pickup(audio)
+        if(score===pickups.length)sfx.win(audio)
+      }
     }
   }
-
-  if (player.position.length() > 15.5 && hurt <= 0) {
+  if (position.length() > 15.5 && hurt <= 0) {
     hurt = 1
-    if (audio) sfx.hurt(audio)
+    if (audio && !controls.replay) sfx.hurt(audio)
   }
-  hurt = Math.max(0, hurt - 0.01)
-
-  camera.position.x += (player.position.x - camera.position.x) * 0.08
-  camera.position.z += (player.position.z + 11 - camera.position.z) * 0.08
-  camera.lookAt(player.position.x, player.position.y + 0.4, player.position.z)
-
-  if (hud) {
-    hud.textContent =
-      'seed ' + seed + ' · score ' + score + '/' + pickups.length + ' · WASD + 鼠标转向 · R reset · assets ' + listAssets().length
-  }
-  renderer.render(scene, camera)
-  requestAnimationFrame(loop)
+  hurt = Math.max(0,hurt-0.01)
+  follow.x += (position.x-follow.x)*0.08
+  follow.z += (position.z+11-follow.z)*0.08
 }
-requestAnimationFrame(loop)
+
+function ring(color) {
+  const geometry=new THREE.RingGeometry(0.935,1,48)
+  const material=new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,depthTest:false})
+  const mesh=new THREE.Mesh(geometry,material)
+  mesh.rotation.x=-Math.PI/2
+  mesh.visible=false
+  mesh.renderOrder=5
+  scene.add(mesh)
+  return mesh
+}
+const selectedRing=ring(0xffffff)
+const contacts=meshes.map(()=>ring(0xffbd49))
+const ranges=meshes.map(()=>ring(0x4afac2))
+const path=new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),
+  new THREE.LineDashedMaterial({color:0xafffff,dashSize:0.3,gapSize:0.15,depthTest:false})
+)
+path.frustumCulled=false
+path.renderOrder=4
+scene.add(path)
+function updateRing(r, visible, mesh, radius) {
+  r.visible=visible
+  if(!r.visible)return
+  r.scale.setScalar(radius)
+  r.position.set(mesh.position.x,0.05,mesh.position.z)
+}
+
+function draw() {
+  const editing=controls.editing&&!controls.replay
+  const debug=controls.debug&&!controls.replay
+  // Compare identical camera framing even when the baseline player is hidden
+  // or the live viewport is narrow. Restore the user's view after replay.
+  const w = controls.replay?640:Math.max(1,canvas.clientWidth)
+  const h = controls.replay?360:Math.max(1,canvas.clientHeight)
+  canvas.style.objectFit=controls.replay?'contain':'fill'
+  if (renderer.domElement.width!==Math.floor(w*renderer.getPixelRatio()) ||
+    renderer.domElement.height!==Math.floor(h*renderer.getPixelRatio())) renderer.setSize(w,h,false)
+  camera.aspect=w/h
+  camera.updateProjectionMatrix()
+  if(editing) {
+    player.position.set(pilot.x,pilot.y,pilot.z)
+    camera.position.set(0,13/Math.min(1,w/h),9)
+    camera.lookAt(0,0,0)
+  } else {
+    player.position.copy(position)
+    camera.position.copy(follow)
+    camera.lookAt(position.x,position.y+0.4,position.z)
+  }
+  player.rotation.y=heading
+  selectedRing.visible=false
+  let closest
+  meshes.forEach((mesh,index)=>{
+    const config=objects[index]
+    mesh.visible=editing||!mesh.userData.taken
+    const disc=shadows[index]
+    disc.visible=mesh.visible
+    disc.position.set(mesh.position.x,0.02,mesh.position.z)
+    disc.scale.setScalar(config.size*1.22)
+    if(index){
+      mesh.position.y=editing?config.y:crystalHeight(config)
+      mesh.rotation.y=mesh.userData.spin*frame*0.02
+      if(mesh.visible&&(!closest || mesh.position.distanceToSquared(player.position)<closest.position.distanceToSquared(player.position)))closest=mesh
+    }
+    if(editing&&config.id===controls.selected)updateRing(selectedRing,true,mesh,config.size+0.18)
+    updateRing(contacts[index],debug&&mesh.visible,mesh,config.size)
+    updateRing(ranges[index],debug&&mesh.visible&&config.range>0,mesh,config.range+(index?config.size:0))
+  })
+  path.visible=debug&&!!closest
+  if(path.visible){
+    path.geometry.setFromPoints([player.position,closest.position])
+    path.computeLineDistances()
+  }
+  const label=(score===pickups.length?'Complete · ':'')+'Crystals   '+score+' / '+pickups.length
+  if(hud && hud.textContent!==label)hud.textContent=label
+  renderer.render(scene, camera)
+}
+
+function apply(item,old) {
+  const mesh=meshes[objects.indexOf(item)]
+  mesh.userData.object=item
+  if(mesh===player){
+    if(old.x!==item.x||old.y!==item.y||old.z!==item.z){
+      position.set(item.x,item.y,item.z)
+      follow.set(position.x,6.4,position.z+11)
+    }
+  }else mesh.position.set(item.x,item.y,item.z)
+  mesh.scale.setScalar(item.size/(mesh===player?0.3:0.42))
+  const material=mesh.material
+  material.color.set(item.color)
+  if(mesh!==player)material.emissive.set(item.color)
+  if(old.texture!==item.texture) {
+    material.map?.dispose()
+    material.map=null
+    if(item.texture) {
+      material.map=new THREE.TextureLoader().load(item.texture)
+      material.map.colorSpace=THREE.SRGBColorSpace
+    }
+    material.needsUpdate=true
+  }
+}
+
+const rays=new THREE.Raycaster()
+function aim(event){
+  const rect=canvas.getBoundingClientRect()
+  rays.setFromCamera({
+    x:2*(event.clientX-rect.left)/Math.max(1,rect.width)-1,
+    y:1-2*(event.clientY-rect.top)/Math.max(1,rect.height)
+  },camera)
+}
+function pick(event) {
+  aim(event)
+  return rays.intersectObjects(meshes,false)[0]?.object.userData.object
+}
+function point(event,item){
+  aim(event)
+  const p=rays.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-item.y),new THREE.Vector3())
+  return p&&{x:p.x,y:item.y,z:p.z}
+}
+function inspect(p,id){
+  if(p)rays.setFromCamera({x:p.x*2-1,y:1-p.y*2},camera)
+  const mesh=p?rays.intersectObjects(meshes.filter(m=>m.visible),false)[0]?.object:
+    meshes.find(m=>m.visible&&m.userData.object.id===id)
+  if(!mesh)return
+  const {x,y,z}=mesh.position
+  return {...mesh.userData.object,x,y,z}
+}
+
+reset(seed)
+for(const item of objects) apply(item,{})
+installStudio(canvas,{keys,reset,save,restore,draw,advance,apply,point,pick,focus,inspect})
 `

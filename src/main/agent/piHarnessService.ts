@@ -1550,6 +1550,42 @@ function asksForProjectRoot(task: string): boolean {
   )
 }
 
+async function executeGameTask(runner: SessionRunnerState, input: HarnessRunInput) {
+  const workspace = rsiWorkspace(input.workspace)
+  const { sessionId, runId } = runner
+  const game = input.gameDevelopment
+  if (
+    !workspace ||
+    !game ||
+    runner.mode !== 'craft' ||
+    input.agents?.remote ||
+    (input.agents && !input.agents.allowEdits)
+  )
+    throw new Error(formatBi(badTeam))
+  const { GameDevelopment, runGameTurn } = await import('./gameDevelopment')
+  const event = teamEvents(sessionId, runId)
+  const controller = (runner.rsiAbort = new AbortController())
+  const signal = controller.signal
+  emitHarnessEvent(sessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
+  const flow = new GameDevelopment(workspace, game, event)
+  const resolved = selectedTeamModel(input)
+  const pi = resolved ? rsiInference(resolved, undefined, flow.image) : undefined
+  const team = input.agents
+    ? await prepareTeam({
+        plan: input.agents,
+        objective: input.task,
+        gameGoal: game.objective,
+        signal,
+        event,
+        pi
+      })
+    : { infer: pi! }
+  const text = await runGameTurn({ objective: input.task, workspace, signal, flow, event, ...team })
+  signal.throwIfAborted()
+  emitHarnessEvent(sessionId, runId, { type: 'assistant', text })
+  return text
+}
+
 async function executeDelegatedTask(runner: SessionRunnerState, input: HarnessRunInput) {
   const { runId, sessionId } = runner
   const plan = input.agents
@@ -1672,14 +1708,27 @@ async function executeRsiTask(
   const { signal } = controller
   runner.workspace = workspace
   runner.rsiAbort = controller
+  const game =
+    input.gameDevelopment && input.rsi.allowEdits
+      ? new (await import('./gameDevelopment')).GameDevelopment(
+          workspace,
+          input.gameDevelopment,
+          teamEvents(sessionId, runId),
+          !!resuming
+        )
+      : undefined
   const pi = resolved
-    ? rsiInference(resolved, (chars) =>
-        emitHarnessEvent(sessionId, runId, { type: 'rsi_output', chars })
+    ? rsiInference(
+        resolved,
+        (chars) => emitHarnessEvent(sessionId, runId, { type: 'rsi_output', chars }),
+        game?.image
       )
     : undefined
   const team = input.agents
     ? await prepareTeam({
         plan: input.agents,
+        objective: goal.objective,
+        gameGoal: input.gameDevelopment?.objective,
         pi,
         event: teamEvents(sessionId, runId),
         signal,
@@ -1703,6 +1752,7 @@ async function executeRsiTask(
   emitHarnessEvent(sessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
   const config = goal.resumeOptions.rsi
   const result = await runRsiLoop({
+    game,
     home,
     workspace,
     id: goal.id,
@@ -1729,7 +1779,7 @@ async function executeRsiTask(
       if (!config.allowEdits || signal.aborted || approvalSignal.aborted) return false
       return approveTask(sessionId, question, changes, approvalSignal)
     }
-  })
+  }).finally(() => game?.close())
   signal.throwIfAborted()
   const { text, progress, completed } = result
   // The final report is a transcript entry, not an additional inference. Usage is in RSI progress.
@@ -1895,16 +1945,18 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     rejectStart(formatBi(staleGoal))
     return
   }
-  if (input.rsi !== undefined || input.agents) {
+  if (input.rsi !== undefined || input.agents || input.gameDevelopment) {
     if (waiter) {
       rejectStart(formatBi(invalidRsi))
       return
     }
     try {
       const text =
-        input.agents && (input.agents.remote || !input.rsi)
-          ? await executeDelegatedTask(runner, input)
-          : await executeRsiTask(runner, input, resuming)
+        input.gameDevelopment && !input.rsi
+          ? await executeGameTask(runner, input)
+          : input.agents && (input.agents.remote || !input.rsi)
+            ? await executeDelegatedTask(runner, input)
+            : await executeRsiTask(runner, input, resuming)
       emitRunEnd(text)
     } catch (error) {
       if (runner.abortRequested || runner.rsiAbort?.signal.aborted) {
@@ -2786,6 +2838,20 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
   if (!task && !input?.persistentResume) return { started: false, message: '任务内容为空' }
 
   const key = input.sessionId?.trim() || '__default__'
+  if (input.gameDevelopment !== undefined) {
+    if (
+      input.mode !== 'craft' ||
+      key === '__default__' ||
+      task.startsWith('/') ||
+      input.agents?.remote ||
+      input.persistentResume ||
+      !rsiWorkspace(input.workspace) ||
+      (input.rsi ? !input.rsi.allowEdits : input.agents && !input.agents.allowEdits) ||
+      !(await import('./gameDevelopment')).validGameBinding(input.gameDevelopment)
+    )
+      return { started: false, message: formatBi(badTeam) }
+    input = { ...input, gameDevelopment: structuredClone(input.gameDevelopment) }
+  }
   if (input.agents !== undefined) {
     const plan = input.agents
     const workspace =

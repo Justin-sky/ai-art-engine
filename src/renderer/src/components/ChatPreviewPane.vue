@@ -3,12 +3,14 @@ import {
   computed,
   defineAsyncComponent,
   nextTick,
+  onMounted,
   onBeforeUnmount,
   ref,
   shallowRef,
   watch
 } from 'vue'
 import { gameEntryPath } from '../features/chat/gameWorkspace'
+import type { AgentPlan } from '@shared/agents'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { usePreviewSplit } from '../features/chat/previewFiles'
 import {
@@ -38,13 +40,14 @@ const props = defineProps<{
   workspace: string
   workspaceName: string
   sessionId?: string
+  agents?: AgentPlan
 }>()
 const emit = defineEmits<{
   close: []
   open: [file: ChatPreviewFile]
   reveal: [file: ChatPreviewFile]
   prompt: [text: string]
-  editAsset: [id: string]
+  develop: [text: string]
 }>()
 const { t } = useStudioI18n()
 const project = useProjectStore()
@@ -78,9 +81,27 @@ const game = ref<InstanceType<typeof ChatGameWorkspace>>()
 const gameRequest = shallowRef<{ path: string }>()
 const gameTab = computed(() => tabs.some((tab) => tab.content.kind === 'game'))
 const gameActive = computed(() => active.value?.content.kind === 'game')
-const gameContext = computed(() =>
-  gameActive.value && props.visible ? game.value?.context : undefined
-)
+// A game tab binds its target to the session. Switching to source must not silently change the task.
+const gameContext = computed(() => (gameTab.value ? game.value?.context : undefined))
+const bindingKey = 'studio.game.bound.' + JSON.stringify([props.workspace, props.sessionId])
+let disposing = false
+watch(gameTab, (attached) => {
+  if (disposing || !props.sessionId) return
+  try {
+    if (attached) localStorage.setItem(bindingKey, '1')
+    else localStorage.removeItem(bindingKey)
+  } catch {
+    /* Optional preference. */
+  }
+})
+onMounted(() => {
+  if (!props.sessionId || !props.workspace || props.agents?.remote) return
+  try {
+    if (localStorage.getItem(bindingKey) === '1' && !hasTabs.value) openGame()
+  } catch {
+    /* Optional preference. */
+  }
+})
 const playable = computed(() =>
   active.value?.content.kind === 'text'
     ? gameEntryPath(active.value.file.path, props.workspace)
@@ -96,7 +117,19 @@ function openGame(path?: string): void {
 function gameBuilt(path: string): void {
   game.value?.built(path)
 }
-defineExpose({ openFile, openChanges, hasTabs, openGame, gameActive, gameContext, gameBuilt })
+const beforeGameTask = (develop = false) => game.value?.beforeTask(develop)
+const consumeFeedback = (id?: string) => game.value?.consume(id)
+defineExpose({
+  openFile,
+  openChanges,
+  hasTabs,
+  openGame,
+  gameActive,
+  gameContext,
+  gameBuilt,
+  beforeGameTask,
+  consumeFeedback
+})
 const { showFiles, split, fileColumn, toggleFiles, resizeFiles, resetFiles, saveSplit } =
   usePreviewSplit(props, active, () => gameActive.value)
 
@@ -216,6 +249,7 @@ watch(
   { flush: 'post' }
 )
 onBeforeUnmount(() => {
+  disposing = true
   media.value?.pause()
   clear()
 })
@@ -379,9 +413,12 @@ async function copyCode(event: MouseEvent): Promise<void> {
       :workspace-name="workspaceName"
       :session-id="sessionId"
       :request="gameRequest"
-      @open="openFile({ path: $event, workspace })"
+      @open="
+        (path, line) =>
+          openFile({ path, workspace, ...(line ? { range: { start: line, end: line } } : {}) })
+      "
       @prompt="emit('prompt', $event)"
-      @edit-asset="emit('editAsset', $event)"
+      @develop="emit('develop', $event)"
       @changed="tree?.refresh()"
     />
     <div

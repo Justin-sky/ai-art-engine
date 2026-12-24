@@ -1,4 +1,5 @@
-import { clipboard, ipcMain } from 'electron'
+import { app, clipboard, ipcMain } from 'electron'
+import { gameNative, gameNativeJob, stopNativeJobs } from './services/gameNativeService'
 import { IpcChannels } from '@shared/ipc'
 import type { AppSettings, ProjectConfig, AssetInfo } from '@shared/domain'
 import type {
@@ -102,19 +103,23 @@ import {
   prepareBlenderDshJob
 } from './services/blenderDshJobService'
 import { buildGamePlayProject } from './services/gamePlayBuildService'
+import { readGamePlayMetadata } from './services/gamePlayJobService'
+import { manageGameVersions } from './services/gameVersionService'
 import {
   inspectGameWorkspace,
   readGameWorkspaceHtml,
   exportGameWorkspaceHtml,
   createGameWorkspace,
   buildGameWorkspace,
-  gameWorkspaceJob
+  gameWorkspaceJob,
+  gameStudio
 } from './services/gameWorkspaceService'
 import { syncGameEngineBundleToDirectory } from './services/gameEngineSyncService'
 import { settingsService } from './services/settingsService'
 import { updateService } from './services/updateService'
 import {
   applyBlenderMcpSettings,
+  ensureGamePlayAsset,
   getBlenderMcpInfoFresh,
   getMcpServerInfo,
   receiveAskUserAnswer,
@@ -183,6 +188,9 @@ function handle<T>(channel: string, fn: (...args: never[]) => Promise<T> | T): v
 }
 
 export function registerIpcHandlers(): void {
+  handle(IpcChannels.GAME_NATIVE, gameNative)
+  handle(IpcChannels.GAME_NATIVE_JOB, gameNativeJob)
+  app.once('will-quit', stopNativeJobs)
   handle(IpcChannels.CLIPBOARD_WRITE_TEXT, (text: string) => {
     clipboard.writeText(String(text ?? ''))
   })
@@ -198,6 +206,27 @@ export function registerIpcHandlers(): void {
   handle(IpcChannels.GAME_WORKSPACE_CREATE, createGameWorkspace)
   handle(IpcChannels.GAME_WORKSPACE_BUILD, buildGameWorkspace)
   handle(IpcChannels.GAME_WORKSPACE_JOB, gameWorkspaceJob)
+  handle(IpcChannels.GAME_STUDIO, gameStudio)
+  handle(IpcChannels.GAME_AGENT_DESK, async (input: import('@shared/gameAgent').GameDeskInput) => {
+    const result = await (await import('./services/gameAgentService')).gameAgentDesk(input)
+    if (input.action === 'accept' && result.candidate?.status === 'accepted') {
+      // Source and dist are already committed. An asset library error must not
+      // make the user retry the irreversible part of acceptance.
+      try {
+        const { gameRoot } = await import('./services/gameAgentJournal')
+        const projectRelativeDir = input.projectRelativeDir
+        ensureGamePlayAsset({
+          ...readGamePlayMetadata(gameRoot(input)),
+          projectRelativeDir,
+          buildHtmlRelativePath: projectRelativeDir + '/dist/single.html'
+        })
+      } catch (e) {
+        result.assetError = String(e).slice(0, 300)
+      }
+    }
+    return result
+  })
+  handle(IpcChannels.GAME_VERSIONS, manageGameVersions)
 
   handle(IpcChannels.DIALOG_SELECT_DIRECTORY, () => projectService.selectDirectory())
   handle(IpcChannels.DIALOG_SELECT_PROJECT, () => projectService.selectProject())

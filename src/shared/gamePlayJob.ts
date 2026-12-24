@@ -7,7 +7,8 @@
  */
 
 /** 工程根下存放可玩 HTML 作业的目录（相对路径，正斜杠） */
-export const GAME_PLAY_PROJECT_ROOT = 'Cache/GamePlayJobs'
+export const GAME_PLAY_PROJECT_ROOT = 'Games'
+export const LEGACY_GAME_PLAY_PROJECT_ROOT = 'Cache/GamePlayJobs'
 
 export type GamePlayJobMode = '2d' | '3d' | 'auto'
 
@@ -16,7 +17,7 @@ export type GamePlayJobStatus = 'ready' | 'building' | 'done' | 'error'
 /** 单条状态快照：日志只回尾部，避免把整个 npm install 输出灌进对话 */
 export interface GamePlayJobSnapshot {
   jobId: string
-  /** 相对工程根，如 Cache/GamePlayJobs/<id>/project */
+  /** 相对工程根，如 Games/<id>/project */
   projectRelativeDir: string
   mode: GamePlayJobMode
   status: GamePlayJobStatus
@@ -148,10 +149,12 @@ export function resolveGamePlayProjectRelativeDir(raw: string | undefined): stri
     .replace(/^\/+/, '')
     .trim()
   if (!rel || rel.includes('..')) return null
-  const prefix = `${GAME_PLAY_PROJECT_ROOT}/`
-  if (!rel.startsWith(prefix) || !rel.endsWith('/project')) return null
-  const jobId = rel.slice(prefix.length, -'/project'.length)
-  if (!jobId || jobId.includes('/')) return null
+  const root = [GAME_PLAY_PROJECT_ROOT, LEGACY_GAME_PLAY_PROJECT_ROOT].find((dir) =>
+    rel.startsWith(dir + '/')
+  )
+  if (!root || !rel.endsWith('/project')) return null
+  const jobId = rel.slice(root.length + 1, -'/project'.length)
+  if (!/^[a-zA-Z0-9][\w-]{0,127}$/.test(jobId)) return null
   return rel
 }
 
@@ -167,7 +170,7 @@ export function appendGamePlayJobLog(logs: string[], line: string): void {
 export function gamePlayJobIdOf(projectRelativeDir: string): string | null {
   const rel = resolveGamePlayProjectRelativeDir(projectRelativeDir)
   if (!rel) return null
-  return rel.slice(`${GAME_PLAY_PROJECT_ROOT}/`.length, -'/project'.length) || null
+  return rel.split('/').at(-2) ?? null
 }
 
 export function gamePlayJobLogTail(logs: readonly string[]): string[] {
@@ -219,6 +222,7 @@ function normalizeProjectDirKey(raw: unknown): string {
     .replace(/\\/g, '/')
     .replace(/\/+$/, '')
     .toLowerCase()
+    .replace(/^cache\/gameplayjobs\//, 'games/')
 }
 
 /**

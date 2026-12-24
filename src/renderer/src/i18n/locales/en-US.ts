@@ -1456,6 +1456,8 @@ export default {
     },
     panel: {
       workspace: 'Workspace',
+      hideWorkspace: 'Hide workspace and show only AI Chat',
+      showWorkspace: 'Show workspace',
       tools: 'Tools',
       assets: 'Assets',
       inspector: 'Inspector',

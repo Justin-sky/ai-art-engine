@@ -10,10 +10,11 @@
     class="studio"
     :class="{
       'is-workspace-fullscreen': isWorkspaceFullscreen,
-      'is-chat-fullscreen': isChatFullscreen
+      'is-chat-fullscreen': isChatExpanded,
+      'is-chat-only': isChatOnly
     }"
   >
-    <div v-show="!isAnyFullscreen" class="studio-toolbar">
+    <div v-show="!isDockExpanded" class="studio-toolbar">
       <div class="toolbar-panel-toggles toolbar-panel-toggles-left">
         <button
           type="button"
@@ -53,6 +54,36 @@
             />
           </svg>
           <span class="panel-toggle-label">{{ t('studio.panel.assets') }}</span>
+        </button>
+        <button
+          type="button"
+          class="panel-toggle-btn workspace-visibility-toggle"
+          :class="{ 'is-active': !isChatOnly }"
+          :title="t('studio.panel.hideWorkspace')"
+          :aria-label="t('studio.panel.hideWorkspace')"
+          :aria-pressed="!isChatOnly"
+          @click="enterChatOnly"
+        >
+          <svg
+            class="panel-toggle-svg"
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect
+              x="1.5"
+              y="2.5"
+              width="13"
+              height="11"
+              rx="2"
+              stroke="currentColor"
+              stroke-width="1.3"
+            />
+            <rect x="5" y="4" width="6" height="8" rx="0.6" fill="currentColor" />
+          </svg>
+          <span class="panel-toggle-label">{{ t('studio.panel.workspace') }}</span>
         </button>
       </div>
       <span class="toolbar-sep" aria-hidden="true" />
@@ -181,7 +212,7 @@
       </div>
     </div>
     <div class="studio-main">
-      <WorkspaceToolbar v-show="!isAnyFullscreen" class="studio-left-tool-rail" />
+      <WorkspaceToolbar v-show="!isDockExpanded" class="studio-left-tool-rail" />
       <DockviewVue
         class="studio-dock"
         :theme="dockTheme"
@@ -194,7 +225,7 @@
         @ready="onReady"
       />
       <StudioSideToolBar
-        v-show="!isAnyFullscreen"
+        v-show="!isDockExpanded"
         :chat-open="chatPanelVisible"
         @toggle-chat="toggleChatPanel"
         @toggle-side="toggleSidePanel"
@@ -326,9 +357,15 @@ const editor = useEditorKernel()
 const taskStore = useGraphTaskStore()
 const runLogsStore = useGraphRunLogsStore()
 const mcpActivities = useMcpActivitiesStore()
-const { isWorkspaceFullscreen, isChatFullscreen, exitWorkspaceFullscreen, exitChatFullscreen } =
-  useWorkspaceFullscreen()
-const isAnyFullscreen = computed(() => isWorkspaceFullscreen.value || isChatFullscreen.value)
+const {
+  isWorkspaceFullscreen,
+  isChatExpanded,
+  isChatOnly,
+  exitWorkspaceFullscreen,
+  enterChatOnly,
+  showWorkspace
+} = useWorkspaceFullscreen()
+const isDockExpanded = computed(() => isWorkspaceFullscreen.value || isChatExpanded.value)
 
 /**
  * 任务按钮角标：工作流任务 + 运行中的 MCP 旁路活动（外部 Agent 触发的
@@ -441,9 +478,13 @@ async function onSaveDraftConfirm(payload: {
 
 const chatPanelVisible = ref(true)
 
+function isChatPanelVisible(panel: IDockviewPanel | undefined): boolean {
+  // Dockview may mark a tab visible while its containing group is still hidden.
+  return !!panel && panel.group.api.isVisible && panel.api.isVisible
+}
+
 function syncChatPanelState(api: DockviewApi): void {
-  const panel = api.getPanel(CHAT_PANEL_ID)
-  chatPanelVisible.value = !!panel && panel.api.isVisible
+  chatPanelVisible.value = isChatPanelVisible(api.getPanel(CHAT_PANEL_ID))
 }
 
 function toggleSidePanel(id: SidePanelId): void {
@@ -473,7 +514,7 @@ function toggleChatPanel(): void {
     syncChatPanelState(api)
     return
   }
-  const nextVisible = !panel.api.isVisible
+  const nextVisible = !isChatPanelVisible(panel)
   setChatPanelVisible(api, nextVisible, chat)
   syncChatPanelState(api)
 }
@@ -494,9 +535,9 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
   if (!e.shiftKey && !e.altKey && !isEditableKeyboardTarget(target)) {
     if (key === 'b') {
       e.preventDefault()
-      if (isAnyFullscreen.value) {
+      if (isDockExpanded.value) {
         if (isWorkspaceFullscreen.value) exitWorkspaceFullscreen()
-        if (isChatFullscreen.value) exitChatFullscreen()
+        if (isChatExpanded.value) showWorkspace()
         requestAnimationFrame(() => toggleSidePanel('assets'))
         return
       }
@@ -505,9 +546,9 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
     }
     if (key === 'i') {
       e.preventDefault()
-      if (isAnyFullscreen.value) {
+      if (isDockExpanded.value) {
         if (isWorkspaceFullscreen.value) exitWorkspaceFullscreen()
-        if (isChatFullscreen.value) exitChatFullscreen()
+        if (isChatExpanded.value) showWorkspace()
         requestAnimationFrame(() => toggleSidePanel('inspector'))
         return
       }
@@ -516,8 +557,8 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
     }
     if (key === 'j') {
       e.preventDefault()
-      if (isChatFullscreen.value) {
-        exitChatFullscreen()
+      if (isChatExpanded.value) {
+        showWorkspace()
         return
       }
       if (isWorkspaceFullscreen.value) {
@@ -727,7 +768,7 @@ function createDefaultLayout(api: DockviewApi): void {
 }
 
 function ensureCorePanels(api: DockviewApi): void {
-  if (layoutMutating || isAnyFullscreen.value || api.hasMaximizedGroup()) return
+  if (layoutMutating || isDockExpanded.value || api.hasMaximizedGroup()) return
 
   const legacyTools = api.getPanel(WORKSPACE_TOOLS_PANEL_ID)
   if (legacyTools) api.removePanel(legacyTools)
@@ -825,10 +866,10 @@ function isStoredLayoutCompatible(raw: string): boolean {
 }
 
 function persistLayout(api: DockviewApi): void {
-  if (layoutMutating || isAnyFullscreen.value || api.hasMaximizedGroup()) return
+  if (layoutMutating || isDockExpanded.value || api.hasMaximizedGroup()) return
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
-    if (dockApi.value !== api || layoutMutating || isAnyFullscreen.value || api.hasMaximizedGroup())
+    if (dockApi.value !== api || layoutMutating || isDockExpanded.value || api.hasMaximizedGroup())
       return
     try {
       const data = api.toJSON() as unknown
@@ -949,7 +990,7 @@ function onReady(event: DockviewReadyEvent): void {
     }
   })
   layoutDisposable = api.onDidLayoutChange(() => {
-    if (isAnyFullscreen.value || api.hasMaximizedGroup()) return
+    if (isDockExpanded.value || api.hasMaximizedGroup()) return
     persistLayout(api)
     handleSidePanelLayoutMaybeStacked(api)
     syncChatPanelState(api)
@@ -959,7 +1000,7 @@ function onReady(event: DockviewReadyEvent): void {
   maximizedGroupDisposable = api.onDidMaximizedGroupChange((event) => {
     if (!event.isMaximized) {
       if (isWorkspaceFullscreen.value) exitWorkspaceFullscreen()
-      if (isChatFullscreen.value) exitChatFullscreen()
+      if (isChatExpanded.value) showWorkspace()
     }
   })
   willShowOverlayDisposable = api.onWillShowOverlay((event) => {
@@ -1079,8 +1120,8 @@ function onReady(event: DockviewReadyEvent): void {
     }
     if (panel.id === CHAT_PANEL_ID) {
       chatPanelVisible.value = false
-      if (isChatFullscreen.value) {
-        exitChatFullscreen()
+      if (isChatExpanded.value) {
+        showWorkspace()
       }
     }
     if ((PANEL_IDS as readonly string[]).includes(panel.id)) {
@@ -1133,7 +1174,7 @@ let dockedChat:
   { panel: IDockviewPanel; chat: number; assets?: number; inspector?: number } | undefined
 
 function restoreDockColumns(api: DockviewApi): void {
-  if (isAnyFullscreen.value || api.hasMaximizedGroup() || dockApi.value !== api) return
+  if (isDockExpanded.value || api.hasMaximizedGroup() || dockApi.value !== api) return
   if (dockedChat && api.getPanel(CHAT_PANEL_ID) === dockedChat.panel) {
     rebalanceHorizontalColumns(api, dockedChat)
   }
@@ -1160,7 +1201,7 @@ watch(isWorkspaceFullscreen, (fs) => {
         console.warn('[studio] maximizeGroup failed', err)
       }
     }
-  } else if (!isChatFullscreen.value && api.hasMaximizedGroup()) {
+  } else if (!isChatExpanded.value && api.hasMaximizedGroup()) {
     try {
       api.exitMaximizedGroup()
     } catch (err) {
@@ -1173,11 +1214,22 @@ watch(isWorkspaceFullscreen, (fs) => {
   })
 })
 
-watch(isChatFullscreen, (fs) => {
+let chatOnlyLayout: { chatHidden: boolean; activePanel?: IDockviewPanel } | undefined
+watch(isChatExpanded, (fs) => {
   const api = dockApi.value
   if (!api) return
   if (fs) {
     let chatPanel = api.getPanel(CHAT_PANEL_ID)
+    if (isChatOnly.value) {
+      const chatHidden = !chatPanel?.group.api.isVisible
+      chatOnlyLayout = {
+        chatHidden,
+        activePanel:
+          chatHidden && api.activePanel?.id === CHAT_PANEL_ID
+            ? resolveCenterTargetPanel(api)
+            : api.activePanel
+      }
+    }
     if (!chatPanel) {
       const { chat } = defaultSideWidths()
       chatPanel = api.addPanel({
@@ -1192,7 +1244,7 @@ watch(isChatFullscreen, (fs) => {
         minimumWidth: CHAT_PANEL_MIN_WIDTH
       })
     }
-    if (!chatPanel.api.isVisible) {
+    if (!isChatPanelVisible(chatPanel)) {
       const { chat } = defaultSideWidths()
       setChatPanelVisible(api, true, chat)
     }
@@ -1235,9 +1287,29 @@ watch(isChatFullscreen, (fs) => {
     }
   }
   requestAnimationFrame(() => {
-    if (fs !== isChatFullscreen.value || dockApi.value !== api) return
+    if (fs !== isChatExpanded.value || dockApi.value !== api) return
     relayoutDockToContainer(api)
-    if (!fs) restoreDockColumns(api)
+    if (!fs) {
+      restoreDockColumns(api)
+      const previous = chatOnlyLayout
+      chatOnlyLayout = undefined
+      if (previous && !isWorkspaceFullscreen.value) {
+        const panel = previous.activePanel
+        if (
+          panel &&
+          panel.id !== CHAT_PANEL_ID &&
+          api.activePanel?.id === CHAT_PANEL_ID &&
+          api.getPanel(panel.id) === panel &&
+          panel.group.api.isVisible
+        ) {
+          panel.api.setActive()
+        }
+        if (previous.chatHidden) {
+          setChatPanelVisible(api, false, defaultSideWidths().chat)
+        }
+        syncChatPanelState(api)
+      }
+    }
   })
 })
 
@@ -1389,6 +1461,8 @@ function getTabContextMenuItems(params: GetTabContextMenuItemsParams) {
 }
 
 function cleanupDockInstance(): void {
+  if (isChatOnly.value) showWorkspace()
+  chatOnlyLayout = undefined
   dockedChat = undefined
   registerSidePanelDockApi(null)
   if (saveTimer) {

@@ -1425,6 +1425,8 @@ export default {
     },
     panel: {
       workspace: '工作区',
+      hideWorkspace: '隐藏工作区，仅显示 AI 对话',
+      showWorkspace: '显示工作区',
       tools: '工具',
       assets: '资产',
       inspector: '参数',

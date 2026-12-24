@@ -39,6 +39,7 @@ function resumeOptions(input: ResumeOptions, workspace: string): ResumeOptions {
   return {
     workspace,
     ...(input.agents ? { agents: structuredClone(input.agents) } : {}),
+    ...(input.gameDevelopment ? { gameDevelopment: structuredClone(input.gameDevelopment) } : {}),
     ...(input.rsi ? { rsi: structuredClone(input.rsi) } : {}),
     sandboxMode:
       input.sandboxMode === 'danger-full-access' ? 'danger-full-access' : 'workspace-write',

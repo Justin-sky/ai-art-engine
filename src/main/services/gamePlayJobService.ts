@@ -5,17 +5,16 @@
  * 为什么由宿主跑 npm：与既有 brief 的禁止项一致，且沙箱里 npm 行为不确定；
  * 产物必须落在约定位置（`<project>/dist/single.html`）才能被沙盒按路径读取。
  *
- * 作业记录留在内存（一次对话内完成提交 / 轮询）；磁盘上的工程目录才是可长期引用的句柄，
- * 所以工具入参同时接受 `projectRelativeDir`。
+ * 构建中从内存轮询，完结时保留输入、报告和通过检测的产物。旧缓存工程只复制一次。
  */
 import { randomUUID } from 'crypto'
 import {
   copyFileSync,
-  mkdirSync,
-  readFileSync,
+  lstatSync,
+  readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync
 } from 'fs'
 import { dirname, join, posix } from 'path'
@@ -33,10 +32,23 @@ import {
   type GamePlaySmokeReport
 } from '@shared/gamePlayJob'
 import { projectService } from './projectService'
-import { readJsonFile, writeJsonAtomic } from '../repositories/jsonFile'
+import { writeJsonAtomic } from '../repositories/jsonFile'
 import { writeNodeGamePlayScaffold } from './gamePlayScaffold'
 import { buildGamePlayProject, listScaffoldFiles } from './gamePlayBuildService'
 import { runGamePlaySmokeTest } from './gamePlaySmokeService'
+import {
+  checkedBytes,
+  migrateLegacyGameProject,
+  regularFile,
+  safeDirectory,
+  type SourceFile
+} from './gameProjectStorage'
+import {
+  captureGameInputs,
+  latestGameBuild,
+  recordGameBuild,
+  verifyGameInputs
+} from './gameVersionService'
 
 interface GamePlayJobRecord {
   jobId: string
@@ -83,7 +95,9 @@ interface GamePlayMetadata {
 /** Store the host metadata beside the project, outside the Agent's editable scaffold. */
 export function readGamePlayMetadata(projectAbs: string): GamePlayMetadata {
   try {
-    const saved = readJsonFile<GamePlayMetadata>(join(dirname(projectAbs), 'mode.json'))
+    const saved = JSON.parse(
+      checkedBytes(join(dirname(projectAbs), 'mode.json')).toString()
+    ) as GamePlayMetadata
     if (saved.mode === 'auto' || saved.mode === '2d' || saved.mode === '3d') {
       return { mode: saved.mode, title: typeof saved.title === 'string' ? saved.title : undefined }
     }
@@ -91,16 +105,14 @@ export function readGamePlayMetadata(projectAbs: string): GamePlayMetadata {
     // Older jobs only have the original HTML mode marker and package dependencies.
   }
   try {
-    const template = readFileSync(join(projectAbs, 'index.template.html'), 'utf8')
+    const template = checkedBytes(join(projectAbs, 'index.template.html')).toString()
     const mode = template.match(/<!--\s*game-mode:\s*(2d|3d)\s*-->/)?.[1]
     if (mode) return { mode: normalizeGamePlayJobMode(mode) }
   } catch {
     // Custom projects may have replaced the template.
   }
   try {
-    const pkg = readJsonFile<{ dependencies?: Record<string, unknown> }>(
-      join(projectAbs, 'package.json')
-    )
+    const pkg = JSON.parse(checkedBytes(join(projectAbs, 'package.json')).toString())
     if (pkg.dependencies?.three) return { mode: '3d' }
   } catch {
     // Keep incomplete projects openable for repair.
@@ -173,12 +185,13 @@ export function prepareGamePlayProject(input: {
     const jobIdFromPath = gamePlayJobIdOf(existingRel)
     if (!jobIdFromPath) throw new Error(gamePlayJobError('BAD_PROJECT'))
     jobId = jobIdFromPath
-    projectRelativeDir = existingRel
-    projectAbs = join(root, ...existingRel.split('/'))
-    if (!statSync(projectAbs, { throwIfNoEntry: false })?.isDirectory()) {
+    try {
+      projectRelativeDir = migrateLegacyGameProject(root, existingRel)
+      projectAbs = safeDirectory(realpathSync.native(root), projectRelativeDir)
+    } catch {
       throw new Error(gamePlayJobError('BAD_PROJECT'))
     }
-    const existing = records.get(jobId)
+    const existing = records.get(jobId) ?? latestGameBuild(root, jobId)
     if (existing) {
       // Do not replace an in-flight job, its callback, or its most recent smoke report.
       return {
@@ -195,7 +208,7 @@ export function prepareGamePlayProject(input: {
   } else {
     jobId = randomUUID()
     projectRelativeDir = `${GAME_PLAY_PROJECT_ROOT}/${jobId}/project`
-    projectAbs = join(root, ...projectRelativeDir.split('/'))
+    projectAbs = safeDirectory(realpathSync.native(root), projectRelativeDir, true)
     writeNodeGamePlayScaffold(projectAbs, mode)
     writeJsonAtomic(join(dirname(projectAbs), 'mode.json'), { mode, title })
   }
@@ -218,7 +231,9 @@ export function prepareGamePlayProject(input: {
 async function buildCandidate(projectAbs: string, record: GamePlayJobRecord) {
   const target = join(projectAbs, 'dist', 'single.html')
   const backup = join(dirname(projectAbs), `.previous-${randomUUID()}.tmp`)
-  const previous = statSync(target, { throwIfNoEntry: false })
+  if (lstatSync(join(projectAbs, 'dist'), { throwIfNoEntry: false }))
+    safeDirectory(projectAbs, 'dist')
+  const previous = regularFile(target)
   if (previous) copyFileSync(target, backup)
   try {
     return await buildGamePlayProject(
@@ -232,7 +247,9 @@ async function buildCandidate(projectAbs: string, record: GamePlayJobRecord) {
       true
     )
   } finally {
-    const current = statSync(target, { throwIfNoEntry: false })
+    if (lstatSync(join(projectAbs, 'dist'), { throwIfNoEntry: false }))
+      safeDirectory(projectAbs, 'dist')
+    const current = regularFile(target)
     if (previous) {
       if (
         !current ||
@@ -240,7 +257,7 @@ async function buildCandidate(projectAbs: string, record: GamePlayJobRecord) {
         current.ctimeMs !== previous.ctimeMs ||
         current.size !== previous.size
       ) {
-        mkdirSync(dirname(target), { recursive: true })
+        safeDirectory(projectAbs, 'dist', true)
         renameSync(backup, target)
       } else {
         rmSync(backup)
@@ -266,13 +283,14 @@ export function startGamePlayBuild(input: {
   onSettled?: (snapshot: GamePlayJobSnapshot) => void
 }): GamePlayJobSnapshot {
   const root = requireProjectRoot()
-  const projectRelativeDir = resolveGamePlayProjectRelativeDir(input.projectRelativeDir)
-  if (!projectRelativeDir) throw new Error(gamePlayJobError('BAD_PROJECT'))
+  const requested = resolveGamePlayProjectRelativeDir(input.projectRelativeDir)
+  if (!requested) throw new Error(gamePlayJobError('BAD_PROJECT'))
+  const projectRelativeDir = migrateLegacyGameProject(root, requested)
 
   const records = recordsFor(root)
   const jobId = gamePlayJobIdOf(projectRelativeDir)
   if (!jobId) throw new Error(gamePlayJobError('BAD_PROJECT'))
-  const projectAbs = join(root, projectRelativeDir)
+  const projectAbs = safeDirectory(realpathSync.native(root), projectRelativeDir)
   const existing = records.get(jobId)
   if (existing?.status === 'building') {
     return snapshot(existing)
@@ -299,7 +317,9 @@ export function startGamePlayBuild(input: {
   records.set(record.jobId, record)
 
   void (async () => {
+    let source: SourceFile[] | undefined
     try {
+      source = captureGameInputs(root, projectRelativeDir)
       const built = await buildCandidate(projectAbs, record)
       assertCurrentRoot(root)
       appendGamePlayJobLog(
@@ -310,14 +330,17 @@ export function startGamePlayBuild(input: {
       // 不必再多问一次（体检约几秒，相对 npm install 可忽略）
       appendGamePlayJobLog(record.logs, 'smoke: playtest gate (hidden window)…')
       const candidate = posix.join(posix.dirname(projectRelativeDir), `.check-${randomUUID()}.html`)
-      const candidateAbs = join(root, candidate)
+      const candidateAbs = join(
+        dirname(safeDirectory(realpathSync.native(root), projectRelativeDir)),
+        posix.basename(candidate)
+      )
       writeFileSync(candidateAbs, built.html, { flag: 'wx' })
       try {
         record.smoke = await runGamePlaySmokeTest({ htmlRelativePath: candidate })
         assertCurrentRoot(root)
         if (record.smoke.ok) {
-          const published = join(root, built.buildHtmlRelativePath)
-          mkdirSync(dirname(published), { recursive: true })
+          source = verifyGameInputs(root, projectRelativeDir, source)
+          const published = join(safeDirectory(projectAbs, 'dist', true), 'single.html')
           renameSync(candidateAbs, published)
           record.smoke.htmlRelativePath = built.buildHtmlRelativePath
           record.buildHtmlRelativePath = built.buildHtmlRelativePath
@@ -353,6 +376,14 @@ export function startGamePlayBuild(input: {
         }
         console.error('[gameplay] onSettled failed', error)
       }
+      if (source) {
+        try {
+          recordGameBuild(root, source, snapshot(record))
+        } catch (error) {
+          appendGamePlayJobLog(record.logs, 'Version archive failed: ' + String(error))
+          console.error('[gameplay] version archive failed', error)
+        }
+      }
     }
   })()
 
@@ -368,8 +399,15 @@ export function setGamePlayJobAsset(jobId: string, assetId: string): void {
 }
 
 export function getGamePlayJob(jobId: string): GamePlayJobSnapshot | null {
-  const record = currentRecords()?.get(String(jobId ?? '').trim())
-  return record ? snapshot(record) : null
+  if (!projectService.isOpen()) return null
+  const id = String(jobId ?? '').trim()
+  const record = currentRecords()?.get(id)
+  return record ? snapshot(record) : latestGameBuild(projectService.getRoot(), id)
+}
+
+/** A restored game reads the report linked to its version, not the last in-memory build. */
+export function forgetGamePlayJob(jobId: string): void {
+  currentRecords()?.delete(jobId)
 }
 
 /** 按工程目录取当前作业（工具在起活动前要拿标题；没有记录则返回 null） */
@@ -383,11 +421,22 @@ export function getGamePlayJobByProjectDir(
 }
 
 export function listGamePlayJobs(): GamePlayJobSnapshot[] {
-  const records = currentRecords()
-  if (!records) return []
-  return [...records.values()]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((record) => snapshot(record))
+  if (!projectService.isOpen()) return []
+  const root = projectService.getRoot()
+  const jobs = new Map(
+    [...(currentRecords()?.entries() ?? [])].map(([id, job]) => [id, snapshot(job)])
+  )
+  try {
+    const games = safeDirectory(realpathSync.native(root), GAME_PLAY_PROJECT_ROOT)
+    for (const id of readdirSync(games).slice(0, 128)) {
+      if (jobs.has(id)) continue
+      const saved = latestGameBuild(root, id)
+      if (saved) jobs.set(id, saved)
+    }
+  } catch {
+    // Empty Studio projects don't have a games directory yet.
+  }
+  return [...jobs.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
 /** 测试用：清空内存记录（避免用例间串味） */

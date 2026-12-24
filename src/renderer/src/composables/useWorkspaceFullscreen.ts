@@ -13,6 +13,8 @@ import { computed, ref } from 'vue'
  */
 const workspaceFullscreenRef = ref(false)
 const chatFullscreenRef = ref(false)
+// A windowed chat-only layout survives entering and leaving native chat fullscreen.
+const chatOnlyRef = ref(false)
 const nativeHtmlFullscreenRef = ref(false)
 let listenersInstalled = false
 
@@ -50,7 +52,10 @@ export function installWorkspaceFullscreenListeners(): () => void {
         return
       }
       const target = event.target as HTMLElement | null
-      if (!workspaceFullscreenRef.value && target?.closest?.('.chat-panel')) {
+      if (
+        chatOnlyRef.value ||
+        (!workspaceFullscreenRef.value && target?.closest?.('.chat-panel'))
+      ) {
         enterChatFullscreen()
         return
       }
@@ -119,6 +124,7 @@ function exitNativeBrowserFullscreenIfIdle(): void {
 }
 
 export function enterWorkspaceFullscreen(options?: { requestBrowserFullscreen?: boolean }): void {
+  chatOnlyRef.value = false
   if (chatFullscreenRef.value) {
     chatFullscreenRef.value = false
   }
@@ -164,10 +170,24 @@ export function toggleChatFullscreen(options?: { requestBrowserFullscreen?: bool
   return true
 }
 
+function enterChatOnly(): void {
+  if (workspaceFullscreenRef.value) exitWorkspaceFullscreen()
+  chatOnlyRef.value = true
+}
+
+function showWorkspace(): void {
+  chatOnlyRef.value = false
+  if (chatFullscreenRef.value) exitChatFullscreen()
+}
+
 export function useWorkspaceFullscreen() {
   return {
     isWorkspaceFullscreen: computed(() => workspaceFullscreenRef.value),
     isChatFullscreen: computed(() => chatFullscreenRef.value),
+    isChatOnly: computed(() => chatOnlyRef.value),
+    isChatExpanded: computed(() => chatOnlyRef.value || chatFullscreenRef.value),
+    enterChatOnly,
+    showWorkspace,
     isNativeHtmlFullscreen: computed(() => nativeHtmlFullscreenRef.value),
     enterWorkspaceFullscreen,
     exitWorkspaceFullscreen,

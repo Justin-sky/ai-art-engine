@@ -70,7 +70,7 @@ describe('useWorkspaceFullscreen', () => {
     cleanup?.()
     cleanup = null
     exitWorkspaceFullscreen()
-    exitChatFullscreen()
+    useWorkspaceFullscreen().showWorkspace()
     vi.unstubAllGlobals()
   })
 
@@ -174,6 +174,50 @@ describe('useWorkspaceFullscreen', () => {
     expect(isChatFullscreen.value).toBe(false)
   })
 
+  it('hides the workspace in the current window and keeps that choice across F11 and native exit', () => {
+    const {
+      isChatOnly,
+      isChatExpanded,
+      isChatFullscreen,
+      isWorkspaceFullscreen,
+      enterChatOnly,
+      showWorkspace
+    } = useWorkspaceFullscreen()
+    enterChatOnly()
+    expect(isChatOnly.value).toBe(true)
+    expect(isChatExpanded.value).toBe(true)
+    expect(isChatFullscreen.value).toBe(false)
+    expect(docTarget.documentElement.requestFullscreen).not.toHaveBeenCalled()
+
+    winTarget.dispatchEvent(new KeyEvent('keydown', { key: 'F11' }))
+    expect(isChatFullscreen.value).toBe(true)
+    expect(isWorkspaceFullscreen.value).toBe(false)
+    mockFullscreenEl = null
+    docTarget.dispatchEvent(new Event('fullscreenchange'))
+    expect(isChatFullscreen.value).toBe(false)
+    expect(isChatExpanded.value).toBe(true)
+    expect(isChatOnly.value).toBe(true)
+
+    showWorkspace()
+    expect(isChatExpanded.value).toBe(false)
+    expect(docTarget.exitFullscreen).not.toHaveBeenCalled()
+  })
+
+  it('clears chat-only layout when opening a workbench or maximizing the canvas', () => {
+    const { isChatOnly, isChatExpanded, isWorkspaceFullscreen, enterChatOnly, showWorkspace } =
+      useWorkspaceFullscreen()
+    enterChatOnly()
+    enterChatFullscreen()
+    showWorkspace()
+    expect(docTarget.exitFullscreen).toHaveBeenCalledOnce()
+    expect(isChatExpanded.value).toBe(false)
+    enterChatOnly()
+    enterWorkspaceFullscreen({ requestBrowserFullscreen: false })
+    expect(isChatOnly.value).toBe(false)
+    expect(isChatExpanded.value).toBe(false)
+    expect(isWorkspaceFullscreen.value).toBe(true)
+  })
+
   it('places AI Chat fullscreen button on the far right of the AI Chat Dockview tab header instead of top toolbar', () => {
     const studioSrc = readFileSync(resolve('src/renderer/src/views/StudioView.vue'), 'utf8')
     const rightActionsSrc = readFileSync(
@@ -183,7 +227,9 @@ describe('useWorkspaceFullscreen', () => {
 
     expect(studioSrc).not.toContain('<WorkspaceFullscreenBtn')
     expect(studioSrc).toContain(':right-header-actions-component="dockRightHeaderActionsComponent"')
-    expect(studioSrc).toContain('watch(isChatFullscreen')
+    expect(studioSrc).toContain('watch(isChatExpanded')
+    expect(studioSrc).toContain('@click="enterChatOnly"')
+    expect(rightActionsSrc).toContain('@click.stop="showWorkspace"')
     expect(studioSrc).toContain('api.maximizeGroup(chatPanel)')
 
     expect(rightActionsSrc).toContain("activePanelId.value === 'chat'")

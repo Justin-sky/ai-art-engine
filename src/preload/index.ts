@@ -50,6 +50,8 @@ const api: StudioApi = {
   selectDirectory: () => ipcRenderer.invoke(IpcChannels.DIALOG_SELECT_DIRECTORY),
   selectProject: () => ipcRenderer.invoke(IpcChannels.DIALOG_SELECT_PROJECT),
   selectFiles: (filters?) => ipcRenderer.invoke(IpcChannels.DIALOG_SELECT_FILES, filters),
+  gameNative: (input) => ipcRenderer.invoke(IpcChannels.GAME_NATIVE, input),
+  gameNativeJob: (input) => ipcRenderer.invoke(IpcChannels.GAME_NATIVE_JOB, input),
   writeClipboardText: (text: string) => ipcRenderer.invoke(IpcChannels.CLIPBOARD_WRITE_TEXT, text),
   openGameplayDocument: (html: string) =>
     ipcRenderer.invoke(IpcChannels.GAMEPLAY_OPEN_DOCUMENT, html),
@@ -62,6 +64,9 @@ const api: StudioApi = {
   createGameWorkspace: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_CREATE, input),
   buildGameWorkspace: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_BUILD, input),
   gameWorkspaceJob: (input) => ipcRenderer.invoke(IpcChannels.GAME_WORKSPACE_JOB, input),
+  gameStudio: (input) => ipcRenderer.invoke(IpcChannels.GAME_STUDIO, input),
+  gameAgentDesk: (input) => ipcRenderer.invoke(IpcChannels.GAME_AGENT_DESK, input),
+  manageGameVersions: (input) => ipcRenderer.invoke(IpcChannels.GAME_VERSIONS, input),
 
   listAssets: () => ipcRenderer.invoke(IpcChannels.ASSET_LIST),
   importAssets: (input: ImportAssetsInput) => ipcRenderer.invoke(IpcChannels.ASSET_IMPORT, input),

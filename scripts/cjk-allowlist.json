@@ -151,11 +151,6 @@
     "src/renderer/src/components/ChatPanel.vue": [
       "/仍在等待|尚未返回|已提交给模型|接手任务|Still waiting|Waiting for/.test(last.text) &&",
       "/仍在等待|尚未返回|已提交给模型|接手任务|Still waiting|Waiting for/.test(text)",
-      ": '仙侠装备界面UI · 6层3D样板间'",
-      ": '免配 Key 秒开：仙侠装备 UI · 6 层 3D 爆炸拆解样板间'",
-      ": '内置 6 张高清矢量透明图层与游戏 UI 自动分组，一键体验「🧊 3D 全息层叠爆炸视图」、导出真实 PSD 与可点击 HTML5/Godot/Unity 预制体。'",
-      "{{ isEnChat ? '🚀 Open Live Demo' : '🚀 秒开样板间' }}",
-      ": '✨ 一句话爆款创作配方（点击即在当前画布搭图运行）'",
       "🚀 {{ isEnChat ? 'Open' : '打开文件' }}"
     ],
     "src/renderer/src/components/WorldTable.vue": [".review-status[data-status='已审核'] {"],
@@ -1453,14 +1448,7 @@
       "if ((includes('空镜', '空镜头', '无人', '没人') || is('empty')) && kinds.has('empty'))"
     ],
     "src/components/ChatAssetPreview.vue": ["🚀 {{ isEn ? 'Open File' : '一键打开文件' }}"],
-    "src/components/ChatPanel.vue": [
-      ": '仙侠装备界面UI · 6层3D样板间'",
-      ": '免配 Key 秒开：仙侠装备 UI · 6 层 3D 爆炸拆解样板间'",
-      ": '内置 6 张高清矢量透明图层与游戏 UI 自动分组，一键体验「🧊 3D 全息层叠爆炸视图」、导出真实 PSD 与可点击 HTML5/Godot/Unity 预制体。'",
-      "{{ isEnChat ? '🚀 Open Live Demo' : '🚀 秒开样板间' }}",
-      ": '✨ 一句话爆款创作配方（点击即在当前画布搭图运行）'",
-      "🚀 {{ isEnChat ? 'Open' : '打开文件' }}"
-    ],
+    "src/components/ChatPanel.vue": ["🚀 {{ isEnChat ? 'Open' : '打开文件' }}"],
     "src/components/dive/machinations/MxNumericalWorkbenchPanel.vue": [
       "nodes.find((n) => /power|战力|chips|筹码|orbs|鬼火|mana|水晶|gold|金币/i.test(n.label)) ??",
       "/power|战力|score|chips|筹码|gold|金币/i.test(n.label)",

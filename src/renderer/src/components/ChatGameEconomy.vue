@@ -14,14 +14,18 @@ import {
 import EconomyWorker from '../features/chat/chatGameEconomy.worker?worker'
 import { economyMessages } from '../i18n/locales/chatGameEconomy'
 
-const props = defineProps<{ isStudio: boolean }>()
+const props = defineProps<{ isStudio: boolean; assetIds?: string[] }>()
 const emit = defineEmits<{ prompt: [text: string] }>()
 const { t, locale } = useI18n({ useScope: 'local', messages: economyMessages })
 const project = useProjectStore()
 const canvases = computed(() =>
   props.isStudio
     ? project.assets
-        .filter((asset) => asset.type === 'canvas')
+        .filter(
+          (asset) =>
+            asset.type === 'canvas' &&
+            (!props.assetIds?.length || props.assetIds.includes(asset.id))
+        )
         .flatMap((asset) => canvasEconomies(asset, graphEditorHosts.getLiveAssetDocument(asset.id)))
         .map((source) => ({ key: JSON.stringify([source.assetId, source.nodeId]), source }))
     : []

@@ -156,7 +156,7 @@ export interface GraphSvgValue {
 /** 可玩 HTML 等：工程目录（相对工程根） */
 export interface GraphProjectValue {
   kind: 'project'
-  /** 工程目录相对路径（如 Cache/GamePlayJobs/.../project） */
+  /** 工程目录相对路径（如 Games/.../project） */
   relativePath: string
   /** 摘要文案（可选） */
   text?: string

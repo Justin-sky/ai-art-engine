@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useStudioI18n } from '../composables/useStudioI18n'
-import { useProjectStore } from '../stores/project'
+import { useGameStudioText } from '../i18n/locales/gameStudio'
 import { gameEngines } from '../features/chat/gameWorkspace'
 import { useGameWorkspace } from '../features/chat/useGameWorkspace'
 import type { GameWorkspaceProject } from '@shared/gameWorkspace'
-import ChatGamePlayer from './ChatGamePlayer.vue'
+import ChatGameStudio from './ChatGameStudio.vue'
 
-const ChatGameEconomy = defineAsyncComponent(() => import('./ChatGameEconomy.vue'))
 const props = defineProps<{
   workspace: string
   workspaceName: string
@@ -16,15 +15,18 @@ const props = defineProps<{
   request?: { path: string }
 }>()
 const emit = defineEmits<{
-  open: [path: string]
-  editAsset: [id: string]
+  open: [path: string, line?: number]
   prompt: [text: string]
+  develop: [text: string]
   changed: []
 }>()
 const { t } = useStudioI18n()
 const label = (key: string, data: Record<string, string | number> = {}) =>
   t('studio.chat.gameWorkspace.' + key, data)
-const store = useProjectStore()
+const tx = useGameStudioText()
+const studio = ref<InstanceType<typeof ChatGameStudio>>()
+const brief = ref('')
+const original = ref<{ path: string; brief: string }>()
 const {
   info,
   selected,
@@ -32,13 +34,15 @@ const {
   targets,
   target,
   kind,
-  context,
+  context: baseContext,
   job,
   entry,
   selectedFile,
   html,
+  loadedAt,
   error,
   building,
+  stop,
   busy,
   exported,
   select,
@@ -49,10 +53,15 @@ const {
   run,
   save
 } = useGameWorkspace(props, () => emit('changed'))
-defineExpose({ context, selectedFile, built })
-
-const pages = ['play', 'plan', 'canvas', 'economy', 'tests'] as const
-const page = ref<(typeof pages)[number]>('play')
+const context = computed(() => {
+  const base = baseContext.value
+  const extension = studio.value?.context
+  if (!base || !extension) return base
+  return { ...base, data: JSON.stringify({ ...JSON.parse(base.data), ...extension }) }
+})
+const beforeTask = (develop = false) => studio.value?.beforeTask(develop)
+const consume = (id?: string) => studio.value?.consume(id)
+defineExpose({ context, selectedFile, built, beforeTask, consume })
 const genres = ['survivor', 'platformer', 'tower_defense', 'card_dbg', 'avg_dialogue']
 const genreLabel = (genre: string) => t('studio.chat.oneSentenceGame.genres.' + genre)
 const creating = ref(false)
@@ -62,32 +71,12 @@ const engineLabel = computed(() => gameEngines[kind.value] || label('folder'))
 const autodetected = computed(
   () => gameEngines[target.value?.kind ?? info.value?.kind ?? 'folder'] || label('folder')
 )
-const native = computed(() => ['unity', 'unreal', 'godot', 'cocos'].includes(kind.value))
-const source = computed(() =>
-  target.value?.buildable ? target.value.path + '/src/main.js' : entry.value
-)
 const title = (item: GameWorkspaceProject) =>
   item.title ||
   (item.buildable ? item.path.split('/').at(-2) : '') ||
   item.entry ||
   (item.path === '.' ? props.workspaceName : item.path)
 const selectionTitle = computed(() => (target.value ? title(target.value) : props.workspaceName))
-const assets = computed(() =>
-  info.value?.isStudio
-    ? store.assets.filter((a) =>
-        page.value === 'plan'
-          ? a.type === 'gameSystem'
-          : a.type === 'canvas' || a.type === 'subgraph'
-      )
-    : []
-)
-const files = computed(() => {
-  if (page.value === 'plan') return info.value?.documents ?? []
-  return (info.value?.assets ?? []).filter(
-    (path) => /\.(csv|tsv|xlsx?|json)$/i.test(path) === (page.value === 'economy')
-  )
-})
-const report = computed(() => job.value?.smoke)
 const message = computed(() => {
   if (/GAME_WORKSPACE_INVALID_PATH|ENOENT|EACCES|EPERM/.test(error.value))
     return label('unavailable')
@@ -96,47 +85,46 @@ const message = computed(() => {
   if (error.value.includes('GAME_WORKSPACE_ENCODING')) return label('invalidText')
   return error.value
 })
-const verdict = computed(() =>
-  building.value ? 'building' : job.value?.status === 'error' ? 'fail' : report.value?.status
-)
-const diagnostic = computed(() =>
-  Array.from(
-    new Set(
-      [
-        error.value,
-        job.value?.error,
-        ...(report.value?.errors ?? []),
-        ...(report.value?.warnings ?? [])
-      ].filter(Boolean)
-    )
-  ).join('\n')
-)
 function prompt(text: string) {
-  emit('prompt', (context.value ? label('context', context.value) + '\n\n' : '') + text)
-}
-function diagnose(log?: string) {
-  const details = log || [diagnostic.value, ...(job.value?.logs.slice(-12) ?? [])].join('\n')
-  prompt(label('repairPrompt') + '\n\n' + details.slice(0, 5000))
-}
-function go(next: (typeof pages)[number]) {
-  page.value = next
-  creating.value = false
+  emit('prompt', text)
 }
 function changeTarget(event: Event) {
   select((event.target as HTMLSelectElement).value)
-  go('play')
+  creating.value = false
 }
-async function submit() {
-  if (busy.value || !name.value.trim()) return
-  await create(mode.value, name.value.trim())
+function restored() {
+  stop()
+  void refresh()
+  emit('changed')
+}
+async function accepted() {
+  const path = target.value?.path
+  stop()
+  await refresh()
+  emit('changed')
+  if (path && target.value?.path === path && entry.value) await run()
+}
+async function submit(send = false) {
+  const title = name.value.trim() || (send ? brief.value.trim().slice(0, 48) : '')
+  if (busy.value || !title) return
+  const goal = tx('fromGoal') + ' ' + mode.value + ' · ' + title + '\n' + brief.value.trim()
+  await create(mode.value, title)
   if (!error.value) {
+    if (target.value) original.value = { path: target.value.path, brief: brief.value.trim() }
     name.value = ''
-    go('play')
+    brief.value = ''
+    creating.value = false
+    const path = target.value?.path
+    await nextTick()
+    if (send) await studio.value?.initialized
+    if (send && path && target.value?.path === path && props.visible) emit('develop', goal)
   }
 }
 watch(
   () => props.request,
-  () => go('play')
+  () => {
+    creating.value = false
+  }
 )
 </script>
 <template>
@@ -145,6 +133,7 @@ watch(
       <select
         v-if="targets.length"
         class="game-target"
+        :disabled="busy || studio?.recording"
         :value="selected"
         :title="target?.path"
         :aria-label="label('project')"
@@ -172,7 +161,7 @@ watch(
         :title="label('new')"
         :aria-label="label('new')"
         :aria-pressed="creating"
-        :disabled="busy"
+        :disabled="busy || studio?.recording"
         @click="creating = !creating"
       >
         <svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" /></svg>
@@ -187,19 +176,8 @@ watch(
         <svg viewBox="0 0 16 16"><path d="M14 3v4h-4M14 7a6 6 0 1 0-.6 4" /></svg>
       </button>
     </div>
-    <nav class="game-pages">
-      <button
-        v-for="id in pages"
-        :key="id"
-        :data-page="id"
-        :aria-current="page === id && !creating ? 'page' : undefined"
-        @click="go(id)"
-      >
-        {{ label(id) }}<i v-if="id === 'tests' && verdict" :class="verdict" />
-      </button>
-    </nav>
     <div v-if="error" class="game-error" role="alert">{{ message }}</div>
-    <form v-if="creating" class="game-section game-form" @submit.prevent="submit">
+    <form v-if="creating" class="game-section game-form" @submit.prevent="submit()">
       <h3>{{ label('new') }}</h3>
       <input
         v-model="name"
@@ -207,6 +185,12 @@ watch(
         :placeholder="label('name')"
         :aria-label="label('name')"
         required
+      />
+      <input
+        v-model="brief"
+        maxlength="500"
+        :placeholder="tx('newBrief')"
+        :aria-label="tx('newBrief')"
       />
       <div class="game-actions">
         <button
@@ -221,7 +205,15 @@ watch(
       </div>
       <p>{{ label('newTip') }}</p>
       <div class="game-actions">
-        <button type="submit" class="primary game-create" :disabled="!name.trim() || busy">
+        <button
+          type="button"
+          class="primary game-develop"
+          :disabled="(!name.trim() && !brief.trim()) || busy"
+          @click="submit(true)"
+        >
+          {{ tx('buildGoal') }}
+        </button>
+        <button type="submit" class="game-create" :disabled="!name.trim() || busy">
           {{ label('create') }}
         </button>
         <button type="button" @click="creating = false">{{ label('cancel') }}</button>
@@ -230,161 +222,55 @@ watch(
     <div v-else-if="!info" class="game-section">
       <p v-if="busy" role="status">{{ label('loading') }}</p>
     </div>
-    <template v-else-if="page === 'play'">
-      <div v-if="target" class="game-actions game-commands">
-        <button v-if="entry && !html" class="game-run primary" :disabled="busy" @click="run">
-          ▶ {{ label('run') }}
-        </button>
-        <button
-          v-if="target.buildable"
-          class="game-build"
-          :class="{ primary: !entry }"
-          :disabled="busy"
-          @click="build"
-        >
-          {{ label(building ? 'building' : 'build') }}
-        </button>
-        <button v-if="source" @click="emit('open', source)">{{ label('source') }}</button>
-        <button v-if="entry" class="game-export" :disabled="busy" @click="save">
-          {{ label(exported ? 'saved' : 'export') }}
-        </button>
-        <button
-          class="game-continue"
-          :title="label('draft')"
-          @click="prompt(label('continuePrompt'))"
-        >
-          {{ label('again') }}
-        </button>
-      </div>
-      <div
-        v-if="verdict === 'fail' || verdict === 'warn'"
-        :class="['game-notice', verdict]"
-        role="status"
-      >
-        <span
-          >{{ label(verdict) }}
-          <span v-if="verdict === 'fail' && entry" class="game-previous">{{
-            label('previous')
-          }}</span></span
-        >
-        <button @click="go('tests')">{{ label('details') }}</button>
-        <button class="game-diagnose" :title="label('draft')" @click="diagnose()">
-          {{ label('diagnose') }}
-        </button>
-      </div>
-      <ChatGamePlayer
-        v-if="visible && html"
-        :html="html"
-        :title="selectionTitle"
-        @diagnose="diagnose"
-      />
-      <div v-else-if="!html" class="game-section game-start">
-        <div v-if="building" role="status">
-          <h3>{{ label('building') }}</h3>
-          <pre>{{ job?.logs.slice(-8).join('\n') }}</pre>
-        </div>
-        <template v-else>
-          <svg class="game-mark" viewBox="0 0 36 36" aria-hidden="true">
-            <path d="M5 10 18 3l13 7v16l-13 7L5 26Z M5 10l13 7 13-7M18 17v16M12 7l13 7v7" />
-          </svg>
-          <h3>{{ target ? selectionTitle : label('noGame') }}</h3>
-          <p>
-            {{
-              target?.buildable
-                ? label('managed')
-                : native
-                  ? label('native', { engine: engineLabel })
-                  : info.isStudio && !entry
-                    ? label('intro')
-                    : label('standalone')
-            }}
-          </p>
-          <button v-if="info.isStudio && !target" class="primary" @click="creating = true">
-            ＋ {{ label('new') }}
-          </button>
-          <div v-if="!target" class="game-actions genres" :title="label('draft')">
-            <button
-              v-for="genre in genres"
-              :key="genre"
-              @click="
-                prompt(
-                  label(info.isStudio ? 'playGenre' : 'externalNew', { genre: genreLabel(genre) })
-                )
-              "
-            >
-              {{ genreLabel(genre) }}
-            </button>
-          </div>
-          <p v-if="!info.isStudio && !target">{{ label('localTip') }}</p>
-          <p v-if="info.truncated">{{ label('partial') }}</p>
-        </template>
-      </div>
-    </template>
-    <div v-else-if="page === 'tests'" class="game-section">
-      <h3>{{ label('testTitle') }}</h3>
-      <strong v-if="verdict" :class="verdict">{{ label(verdict) }}</strong>
-      <p v-else>{{ label('emptyTest') }}</p>
-      <p v-if="report">
-        {{
-          label('metrics', {
-            frames: report.metrics.frames,
-            distinct: report.metrics.distinctFrames,
-            luma: report.metrics.averageLuma.toFixed(1),
-            ms: Math.round(report.metrics.durationMs)
-          })
-        }}
-      </p>
-      <pre v-if="diagnostic">{{ diagnostic }}</pre>
-      <div class="game-actions">
-        <button v-if="diagnostic" class="game-diagnose" :title="label('draft')" @click="diagnose()">
-          {{ label('diagnose') }}
-        </button>
-        <button :title="label('draft')" @click="prompt(label('testPrompt'))">
-          {{ label('testAction') }}
-        </button>
-      </div>
-      <template v-if="job?.logs.length">
-        <h4>{{ label('logs') }}</h4>
-        <pre>{{ job.logs.join('\n') }}</pre>
-      </template>
-    </div>
-    <div v-else :key="page" class="game-section">
-      <ChatGameEconomy v-if="page === 'economy'" :is-studio="info.isStudio" @prompt="prompt" />
-      <h3>
-        {{ label(page === 'plan' ? 'planTitle' : page === 'canvas' ? 'canvasTitle' : 'data') }}
-      </h3>
-      <button
-        v-if="page === 'plan' || (page === 'canvas' && info.isStudio)"
-        class="prompt"
-        :title="label('draft')"
-        @click="prompt(label(page + 'Prompt'))"
-      >
-        {{ label(page + 'Action') }}
+    <div v-else-if="!target" class="game-section game-start">
+      <svg class="game-mark" viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M5 10 18 3l13 7v16l-13 7L5 26Z M5 10l13 7 13-7M18 17v16M12 7l13 7v7" />
+      </svg>
+      <h3>{{ label('noGame') }}</h3>
+      <p>{{ label(info.isStudio ? 'intro' : 'standalone') }}</p>
+      <button v-if="info.isStudio" class="primary" @click="creating = true">
+        ＋ {{ label('new') }}
       </button>
-      <p v-if="page === 'canvas' && !info.isStudio">{{ label('externalCanvas') }}</p>
-      <template v-if="page !== 'economy'">
+      <div class="game-actions genres" :title="label('draft')">
         <button
-          v-for="asset in assets"
-          :key="asset.id"
-          class="file"
-          :title="asset.name"
-          @click="emit('editAsset', asset.id)"
+          v-for="genre in genres"
+          :key="genre"
+          @click="
+            prompt(label(info.isStudio ? 'playGenre' : 'externalNew', { genre: genreLabel(genre) }))
+          "
         >
-          {{ asset.name }} ↗
+          {{ genreLabel(genre) }}
         </button>
-      </template>
-      <button
-        v-for="path in files"
-        :key="path"
-        class="file"
-        :title="path"
-        @click="emit('open', path)"
-      >
-        {{ path }}
-      </button>
-      <p v-if="!files.length && (page === 'economy' || !assets.length)">{{ label('noFiles') }}</p>
+      </div>
+      <p v-if="!info.isStudio">{{ label('localTip') }}</p>
       <p v-if="info.truncated">{{ label('partial') }}</p>
     </div>
+    <ChatGameStudio
+      v-if="info && target"
+      v-show="!creating"
+      ref="studio"
+      :key="JSON.stringify([target.path, target.buildable, target.kind])"
+      :workspace="workspace"
+      :project="target"
+      :title="selectionTitle"
+      :brief="original?.path === target.path ? original.brief : undefined"
+      :visible="visible && !creating"
+      :html="html"
+      :job="job"
+      :entry="entry"
+      :busy="busy"
+      :building="building"
+      :exported="exported"
+      :loaded-at="loadedAt"
+      @open="(path, line) => emit('open', path, line)"
+      @prompt="prompt"
+      @build="build"
+      @run="run"
+      @save="save"
+      @restored="restored"
+      @accepted="accepted"
+      @develop="emit('develop', $event)"
+    />
   </section>
 </template>
 <style scoped>
@@ -401,9 +287,7 @@ watch(
   line-height: 1.55;
 }
 .game-toolbar,
-.game-pages,
-.game-actions,
-.game-notice {
+.game-actions {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -412,16 +296,8 @@ watch(
 .game-toolbar {
   padding: 7px 8px 0;
 }
-.game-actions,
-.game-notice {
+.game-actions {
   flex-wrap: wrap;
-}
-.game-pages {
-  overflow: auto;
-  scrollbar-width: none;
-  padding: 2px 8px 0;
-  gap: 3px;
-  border-bottom: 1px solid var(--border);
 }
 .game-section {
   display: flex;
@@ -469,7 +345,7 @@ option {
   min-width: 0;
 }
 .game-engine {
-  max-width: 40%;
+  max-width: min(40%, 200px);
   font-size: 11px;
   color: var(--text-muted);
 }
@@ -487,42 +363,9 @@ svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.game-pages button {
-  flex: none;
-  position: relative;
-  border-radius: 0;
-  padding: 5px 8px;
-  color: var(--text-muted);
-  border-bottom: 2px solid transparent;
-}
-.game-pages button[aria-current] {
-  color: var(--text);
-  border-bottom-color: var(--accent-fg);
-}
-.game-pages i {
-  position: absolute;
-  border-radius: 50%;
-  width: 5px;
-  height: 5px;
-  top: 5px;
-  right: 1px;
-  background: currentColor;
-}
 .game-actions button,
 .prompt {
   border-color: var(--border);
-}
-.game-commands,
-.game-notice {
-  padding: 7px 9px;
-  border-bottom: 1px solid var(--border);
-}
-.game-notice {
-  background: var(--bg);
-  font-size: 11px;
-}
-.game-notice span {
-  margin-right: auto;
 }
 button.primary,
 button[aria-pressed='true'],
@@ -587,23 +430,8 @@ pre,
   overflow: auto;
   flex: none;
 }
-.game-error,
-.fail {
+.game-error {
   color: var(--danger, #e76765);
-}
-.warn {
-  color: var(--warning, #dc912a);
-}
-.pass {
-  color: var(--success, #23aa78);
-}
-.file {
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 5px 6px;
-  margin: -3px 0;
 }
 @container (width < 340px) {
   .game-toolbar {
@@ -618,45 +446,13 @@ pre,
   .game-target {
     flex-basis: 100%;
   }
-  .game-pages {
-    gap: 0;
-    padding: 1px 3px 0;
-    justify-content: space-between;
-  }
   button,
-  .game-pages button,
   select {
     font-size: 11px;
     padding: 3px 4px;
   }
-  .game-section,
-  .game-commands {
+  .game-section {
     padding: 7px;
-  }
-}
-.chat-game-workspace .chat-game-player {
-  min-height: 178px;
-}
-@container (width < 460px) {
-  .game-commands,
-  .game-notice {
-    padding: 4px 6px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    white-space: nowrap;
-  }
-  .game-commands button,
-  .game-notice button {
-    flex: none;
-  }
-  .game-notice .game-previous {
-    display: none;
-  }
-}
-@container (width < 240px) {
-  .game-notice .game-diagnose {
-    display: none;
   }
 }
 </style>

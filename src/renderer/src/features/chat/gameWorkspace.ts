@@ -4,6 +4,21 @@ import type {
   GameWorkspaceProject
 } from '@shared/gameWorkspace'
 import { fileKey } from './previewTabs'
+import type { GitChangeFile } from '@shared/git'
+
+// Project capabilities control the content of a page, never the primary navigation.
+export const gamePages = {
+  play: 'agentPlay',
+  changes: 'agentChanges',
+  versions: 'agentHistory'
+} as const
+
+export function gameProjectChanges(project: GameWorkspaceProject, files: GitChangeFile[]) {
+  if (project.path === '.') return files
+  const prefix = project.path + '/'
+  const includes = (path: string) => path === project.path || path.startsWith(prefix)
+  return files.filter((file) => includes(file.path) || (file.oldPath && includes(file.oldPath)))
+}
 
 export const gameEngines = {
   studio: 'AI Art Engine',
@@ -46,8 +61,8 @@ export function gameTargets(info: GameWorkspaceInfo, requested?: string): GameWo
   return projects
 }
 
-export function gamePreference(workspace: string) {
-  const key = 'studio.chat.game.v1.' + fileKey({ path: workspace })
+export function gamePreference(workspace: string, session?: string) {
+  const key = 'studio.chat.game.v1.' + fileKey({ path: workspace }) + (session ? ':' + session : '')
   const defaults: { engine?: GameWorkspaceKind; path?: string } = {}
   try {
     const value = JSON.parse(localStorage.getItem(key) || '{}')

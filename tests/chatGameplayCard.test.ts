@@ -16,6 +16,25 @@ const chatPanel = (): string => readSrc('renderer', 'src', 'components', 'ChatPa
 const sandboxDialogState = (): string =>
   readSrc('renderer', 'src', 'features', 'media', 'gamePlaySandboxDialog.ts')
 
+describe('game workspace navigation', () => {
+  it('keeps manual panels out of all game pages, including collapsed content', () => {
+    for (const file of [
+      'ChatGameWorkspace.vue',
+      'ChatGameStudio.vue',
+      'ChatGameProjectChanges.vue',
+      'ChatGameReview.vue'
+    ]) {
+      const source = readSrc('renderer', 'src', 'components', file)
+      expect(source).not.toMatch(
+        /ChatGame(?:Section|Roadmap|Inspector|Resources|Economy|Checks|Comparison)\b/
+      )
+      expect(source).not.toMatch(
+        /game-section-fold|agent-tools|data-section=["'](?:inspect|plan|artTab|data|tests)["']/
+      )
+    }
+  })
+})
+
 describe('对话里的可玩 HTML 卡片', () => {
   it('gameplay_build 活动走独立游戏卡，不再落通用资产卡', () => {
     const src = chatPanel()
