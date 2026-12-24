@@ -105,6 +105,7 @@ import {
 import { buildGamePlayProject } from './services/gamePlayBuildService'
 import { readGamePlayMetadata } from './services/gamePlayJobService'
 import { manageGameVersions } from './services/gameVersionService'
+import type { GameWorkspaceJobInput } from '@shared/gameWorkspace'
 import {
   inspectGameWorkspace,
   readGameWorkspaceHtml,
@@ -123,7 +124,8 @@ import {
   getBlenderMcpInfoFresh,
   getMcpServerInfo,
   receiveAskUserAnswer,
-  restartMcpServer
+  restartMcpServer,
+  startTrackedGamePlayBuild
 } from './services/mcpServerService'
 import { runBlenderTool } from './services/blenderMcpService'
 import { runBlenderPreviz } from './services/blenderPrevizService'
@@ -204,7 +206,9 @@ export function registerIpcHandlers(): void {
   handle(IpcChannels.GAME_WORKSPACE_READ, readGameWorkspaceHtml)
   handle(IpcChannels.GAME_WORKSPACE_EXPORT, exportGameWorkspaceHtml)
   handle(IpcChannels.GAME_WORKSPACE_CREATE, createGameWorkspace)
-  handle(IpcChannels.GAME_WORKSPACE_BUILD, buildGameWorkspace)
+  handle(IpcChannels.GAME_WORKSPACE_BUILD, (input: GameWorkspaceJobInput) =>
+    buildGameWorkspace(input, startTrackedGamePlayBuild)
+  )
   handle(IpcChannels.GAME_WORKSPACE_JOB, gameWorkspaceJob)
   handle(IpcChannels.GAME_STUDIO, gameStudio)
   handle(IpcChannels.GAME_AGENT_DESK, async (input: import('@shared/gameAgent').GameDeskInput) => {

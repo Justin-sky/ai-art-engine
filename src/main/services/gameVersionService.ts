@@ -18,6 +18,8 @@ import type {
   GameVersionResult
 } from '@shared/gameVersions'
 import { projectService } from './projectService'
+import { dialogService } from './dialogService'
+import { forgetGamePlayJob, isGamePlayJobBuilding } from './gamePlayJobRegistry'
 import { writeJsonAtomic } from '../repositories/jsonFile'
 import {
   MAX_GAME_HTML,
@@ -442,7 +444,6 @@ async function exportVersion(game: Locations, target: Manifest) {
   // Never include npm logs, local workspace paths or provider credentials in exports.
   zip.file('version.json', JSON.stringify({ ...meta, smoke: report?.smoke?.status }, null, 2))
   const data = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
-  const { dialogService } = await import('./dialogService')
   if (
     !projectService.isOpen() ||
     relative(
@@ -496,11 +497,9 @@ export async function manageGameVersions(input: GameVersionInput): Promise<GameV
       input.compareTo === undefined ? undefined : readVersion(game, input.compareTo).sources
     )
   } else if (input.action === 'restore') {
-    const { getGamePlayJob, forgetGamePlayJob } = await import('./gamePlayJobService')
     if (!projectService.isOpen() || relative(root, realpathSync.native(projectService.getRoot())))
       badGamePath()
-    if (getGamePlayJob(game.id)?.status === 'building')
-      throw new Error(gamePlayJobError('BUILDING'))
+    if (isGamePlayJobBuilding(game.id)) throw new Error(gamePlayJobError('BUILDING'))
     restore(locations(root, path), target)
     forgetGamePlayJob(game.id)
     return history(game)

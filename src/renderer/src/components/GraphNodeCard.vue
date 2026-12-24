@@ -757,6 +757,7 @@ import { resolveAssetFileUrl, resolveAssetPreviewUrl } from '../features/media/a
 import { graphPreviewLoadScheduler } from '../features/media/previewLoadScheduler'
 import { graphPreviewVisibilityKey } from '../features/media/graphPreviewVisibility'
 import { openFullImagePreview } from '../features/media/openFullImagePreview'
+import { openGamePlaySandboxDialog } from '../features/media/gamePlaySandboxDialog'
 import { useProjectStore } from '../stores/project'
 import { useWorkspaceStore } from '../stores/workspace'
 import {
@@ -2923,7 +2924,6 @@ function onPreviewDblClick(): void {
         )
         if (ok) return
       }
-      const { openGamePlaySandboxDialog } = await import('../features/media/gamePlaySandboxDialog')
       openGamePlaySandboxDialog({
         hostId: hostId || undefined,
         nodeId: props.node.id,

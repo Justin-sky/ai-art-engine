@@ -31,7 +31,6 @@ vi.mock('../src/main/services/gamePlayJobService', () => ({
   getGamePlayJobByProjectDir: mock.job,
   prepareGamePlayProject: mock.prepare
 }))
-vi.mock('../src/main/services/mcpServerService', () => ({ startTrackedGamePlayBuild: mock.build }))
 
 let temp: string
 let workspace: string
@@ -228,7 +227,7 @@ describe('managed game operations', () => {
     mock.current = workspace
     const legacy = 'Cache/GamePlayJobs/example/project'
     writeNodeGamePlayScaffold(join(workspace, legacy), '2d')
-    await buildGameWorkspace({ workspace, projectRelativeDir: legacy })
+    await buildGameWorkspace({ workspace, projectRelativeDir: legacy }, mock.build)
     expect(mock.build).toHaveBeenCalledWith({ projectRelativeDir, sessionId: undefined })
     expect(readFileSync(join(workspace, legacy, 'src/main.js'), 'utf8')).toBe(
       readFileSync(join(workspace, projectRelativeDir, 'src/main.js'), 'utf8')
@@ -292,7 +291,7 @@ describe('managed game operations', () => {
     const target = { workspace, projectRelativeDir, sessionId: 'chat-a' }
     writeNodeGamePlayScaffold(join(workspace, projectRelativeDir), '2d')
     mock.current = temp
-    await expect(buildGameWorkspace(target)).rejects.toThrow()
+    await expect(buildGameWorkspace(target, mock.build)).rejects.toThrow()
     await expect(gameWorkspaceJob(target)).rejects.toThrow()
     mock.current = workspace
     for (const path of [
@@ -302,18 +301,20 @@ describe('managed game operations', () => {
       'Cache/GamePlayJobs/../project',
       'other/project'
     ]) {
-      await expect(buildGameWorkspace({ ...target, projectRelativeDir: path })).rejects.toThrow()
+      await expect(
+        buildGameWorkspace({ ...target, projectRelativeDir: path }, mock.build)
+      ).rejects.toThrow()
     }
     mock.build.mockReturnValue({ status: 'building' })
-    expect(await buildGameWorkspace(target)).toEqual({ status: 'building' })
+    expect(await buildGameWorkspace(target, mock.build)).toEqual({ status: 'building' })
     expect(mock.build).toHaveBeenCalledWith({ projectRelativeDir, sessionId: 'chat-a' })
     mock.job.mockReturnValue({ status: 'done' })
     expect(await gameWorkspaceJob(target)).toEqual({ status: 'done' })
     write(projectRelativeDir + '/package.json', '{"scripts":{"build":"user-provided command"}}')
-    await expect(buildGameWorkspace(target)).rejects.toThrow()
+    await expect(buildGameWorkspace(target, mock.build)).rejects.toThrow()
     writeNodeGamePlayScaffold(join(workspace, projectRelativeDir), '2d')
     write(projectRelativeDir + '/build.mjs', 'throw Error()')
-    await expect(buildGameWorkspace(target)).rejects.toThrow()
+    await expect(buildGameWorkspace(target, mock.build)).rejects.toThrow()
     expect(mock.build).toHaveBeenCalledTimes(1)
   })
   it('does not create or build through a linked games directory', async () => {
@@ -322,7 +323,9 @@ describe('managed game operations', () => {
     symlinkSync(join(temp, 'outside'), join(workspace, 'Games'), 'junction')
     writeNodeGamePlayScaffold(join(temp, 'outside/example/project'), '2d')
     await expect(createGameWorkspace({ workspace, mode: '2d', title: 'x' })).rejects.toThrow()
-    await expect(buildGameWorkspace({ workspace, projectRelativeDir })).rejects.toThrow()
+    await expect(
+      buildGameWorkspace({ workspace, projectRelativeDir }, mock.build)
+    ).rejects.toThrow()
     await expect(gameWorkspaceJob({ workspace, projectRelativeDir })).rejects.toThrow()
     expect(mock.build).not.toHaveBeenCalled()
     expect(mock.prepare).not.toHaveBeenCalled()

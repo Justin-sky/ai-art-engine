@@ -27,15 +27,14 @@ import {
   normalizeGamePlayJobMode,
   resolveGamePlayProjectRelativeDir,
   type GamePlayJobMode,
-  type GamePlayJobSnapshot,
-  type GamePlayJobStatus,
-  type GamePlaySmokeReport
+  type GamePlayJobSnapshot
 } from '@shared/gamePlayJob'
 import { projectService } from './projectService'
 import { writeJsonAtomic } from '../repositories/jsonFile'
 import { writeNodeGamePlayScaffold } from './gamePlayScaffold'
 import { buildGamePlayProject, listScaffoldFiles } from './gamePlayBuildService'
 import { runGamePlaySmokeTest } from './gamePlaySmokeService'
+import { currentRecords, recordsFor, type GamePlayJobRecord } from './gamePlayJobRegistry'
 import {
   checkedBytes,
   migrateLegacyGameProject,
@@ -50,36 +49,7 @@ import {
   verifyGameInputs
 } from './gameVersionService'
 
-interface GamePlayJobRecord {
-  jobId: string
-  projectRelativeDir: string
-  mode: GamePlayJobMode
-  status: GamePlayJobStatus
-  logs: string[]
-  title?: string
-  assetId?: string
-  error?: string
-  buildHtmlRelativePath?: string
-  bytes?: number
-  smoke?: GamePlaySmokeReport
-  updatedAt: number
-}
-
-// Separate identical job directories in different Studio projects (e.g. copies).
-const projects = new Map<string, Map<string, GamePlayJobRecord>>()
-
-function recordsFor(root: string): Map<string, GamePlayJobRecord> {
-  let records = projects.get(root)
-  if (!records) {
-    records = new Map()
-    projects.set(root, records)
-  }
-  return records
-}
-
-function currentRecords(): Map<string, GamePlayJobRecord> | undefined {
-  return projectService.isOpen() ? projects.get(projectService.getRoot()) : undefined
-}
+export { forgetGamePlayJob, resetGamePlayJobsForTest } from './gamePlayJobRegistry'
 
 function assertCurrentRoot(root: string): void {
   if (!projectService.isOpen() || projectService.getRoot() !== root) {
@@ -405,11 +375,6 @@ export function getGamePlayJob(jobId: string): GamePlayJobSnapshot | null {
   return record ? snapshot(record) : latestGameBuild(projectService.getRoot(), id)
 }
 
-/** A restored game reads the report linked to its version, not the last in-memory build. */
-export function forgetGamePlayJob(jobId: string): void {
-  currentRecords()?.delete(jobId)
-}
-
 /** 按工程目录取当前作业（工具在起活动前要拿标题；没有记录则返回 null） */
 export function getGamePlayJobByProjectDir(
   projectRelativeDir: string | undefined
@@ -437,9 +402,4 @@ export function listGamePlayJobs(): GamePlayJobSnapshot[] {
     // Empty Studio projects don't have a games directory yet.
   }
   return [...jobs.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-}
-
-/** 测试用：清空内存记录（避免用例间串味） */
-export function resetGamePlayJobsForTest(): void {
-  projects.clear()
 }

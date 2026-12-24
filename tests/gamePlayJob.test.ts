@@ -260,6 +260,10 @@ describe('可玩 HTML 作业：服务', () => {
     save('game-studio.json', '{"goals":["boss"]}')
     rmSync(join(projectAbs, 'GAME_DESIGN.md'))
     startGamePlayBuild(input)
+    await expect(manageGameVersions({ ...input, action: 'restore', versionId })).rejects.toThrow(
+      'GRAPH_GAMEPLAY_BUILDING'
+    )
+    expect(getGamePlayJob(jobId)?.status).toBe('building')
     await finishBuild(projectRelativeDir, 'second-build')
     const second = await manageGameVersions({ ...input, action: 'diff', versionId })
     expect(second.currentId).not.toBe(first.currentId)
@@ -286,6 +290,7 @@ describe('可玩 HTML 作业：服务', () => {
     expect(readFileSync(join(projectAbs, 'dist/single.html'), 'utf8')).toBe('first-build')
     expect(existsSync(join(projectAbs, 'src/new.js'))).toBe(false)
     expect(getGamePlayJob(jobId)?.status).toBe('done')
+    expect(getGamePlayJob(jobId)).toEqual(first.versions[0].report)
     saveBinaryFile.mockResolvedValueOnce('export.zip')
     expect((await manageGameVersions({ ...input, action: 'export' })).exported).toBe(true)
     const zip = await JSZip.loadAsync(saveBinaryFile.mock.calls[0][0].data)

@@ -247,7 +247,10 @@ export async function createGameWorkspace(
 }
 
 export async function buildGameWorkspace(
-  input: GameWorkspaceJobInput
+  input: GameWorkspaceJobInput,
+  startBuild: (
+    job: Pick<GameWorkspaceJobInput, 'projectRelativeDir' | 'sessionId'>
+  ) => GamePlayJobSnapshot
 ): Promise<GamePlayJobSnapshot> {
   const root = await workspaceRoot(input?.workspace)
   const selected = await sameStudio(root)
@@ -261,9 +264,8 @@ export async function buildGameWorkspace(
     projectRelativeDir = migrateLegacyGameProject(root, projectRelativeDir)
   }
   await verifyScaffold(root, projectRelativeDir)
-  const { startTrackedGamePlayBuild } = await import('./mcpServerService')
   if (selected !== currentProject()) invalid()
-  return startTrackedGamePlayBuild({
+  return startBuild({
     projectRelativeDir,
     sessionId: input.sessionId
   })
