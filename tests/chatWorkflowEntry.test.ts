@@ -164,37 +164,37 @@ describe('会话管理与模型同一行', () => {
     expect(composerAt).toBeLessThan(actionsAt)
   })
 
-  it('删除不再占工具栏位置（那一行只剩 新建）', () => {
-    // 会话下拉**之后**到模型选择器之间，就是原来放删除按钮的位置
-    const afterDropdown = CHAT.slice(
-      CHAT.indexOf("t('studio.chat.newSession')"),
-      CHAT.indexOf('class="model-select-wrap"')
-    )
-    expect(afterDropdown).toContain('onNewSession')
-    expect(afterDropdown).not.toContain('onDeleteSessionById')
-    // 旧按钮独有的显式标记不该残留
+  it('输入栏保留 Agent 和模型选择，移除新建、搜索、导出三个快捷按钮', () => {
+    const start = CHAT.indexOf('class="chat-actions"')
+    const agent = CHAT.indexOf('class="agent-trigger"', start)
+    const model = CHAT.indexOf('class="model-select-wrap"', start)
+    expect(start).toBeGreaterThan(0)
+    expect(agent).toBeGreaterThan(start)
+    expect(model).toBeGreaterThan(agent)
+    const actions = CHAT.slice(start, model)
+    expect(actions).not.toContain('class="tool-btn icon-only"')
+    expect(actions).not.toContain('studio.chat.newSession')
+    expect(actions).not.toContain('studio.chat.searchSessionsTitle')
+    expect(actions).not.toContain('studio.chat.exportSession')
+    expect(actions).not.toContain('class="search-popover"')
     expect(CHAT).not.toContain('v-if="sessions.length > 1"')
   })
 
-  it('新建会话是**纯图标**按钮，且仍有无障碍名称', () => {
-    const at = CHAT.indexOf('class="tool-btn icon-only"')
-    expect(at, '新建会话应当用 icon-only 样式').toBeGreaterThan(0)
-    const button = CHAT.slice(at, at + 500)
-    expect(button).toContain('onNewSession')
-    // 图标按钮没有可见文字，含义只能靠 title / aria-label —— 两者都必须有
-    expect(button).toMatch(/:title="t\('studio\.chat\.newSession'\)"/)
-    expect(button).toMatch(/:aria-label="t\('studio\.chat\.newSession'\)"/)
-    // 不该再渲染文字
-    expect(button).not.toMatch(/\{\{\s*t\('studio\.chat\.newSession'\)\s*\}\}/)
+  it('左侧栏仍可新建工作区和工程会话、导出已有会话', () => {
+    const sidebar = CHAT.slice(
+      CHAT.indexOf('class="chat-panel sidebar-open"'),
+      CHAT.indexOf('class="chat-status"')
+    )
+    expect(sidebar).toContain('@click="onNewWorkspaceSession"')
+    expect(sidebar).toContain('@click.stop="onNewSessionInProject(group.scope)"')
+    expect(sidebar.match(/@click\.stop="onExportSessionById\(s\.id\)"/g)).toHaveLength(2)
   })
 
-  it('**基础 .tool-btn 规则不得再限定在 chat-toolbar 下**', () => {
-    // 原先只有 `.chat-toolbar .tool-btn`，于是落在 chat-actions 里的「新建」
-    // 完全没有样式，一直是浏览器默认按钮外观
+  it('保留共享按钮样式和引用资产入口', () => {
     expect(CHAT).toMatch(/\n\.tool-btn \{/)
     expect(CHAT).not.toMatch(/\n\.chat-toolbar \.tool-btn \{/)
-    // icon-only 的尺寸规则也要在
-    expect(CHAT).toMatch(/\n\.tool-btn\.icon-only \{/)
+    expect(CHAT).toContain('class="tool-btn mention"')
+    expect(CHAT).toContain('@click="mentionOpen = true"')
   })
 
   it('删除做成会话列表里每一项后面的 ×', () => {

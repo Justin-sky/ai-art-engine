@@ -314,7 +314,7 @@
     padding: 2px;
   }
 
-  .chat-panel .chat-input :is(.tool-btn.icon-only, .tool-btn.mention) {
+  .chat-panel .chat-input .tool-btn.mention {
     width: 22px;
     min-width: 22px;
     padding: 0;

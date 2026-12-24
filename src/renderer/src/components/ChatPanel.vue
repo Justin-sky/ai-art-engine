@@ -27,7 +27,6 @@ import type {
   HarnessEvent,
   HarnessGoalView,
   HarnessScheduleView,
-  HarnessSessionSearchHit,
   HarnessStatus,
   HarnessSubagentView,
   HarnessTodoItem,
@@ -236,7 +235,6 @@ const {
   setWorkspaceScope,
   load: loadHistory,
   persist: persistHistory,
-  create: createSession,
   createWorkspaceSession,
   createSessionInProject,
   rotateActive: rotateActiveSession,
@@ -457,12 +455,6 @@ const totalActiveAutomationsCount = computed(
   () => chatAutomations.value.filter((a) => a.enabled).length + activeSchedules.value.length
 )
 
-/** 跨会话全文搜索与会话导出状态 */
-const searchModalOpen = ref(false)
-const searchDropdownRef = ref<HTMLElement | null>(null)
-const searchQuery = ref('')
-const searchBusy = ref(false)
-const searchHits = ref<HarnessSessionSearchHit[]>([])
 const exportBusy = ref(false)
 
 /** Stage 2：画布异步事件触发器最新通知（工作流完成或节点报错时提示审片/诊断） */
@@ -620,18 +612,6 @@ function onSessionChange(id: string): void {
   // 切换可能打断输入法组合（compositionend 丢失时 composing 残留，导致 Enter 无法发送），复位之
   composing.value = false
   restoreChatPosition()
-}
-
-function onNewSession(): void {
-  automationsViewOpen.value = false
-  saveCurrentActiveSessionState()
-  persistHistory()
-  createSession()
-  loadActiveMessages()
-  resetEditor()
-  composing.value = false
-  scrollToBottom()
-  void nextTick(() => inputRef.value?.focus())
 }
 
 /** 在当前工作空间自身（Conversations 区）新建会话，不归入任何外部子工程下 */
@@ -829,7 +809,6 @@ async function onNewSessionInProject(targetScope: string): Promise<void> {
   projectCtxMenu.value = null
   automationsViewOpen.value = false
   skillsOpen.value = false
-  searchModalOpen.value = false
   setProjectCollapsed(targetScope, false)
   saveCurrentActiveSessionState()
   persistHistory()
@@ -850,7 +829,6 @@ async function onAnalyzeChatProject(
   projectCtxMenu.value = null
   automationsViewOpen.value = false
   skillsOpen.value = false
-  searchModalOpen.value = false
   setProjectCollapsed(targetScope, false)
 
   const initialGroup = chatProjectTree.value.find((g) => g.scope === targetScope.trim())
@@ -2256,7 +2234,6 @@ function onModeOutside(e: MouseEvent | KeyboardEvent): void {
     !sessionOpen.value &&
     !skillsOpen.value &&
     !scheduleMenuOpen.value &&
-    !searchModalOpen.value &&
     !automationTimeDropdownOpen.value &&
     !projectCtxMenu.value
   ) {
@@ -2269,7 +2246,6 @@ function onModeOutside(e: MouseEvent | KeyboardEvent): void {
       sessionOpen.value = false
       skillsOpen.value = false
       scheduleMenuOpen.value = false
-      searchModalOpen.value = false
       automationTimeDropdownOpen.value = false
       projectCtxMenu.value = null
     }
@@ -2289,9 +2265,6 @@ function onModeOutside(e: MouseEvent | KeyboardEvent): void {
   }
   if (scheduleDropdownRef.value && !scheduleDropdownRef.value.contains(e.target as Node)) {
     scheduleMenuOpen.value = false
-  }
-  if (searchDropdownRef.value && !searchDropdownRef.value.contains(e.target as Node)) {
-    searchModalOpen.value = false
   }
   if (automationTimeComboRef.value && !automationTimeComboRef.value.contains(e.target as Node)) {
     automationTimeDropdownOpen.value = false
@@ -3756,10 +3729,6 @@ async function onExportSessionById(sessionId?: string): Promise<void> {
   }
 }
 
-async function onExportCurrentSession(): Promise<void> {
-  await onExportSessionById(activeSession.value?.id)
-}
-
 /** 左侧栏 Automations 入口：打开/收起 Codex 风格定时任务创建与管理视图 */
 function onClickSidebarAutomations(): void {
   automationsViewOpen.value = !automationsViewOpen.value
@@ -3964,70 +3933,6 @@ async function onRewindAtMessage(msgIndex: number, fork: boolean): Promise<void>
   }
 }
 
-/** 跨会话全文检索（搜索当前工作空间全部工程的前端会话 + 底层 dsh SQLite / .jsonl.zstd 归档） */
-async function onRunSessionSearch(): Promise<void> {
-  const q = searchQuery.value.trim()
-  if (!q) {
-    searchHits.value = []
-    return
-  }
-  searchBusy.value = true
-  try {
-    const hits: HarnessSessionSearchHit[] = []
-    const seen = new Set<string>()
-    const lower = q.toLowerCase()
-    for (const s of allWorkspaceSessions.value) {
-      for (const m of s.messages) {
-        if ((m.kind === 'user' || m.kind === 'assistant') && m.text.toLowerCase().includes(lower)) {
-          const idx = m.text.toLowerCase().indexOf(lower)
-          const start = Math.max(0, idx - 30)
-          const snippet = m.text.slice(start, idx + q.length + 60).replace(/\s+/g, ' ')
-          const baseTitle = s.title || t('studio.chat.newChat')
-          hits.push({
-            sessionId: s.id,
-            title: s.projectName ? `[${s.projectName}] ${baseTitle}` : baseTitle,
-            snippet,
-            updatedAt: new Date(s.updatedAt).toISOString()
-          })
-          seen.add(s.id)
-          break
-        }
-      }
-    }
-    if (typeof window.studio?.searchHarnessSessions === 'function') {
-      const remote = await window.studio.searchHarnessSessions({ query: q, limit: 20 })
-      for (const h of remote.hits ?? []) {
-        if (seen.has(h.sessionId)) continue
-        const localMatch = allWorkspaceSessions.value.find((s) => s.id === h.sessionId)
-        if (!localMatch) continue
-        const baseTitle = localMatch.title || h.title || h.sessionId.slice(0, 8)
-        hits.push({
-          ...h,
-          title: localMatch.projectName ? `[${localMatch.projectName}] ${baseTitle}` : baseTitle
-        })
-        seen.add(h.sessionId)
-      }
-    }
-    searchHits.value = hits
-  } catch {
-    searchHits.value = []
-  } finally {
-    searchBusy.value = false
-  }
-}
-
-function onSelectSearchHit(hit: HarnessSessionSearchHit): void {
-  searchModalOpen.value = false
-  const wsMatch = allWorkspaceSessions.value.find((s) => s.id === hit.sessionId)
-  if (wsMatch) {
-    onSelectProjectSession(wsMatch.projectScope, wsMatch.id)
-    return
-  }
-  if (sessions.value.some((s) => s.id === hit.sessionId)) {
-    onSessionChange(hit.sessionId)
-  }
-}
-
 const currentProjectChatScope = computed(() =>
   resolveProjectChatScope(project.config?.id, project.rootPath)
 )
@@ -4052,8 +3957,6 @@ watch(currentProjectChatScope, (nextScope, prevScope) => {
   resetEditor()
   composing.value = false
   sessionOpen.value = false
-  searchModalOpen.value = false
-  searchHits.value = []
   todoBoardOpen.value = false
   subagentBoardOpen.value = false
   scheduleMenuOpen.value = false
@@ -8395,114 +8298,6 @@ onBeforeUnmount(() => {
               </li>
             </ul>
           </div>
-          <!-- 新建会话：纯图标（+），省下文字宽度；含义靠 title / aria-label 说明 -->
-          <button
-            class="tool-btn icon-only"
-            :title="t('studio.chat.newSession')"
-            :aria-label="t('studio.chat.newSession')"
-            @click="onNewSession"
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="12"
-              height="12"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M8 3.5 V12.5" />
-              <path d="M3.5 8 H12.5" />
-            </svg>
-          </button>
-          <!-- 跨会话搜索：检索前端历史与底层 dsh SQLite / .jsonl.zstd 会话日志 -->
-          <div ref="searchDropdownRef" class="search-dropdown">
-            <button
-              type="button"
-              class="tool-btn icon-only"
-              :title="t('studio.chat.searchSessionsTitle')"
-              :aria-label="t('studio.chat.searchSessionsTitle')"
-              @click.stop="searchModalOpen = !searchModalOpen"
-            >
-              <svg
-                viewBox="0 0 16 16"
-                width="12"
-                height="12"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="7" cy="7" r="4.2" />
-                <path d="M10.2 10.2 L13.5 13.5" />
-              </svg>
-            </button>
-            <div v-show="searchModalOpen" class="search-popover" @click.stop>
-              <div class="search-input-row">
-                <input
-                  v-model="searchQuery"
-                  type="text"
-                  class="search-input"
-                  :placeholder="t('studio.chat.searchSessionsPlaceholder')"
-                  @keydown.stop
-                  @keydown.enter.prevent="onRunSessionSearch"
-                />
-                <button
-                  type="button"
-                  class="search-go-btn"
-                  :disabled="searchBusy"
-                  @click="onRunSessionSearch"
-                >
-                  {{ t('studio.chat.searchSessionsTitle') }}
-                </button>
-              </div>
-              <div
-                v-if="!searchHits.length && searchQuery.trim() && !searchBusy"
-                class="search-empty"
-              >
-                {{ t('studio.chat.searchSessionsEmpty') }}
-              </div>
-              <ul v-else-if="searchHits.length" class="search-hit-list">
-                <li
-                  v-for="hit in searchHits"
-                  :key="hit.sessionId"
-                  class="search-hit-item"
-                  @click="onSelectSearchHit(hit)"
-                >
-                  <span class="search-hit-title">{{ hit.title || hit.sessionId }}</span>
-                  <span class="search-hit-snippet">{{ hit.snippet }}</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-          <!-- 导出当前会话为 dsh .zip 归档包 -->
-          <button
-            type="button"
-            class="tool-btn icon-only"
-            :disabled="!messages.length || exportBusy"
-            :title="t('studio.chat.exportSession')"
-            :aria-label="t('studio.chat.exportSession')"
-            @click="onExportCurrentSession"
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width="12"
-              height="12"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M8 2.5 V10.5" />
-              <path d="M5 7.5 L8 10.5 L11 7.5" />
-              <path d="M3 13 H13" />
-            </svg>
-          </button>
           <button
             type="button"
             class="agent-trigger"
@@ -11202,11 +10997,6 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
-/*
-  基础规则不再限定在 `.chat-toolbar` 下（样式块是 scoped，只影响本组件）。
-  原先只写了 `.chat-toolbar .tool-btn`，导致「新建会话」按钮落在 `.chat-actions` 里
-  完全没有样式 —— 一直是浏览器默认按钮外观。
-*/
 .tool-btn {
   /* flex 布局：按钮里普遍是「图标 + 文字」或「纯图标」，用行内块会出现基线错位 */
   display: inline-flex;
@@ -11234,16 +11024,6 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-/* 纯图标按钮：正方、居中，与图标按钮同一尺度 */
-.tool-btn.icon-only {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-}
-
 .chat-toolbar .tool-btn.mention {
   color: var(--accent-fg);
   border-color: var(--accent-45);
@@ -11253,14 +11033,6 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-/*
-  会话管理独占一行。
-  会话下拉 `flex: 1` 撑满剩余宽度（标题需要空间），新建 / 删除靠右紧跟其后。
-*/
-/*
-  会话下拉与模型选择器共用一行。
-  会话限宽（可收缩到 140px），把剩余宽度让给模型名；两者都能 ellipsis，因此压缩不会溢出。
-*/
 /*
   会话下拉现在是「历史」按钮，宽度由内容决定，不再吸收剩余空间
   （剩余宽度归模型选择器）。
@@ -12035,8 +11807,7 @@ onBeforeUnmount(() => {
 }
 
 /* 会话定时提醒（Schedule Dropdown） */
-.schedule-dropdown,
-.search-dropdown {
+.schedule-dropdown {
   position: relative;
   display: inline-flex;
 }
@@ -12052,8 +11823,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.schedule-menu,
-.search-popover {
+.schedule-menu {
   position: absolute;
   bottom: calc(100% + 6px);
   right: 0;
@@ -12068,20 +11838,13 @@ onBeforeUnmount(() => {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
-.search-popover {
-  left: 0;
-  right: auto;
-  width: 300px;
-}
-
 .schedule-menu-head {
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 6px;
 }
 
-.schedule-list,
-.search-hit-list {
+.schedule-list {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -12125,8 +11888,7 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
 }
 
-.schedule-cancel-btn,
-.search-go-btn {
+.schedule-cancel-btn {
   padding: 2px 6px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -12137,56 +11899,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.search-input-row {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 6px;
-}
-
-.search-input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-input);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-}
-
-.search-empty,
 .schedule-empty {
   margin: 4px 0;
   font-size: 11px;
   color: var(--text-muted);
-}
-
-.search-hit-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 5px 6px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-
-.search-hit-item:hover {
-  background: var(--bg-hover);
-}
-
-.search-hit-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.search-hit-snippet {
-  font-size: 11px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Stage 1：盘中实时转向徽标与按钮 */

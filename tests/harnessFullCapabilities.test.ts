@@ -9,6 +9,7 @@ const SESSION_SRC = readFileSync(resolve('src/main/agent/piSessionStore.ts'), 'u
 const WORKSPACE_TOOLS_SRC = readFileSync(resolve('src/main/agent/piWorkspaceTools.ts'), 'utf8')
 const LAZY_SRC = readFileSync(resolve('src/main/agent/mcpLazyToolsets.ts'), 'utf8')
 const CHAT_PANEL_SRC = readFileSync(resolve('src/renderer/src/components/ChatPanel.vue'), 'utf8')
+const PRELOAD_SRC = readFileSync(resolve('src/preload/index.ts'), 'utf8')
 const IPC_SRC = readFileSync(resolve('src/shared/ipc.ts'), 'utf8')
 
 describe('Pi Agent Core (@earendil-works/pi-agent-core) 全能力接入校验', () => {
@@ -65,8 +66,8 @@ describe('Pi Agent Core (@earendil-works/pi-agent-core) 全能力接入校验', 
     expect(IPC_SRC).toContain("HARNESS_SEARCH_SESSIONS: 'harness:search-sessions'")
     expect(CHAT_PANEL_SRC).toContain('onRewindAtMessage(i, false)')
     expect(CHAT_PANEL_SRC).toContain('onRewindAtMessage(i, true)')
-    expect(CHAT_PANEL_SRC).toContain('onExportCurrentSession')
-    expect(CHAT_PANEL_SRC).toContain('onRunSessionSearch')
+    expect(CHAT_PANEL_SRC).toContain('onExportSessionById(s.id)')
+    expect(PRELOAD_SRC).toContain('ipcRenderer.invoke(IpcChannels.HARNESS_SEARCH_SESSIONS, input)')
   })
 
   it('7. 接入精简原生工作区工具集 (read / write / edit / search / bash)', () => {
