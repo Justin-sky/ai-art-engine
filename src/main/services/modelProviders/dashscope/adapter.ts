@@ -125,6 +125,25 @@ const ASPECT_TO_SIZE: Record<string, string> = {
   '3:4': '960*1280'
 }
 
+/** 万相 2.1~2.6 文生视频只读 `size`（宽*高），不读 ratio / resolution；档位对应的像素值取自官方文档 */
+const WAN_T2V_SIZES: Record<string, Record<string, string>> = {
+  '480P': { '16:9': '832*480', '9:16': '480*832', '1:1': '624*624' },
+  '720P': {
+    '16:9': '1280*720',
+    '9:16': '720*1280',
+    '1:1': '960*960',
+    '4:3': '1088*832',
+    '3:4': '832*1088'
+  },
+  '1080P': {
+    '16:9': '1920*1080',
+    '9:16': '1080*1920',
+    '1:1': '1440*1440',
+    '4:3': '1632*1248',
+    '3:4': '1248*1632'
+  }
+}
+
 function mapDashScopeStatus(raw: string | undefined): VideoPollResult['status'] {
   const s = (raw ?? '').toUpperCase()
   if (s === 'SUCCEEDED' || s === 'SUCCESS') return 'completed'
@@ -163,6 +182,16 @@ function normalizeResolution(resolution: string | undefined): string | undefined
   if (r.includes('720')) return '720P'
   if (r.includes('480')) return '480P'
   return r
+}
+
+/** 清晰度 + 宽高比 → 万相文生视频 `size`；两者都没选时不传，沿用上游默认 */
+function wanT2vSize(modelId: string, input: GenerateVideoInput): string | undefined {
+  const resolution = normalizeResolution(input.resolution)
+  const ratio = input.aspectRatio?.trim()
+  if (!resolution && !ratio) return undefined
+  // 只选了宽高比时沿用上游默认档：2.1 是 720P，其余是 1080P
+  const tier = resolution ?? (/^wanx?2\.1/i.test(modelId) ? '720P' : '1080P')
+  return WAN_T2V_SIZES[tier]?.[ratio || '16:9']
 }
 
 function modeFromResolution(resolution: string | undefined): 'std' | 'pro' {
@@ -342,6 +371,8 @@ export const dashscopeAdapter: ModelProviderAdapter = {
     const isHappyHorseR2v = isHappyHorse && /r2v/i.test(modelId)
     const isHappyHorseEdit = isHappyHorse && /video-edit/i.test(modelId)
     const isBailianKling = /^kling\//i.test(modelId)
+    // 万相 2.7 起改用 resolution + ratio（新协议），2.1~2.6 文生视频仍是 size
+    const isWanSizeT2v = /^wanx?2\.[1-6]-t2v/i.test(modelId)
 
     if (isHappyHorseR2v) {
       if (!imageRefs.length) {
@@ -387,6 +418,10 @@ export const dashscopeAdapter: ModelProviderAdapter = {
     } else if (isHappyHorseEdit) {
       const resolution = normalizeResolution(input.resolution)
       if (resolution) parameters.resolution = resolution
+    } else if (isWanSizeT2v) {
+      parameters.duration = snapVideoDuration(input.duration)
+      const size = input.size?.includes('*') ? input.size.trim() : wanT2vSize(modelId, input)
+      if (size) parameters.size = size
     } else {
       // HappyHorse 支持 3~15 秒整数；其余（万相系）仍按 5/10 档位
       parameters.duration = isHappyHorse
