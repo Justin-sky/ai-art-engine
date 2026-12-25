@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMsg } from '../src/renderer/src/composables/useChatHistory'
+import { isBareContinuation } from '../src/shared/chatContinuation'
 import {
   appendRunDelta,
   beginRun,
@@ -8,9 +9,46 @@ import {
   finishRun,
   recordProgress,
   runDuration,
-  setRunAnswer
+  setRunAnswer,
+  visibleContinuation
 } from '../src/renderer/src/features/chat/runActivity'
 import { applyChatToolEvent } from '../src/renderer/src/features/chat/toolEvent'
+
+describe('继续当前会话的任务', () => {
+  it('只识别独立的续发，不覆盖带有新目标的消息', () => {
+    for (const prompt of ['继续', ' 继续执行！', '接着做', '继续吧。', 'Continue', 'keep going']) {
+      expect(isBareContinuation(prompt)).toBe(true)
+    }
+    for (const prompt of [
+      '继续修复按钮',
+      'continue with another task',
+      '/goal resume',
+      '不要继续',
+      ''
+    ]) {
+      expect(isBareContinuation(prompt)).toBe(false)
+    }
+  })
+
+  it('跳过连续续发的错误答复、草稿及私有字段，只返回最近明确任务的公开进度', () => {
+    const history: ChatMsg[] = [
+      { kind: 'user', text: '旧设计稿' },
+      { kind: 'user', text: '检查构建日志' },
+      { kind: 'run', startedAt: 1, outcome: 'error' },
+      { kind: 'assistant', text: '已找到失败行', phase: 'progress', reasoning: 'private' },
+      { kind: 'assistant', text: '草稿', phase: 'stream' },
+      { kind: 'status', text: '连接失败' },
+      { kind: 'user', text: '继续' },
+      { kind: 'assistant', text: '误选旧画布', phase: 'progress' }
+    ]
+    expect(visibleContinuation('a', history)).toEqual({
+      sessionId: 'a',
+      task: '检查构建日志',
+      progress: '已找到失败行'
+    })
+    expect(visibleContinuation('b', [{ kind: 'user', text: '继续' }])).toBeUndefined()
+  })
+})
 
 function liveTool(messages: ChatMsg[]) {
   const rows = chatRows(messages, true).map((r) => r.msg)

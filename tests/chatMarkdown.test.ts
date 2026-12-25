@@ -155,6 +155,22 @@ describe('对话气泡 Markdown 渲染（shared）', () => {
     expect(isImageLikePath('a/note.md')).toBe(false)
   })
 
+  it('内联引用：会话工程与媒体所在工程不一致时写入的本地绝对路径（可含空格）仍出图片卡片', () => {
+    const html = renderChatMarkdown(
+      '看看 @C:/Users/John Doe/Downloads/demo/Assets/Images/Paste/shot.png 这张图，以及 @/tmp/my shots/a.webp',
+      labels
+    )
+    expect(html).toContain(
+      'data-src="C:/Users/John Doe/Downloads/demo/Assets/Images/Paste/shot.png"'
+    )
+    expect(html).toContain('data-src="/tmp/my shots/a.webp"')
+    expect(html).not.toContain('inline-ref">@C:')
+    // 绝对路径到第一个带边界的扩展名即止：后面的文字不会被吞进路径
+    const doc = renderChatMarkdown('打开 @D:/docs/report.pdf 看看', labels)
+    expect(doc).toContain('<span class="inline-ref">@D:/docs/report.pdf</span>')
+    expect(doc).toContain('看看')
+  })
+
   it('代码块里的 @路径 保持原样（不做引用替换）', () => {
     const html = renderChatMarkdown('```\n@Assets/a.png\n```', labels)
     expect(html).not.toContain('chat-msg-card')

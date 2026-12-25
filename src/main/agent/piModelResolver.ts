@@ -36,7 +36,11 @@ import {
   doesOpenAiModelSupportReasoningNone,
   normalizeOpenAiTextModelId
 } from '@shared/modelProviders/openai/modelCapabilities'
-import { getPiThinkingLevels, type PiThinkingLevel } from '@shared/piThinking'
+import {
+  getPiThinkingLevels,
+  openRouterThinkingMap,
+  type PiThinkingLevel
+} from '@shared/piThinking'
 import { withGeminiToolSignatures } from './piGeminiThoughtSignature'
 
 /** OpenAI 兼容网关对单次请求 tools 数组长度的硬上限 */
@@ -215,6 +219,8 @@ function normalizeOpenAiBaseUrl(provider: ModelProviderInstance, rawBaseUrl: str
     const base = trimmed || DEEPSEEK_DEFAULT_BASE_URL
     return /\/v\d+$/i.test(base) ? base : `${base}/v1`
   }
+  // MiniMax 的多媒体接口用站点根地址，Pi 直连文本接口需要 /v1。
+  if (/^https?:\/\/api\.(?:minimaxi\.com|minimax\.io)$/i.test(trimmed)) return `${trimmed}/v1`
   if (!trimmed) return OPENAI_DEFAULT_BASE_URL
   return trimmed
 }
@@ -311,12 +317,16 @@ export function resolvePiModelFromProviders(
       getPiThinkingLevels(rawModelId, rawCapabilities, p.providerKind).includes(requested)
         ? requested
         : undefined
-    // Pi 默认和显式关闭时均不传 reasoning。后者需用映射表明确告诉接口关闭推理。
+    // Pi 内部用 off 表示自动和显式关闭，保留 explicitLevel 供协议层区分。
     const thinkingLevel = explicitLevel ?? 'off'
     const thinkingEnabled = thinkingLevel !== 'off'
     const isDeepSeek = p.providerKind === 'deepseek' || /\bdeepseek-(?:v4|flash)/i.test(rawModelId)
-    // SDK 只会发送映射表中声明的 xhigh；DeepSeek 原生接口把最高档称为 max。
-    const effort = isDeepSeek && thinkingLevel === 'xhigh' ? 'max' : thinkingLevel
+    // 以网关声明的实际档位为准，DeepSeek 原生接口把最高档称为 max。
+    const routerEffort =
+      p.providerKind === 'openrouter' && explicitLevel
+        ? openRouterThinkingMap(rawCapabilities)?.[explicitLevel]
+        : undefined
+    const effort = routerEffort ?? (isDeepSeek && thinkingLevel === 'xhigh' ? 'max' : thinkingLevel)
     const explicitMap: ThinkingLevelMap | undefined = explicitLevel
       ? { [explicitLevel]: thinkingEnabled ? effort : 'none' }
       : undefined
@@ -336,7 +346,8 @@ export function resolvePiModelFromProviders(
         baseUrl,
         input: inferChatModelInputModalities(rawModelId, p, rawCapabilities),
         reasoning: !!explicitLevel || inferChatModelReasoning(rawModelId, rawCapabilities),
-        thinkingLevelMap: explicitMap,
+        // Anthropic SDK 缺少 off 映射时会主动发 thinking.type = 'disabled'。
+        thinkingLevelMap: explicitMap ?? { off: null },
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow,
         maxTokens,
@@ -372,8 +383,21 @@ export function resolvePiModelFromProviders(
       !isGoogle && !isOpenRouter
         ? inferOpenAiThinkingLevelMap(resolvedModelId, { preferFastOff: hasTools })
         : undefined
-    const thinkingLevelMap = explicitMap ? { ...defaultMap, ...explicitMap } : defaultMap
     const reasoning = !!explicitLevel || inferChatModelReasoning(resolvedModelId, capabilities)
+    let thinkingLevelMap = explicitMap ? { ...defaultMap, ...explicitMap } : defaultMap
+    let thinkingFormat: 'openai' | 'deepseek' | undefined
+    if (!explicitLevel && reasoning) {
+      if (isOpenRouter) {
+        // SDK 没有 off 映射时会补上 reasoning.effort = 'none'，强制推理的端点会拒收。
+        thinkingLevelMap = { off: null }
+      } else {
+        // 智谱、Together 等 SDK 分支忽略 off: null。标准格式省略关闭指令，
+        // 同时保留上面针对 GPT 工具调用的显式兼容映射。
+        thinkingFormat = 'openai'
+      }
+    } else if (explicitLevel && isDeepSeek && !isOpenRouter) {
+      thinkingFormat = 'deepseek'
+    }
     const providerTag = isOfficialOpenAi
       ? 'openai'
       : p.providerKind === 'openrouter'
@@ -421,9 +445,7 @@ export function resolvePiModelFromProviders(
       compat: {
         // 禁用第三方网关常拒绝的 store / developer role 字段，并强制每次请求只发送当前激活工具集
         supportsStore: false,
-        ...(explicitLevel && isDeepSeek && !isOpenRouter
-          ? { thinkingFormat: 'deepseek' as const }
-          : {}),
+        thinkingFormat,
         supportsDeveloperRole: isOfficialOpenAi ? undefined : false,
         supportsMidConvoSystemMessages: false,
         supportsMidConvoToolAdditions: false

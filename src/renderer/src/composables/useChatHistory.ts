@@ -9,12 +9,14 @@ import { computed, ref } from 'vue'
 import type { GitChangeFile } from '@shared/git'
 import type { RsiConfig } from '@shared/rsi'
 import type { AgentPlan } from '@shared/agents'
+import type { PiThinkingLevel } from '@shared/piThinking'
 import type { ContextSource } from '../features/chat/contextUsage'
 import type {
   HarnessGoalView,
   HarnessPresentFile,
   HarnessTodoItem,
-  OneSentenceGameCardInfo
+  OneSentenceGameCardInfo,
+  ShellTermination
 } from '@shared/ipc'
 
 export type ChatMsg =
@@ -60,10 +62,12 @@ export type ChatMsg =
       key: string
       name: string
       state: 'start' | 'done' | 'error'
+      shellTermination?: ShellTermination
       /** Active checklist item when the tool started. */
       stageTitle?: string
       /** 让同一帧内已完成的快速操作也有可读的展示时间。 */
       startedAt?: number
+      finishedAt?: number
       detail?: string
       /** 工具调用拆解出的可读操作步骤列表（如「新建节点 n1『1. 剧本』」「连线 n1 → n2」「删除节点 n3」），在对话流中直接展示 */
       steps?: string[]
@@ -75,6 +79,7 @@ export type ChatMsg =
       id?: string
       /** 子代理的工具调用：所属顶层 subagent 卡片的 callId（嵌套展示在该卡片下） */
       parentId?: string
+      subagentSessionId?: string
       /** MCP 生成活动关联资产的工程内相对路径：done 后据此在对话末尾生成独立预览卡（图片/视频/音频/3D） */
       relativePath?: string
     }
@@ -169,6 +174,10 @@ export interface ChatSession {
   createdAt: number
   updatedAt: number
   messages: ChatMsg[]
+  /** Selected provider and model, keyed by providerId::modelId. */
+  modelKey?: string
+  /** Remember each model's effort in this conversation, including explicit auto. */
+  thinkingLevels?: Record<string, PiThinkingLevel>
   /**
    * 该会话最近一次 harness 上报的真实上下文 token（含系统提示 / 工具定义 / 历史）。
    * 落盘后重启或切回会话时，对话输入框右侧的环形进度条仍显示上次真实用量，
@@ -1129,10 +1138,19 @@ export function useChatHistory() {
     return null
   }
 
+  function inheritedModel() {
+    const source = activeSession.value
+    return {
+      ...(source?.modelKey ? { modelKey: source.modelKey } : {}),
+      ...(source?.thinkingLevels ? { thinkingLevels: { ...source.thinkingLevels } } : {})
+    }
+  }
+
   /** 新建空会话并激活 */
   function create(): void {
     const now = Date.now()
     const session: ChatSession = {
+      ...inheritedModel(),
       id: createSessionId(),
       title: '',
       createdAt: now,
@@ -1249,6 +1267,7 @@ export function useChatHistory() {
     const oldId = activeId.value || null
     const now = Date.now()
     const next: ChatSession = {
+      ...inheritedModel(),
       id: createSessionId(),
       title: '',
       createdAt: now,
@@ -1387,6 +1406,7 @@ export function useChatHistory() {
     const now = Date.now()
     const baseTitle = titleFromMessages(messages)
     const session: ChatSession = {
+      ...inheritedModel(),
       id: newId,
       title: baseTitle ? `${baseTitle}${titleSuffix}` : '',
       createdAt: now,

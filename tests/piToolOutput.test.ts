@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPiToolOutput } from '../src/main/agent/piToolOutput'
+import { formatPiToolOutput, shellTermination } from '../src/main/agent/piToolOutput'
 import { sanitizeToolCardText, stringifyToolCardArgs } from '../src/shared/piToolCard'
 
 function toolResult(text: string) {
@@ -7,6 +7,13 @@ function toolResult(text: string) {
 }
 
 describe('Pi 工具卡片输出', () => {
+  it('forwards only explicit shell timeout or cancellation flags', () => {
+    expect(shellTermination('bash', { timedOut: true })).toBe('timeout')
+    expect(shellTermination('bash', { cancelled: true })).toBe('cancelled')
+    expect(shellTermination('bash', { exitCode: 124 })).toBeUndefined()
+    expect(shellTermination('bash', { exitCode: 130 })).toBeUndefined()
+    expect(shellTermination('other', { timedOut: true })).toBeUndefined()
+  })
   it('保留读取行号、搜索命中和终端错误尾部，清理颜色码并限制长度', () => {
     const read = '文件 src/a.ts（显示第 1-2 行，共 2 行）\n1: const a = 1\n2:   return a'
     expect(formatPiToolOutput('read', toolResult(read))).toBe(read)

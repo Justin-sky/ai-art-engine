@@ -5,15 +5,29 @@
     <template v-else>
       <header v-show="!isNativeHtmlFullscreen" class="topbar">
         <ProjectOpenMenu />
+        <div v-if="standaloneChat" class="chat-actions">
+          <button type="button" @click="workspacePicker = !workspacePicker">
+            {{ t(workspacePicker ? 'studio.panel.chat' : 'studio.panel.showWorkspace') }}
+          </button>
+          <button
+            type="button"
+            :title="t('settings.title')"
+            :aria-label="t('settings.title')"
+            @click="openSettingsPanel()"
+          >
+            <SettingsGearIcon :size="14" />
+          </button>
+        </div>
         <div v-if="project.isOpen" class="topbar-meta">
           <span class="muted">{{ project.config?.name }}</span>
           <span class="path" :title="project.rootPath ?? ''">{{ shortPath }}</span>
         </div>
       </header>
       <main class="content">
+        <ChatPanel v-if="standaloneChat" v-show="!workspacePicker" />
         <!-- 设置打开时仍保留主界面，半透明遮罩才能透出后面内容 -->
         <KeepAlive :include="['HomeView', 'StudioView']">
-          <HomeView v-if="mainView === 'home'" key="home" />
+          <HomeView v-if="mainView === 'home' && (!standaloneChat || workspacePicker)" key="home" />
           <StudioView v-else-if="mainView === 'studio'" key="studio" />
         </KeepAlive>
         <SettingsView v-if="isSettings" />
@@ -60,6 +74,10 @@ import FrameSheetPreviewDialog from './components/FrameSheetPreviewDialog.vue'
 import Motion2dActionPreviewDialog from './components/Motion2dActionPreviewDialog.vue'
 import GamePlaySandboxDialog from './components/GamePlaySandboxDialog.vue'
 import ProjectOpenMenu from './components/ProjectOpenMenu.vue'
+import ChatPanel from './components/ChatPanel.vue'
+import SettingsGearIcon from './components/icons/SettingsGearIcon.vue'
+import { useStudioI18n } from './composables/useStudioI18n'
+import { useSettingsPanelNavigator } from './composables/useSettingsPanelNavigator'
 import { useEditorKernel } from './editor/kernel'
 import { executeEditorCommand } from './editor/extensions'
 import { applyEditorPreferences } from './editor/preferences'
@@ -75,12 +93,18 @@ const project = useProjectStore()
 const workspace = useWorkspaceStore()
 const editor = useEditorKernel()
 const mcpActivities = useMcpActivitiesStore()
-const { isNativeHtmlFullscreen } = useWorkspaceFullscreen()
+const { isNativeHtmlFullscreen, enterChatOnly, showWorkspace } = useWorkspaceFullscreen()
+const { t } = useStudioI18n()
+const { openSettingsPanel } = useSettingsPanelNavigator()
 
 const isSettings = computed(() => route.name === 'settings')
 /** 插件市场窗口：该路由下不渲染主界面（窗口是主进程单独开的） */
 const isMarketplace = computed(() => route.name === 'marketplace')
 const mainView = ref<'home' | 'studio'>('home')
+const workspacePicker = ref(false)
+const standaloneChat = computed(
+  () => !isMarketplace.value && mainView.value === 'home' && !project.isOpen
+)
 let stopWorkspaceFullscreen: (() => void) | null = null
 let stopAssetUpdated: (() => void) | null = null
 let stopAssetRemoved: (() => void) | null = null
@@ -94,6 +118,18 @@ watch(
     if (name === 'home' || name === 'studio') {
       mainView.value = name
     }
+  },
+  { immediate: true }
+)
+
+// Use the global chat history until a workspace is explicitly opened. Keep the
+// panel mounted behind the chooser so cancelling doesn't lose a draft or a run.
+watch(
+  standaloneChat,
+  (active, previous) => {
+    workspacePicker.value = false
+    if (active) enterChatOnly()
+    else if (previous) showWorkspace()
   },
   { immediate: true }
 )
@@ -237,6 +273,23 @@ onBeforeUnmount(() => {
   align-items: center;
   flex: 1;
   min-width: 0;
+}
+
+.chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.chat-actions button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 4px 8px;
+  font-size: 12px;
 }
 
 .muted {

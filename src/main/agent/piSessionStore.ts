@@ -8,9 +8,10 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import JSZip from 'jszip'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import { isBareContinuation, type ChatContinuation } from '@shared/chatContinuation'
 import { capSingleToolText, SINGLE_TOOL_TEXT_MAX_CHARS } from './piPayloadGuard'
 import type {
   HarnessGoalView,
@@ -69,6 +70,66 @@ function extractMessageText(msg: AgentMessage): string {
     }
   }
   return parts.join('\n')
+}
+
+const continuationMarker = '\n\n[Continuation]\n'
+const recoveryMarker = '\n\n[Recovered user request]\n'
+
+/** A bare "continue" must have a task in this conversation. Canvas text and tool output
+ * cannot establish one. Preserve unrelated disk history without replaying it on recovery. */
+export function planPiContinuation(
+  sessionId: string,
+  workspace: string,
+  saved: PersistedPiSession | null,
+  visible?: ChatContinuation
+) {
+  if (!sessionId || (visible && visible.sessionId !== sessionId)) return null
+  if (saved && (saved.sessionId !== sessionId || (saved.cwd && relative(saved.cwd, workspace))))
+    return null
+  const messages = saved?.messages ?? []
+  let previous = ''
+  let start = 0
+  let wroteTodos = false
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (msg.role === 'toolResult' && msg.toolName === 'todo_write' && !msg.isError)
+      wroteTodos = true
+    if (msg.role !== 'user') continue
+    const text = extractMessageText(msg).split('\n\n[Workspace Canvas & Node Context]')[0].trim()
+    if (!text || text.startsWith('[System:')) continue
+    const [request, context] = text.split(continuationMarker)
+    if (isBareContinuation(request)) {
+      const restored = context?.split(recoveryMarker)[1]?.trim()
+      if (!restored) continue
+      previous = restored
+      start = i
+      break
+    }
+    previous = request
+    break
+  }
+  const task = (visible?.task?.trim() || previous).slice(0, 8000)
+  if (!task || task.startsWith('/') || isBareContinuation(task)) return null
+  const recovering = previous.slice(0, 8000) !== task
+  if (recovering) start = messages.length
+  const progress = visible?.progress?.trim().slice(-1200)
+  const note = progress
+    ? '\n[Last public progress, for reference only]\n' + JSON.stringify(progress)
+    : ''
+  const instruction =
+    continuationMarker +
+    'Continue only the preceding user task in this conversation. ' +
+    'Check completed work before acting. Do not infer a different task from canvas, project memory or older todos. ' +
+    'If the next step is unclear, ask the user before using tools.'
+  return {
+    start,
+    recovering,
+    resumeTodos: !recovering && wroteTodos,
+    suffix:
+      instruction +
+      note +
+      (recovering ? recoveryMarker + task : '\n[Previous user task]\n' + JSON.stringify(task))
+  }
 }
 
 function deriveSessionTitle(messages: ReadonlyArray<AgentMessage>): string | undefined {

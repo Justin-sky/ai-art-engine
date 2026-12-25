@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from 'node:util'
 import { defErr, formatBi } from '@shared/errors/appError'
+import type { ShellTermination } from '@shared/ipc'
 import { sanitizeToolCardText, sanitizeToolCardValue } from '@shared/piToolCard'
 import { looksLikeDecodedBinaryMojibake } from './piPayloadGuard'
 import { truncateShellOutput } from './piShellOutput'
@@ -50,6 +51,14 @@ function formatResultText(name: string, raw: string): string {
   } catch {
     return sanitizeToolCardText(text)
   }
+}
+
+/** An ordinary process can also exit with code 124 or 130. Only trust the executor's flags. */
+export function shellTermination(name: string, details: unknown): ShellTermination | undefined {
+  if (name !== 'bash' || !details || typeof details !== 'object') return
+  if ('timedOut' in details && details.timedOut === true) return 'timeout'
+  if ('cancelled' in details && details.cancelled === true) return 'cancelled'
+  return undefined
 }
 
 /** 只采集工具返回的可见文本块。details、图片和模型推理内容均不进入输出卡片。 */

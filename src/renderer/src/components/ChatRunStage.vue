@@ -25,6 +25,7 @@ const steps = computed(() =>
       ...action,
       kind: action.kind === 'write' ? 'edit' : action.kind,
       failed: tool.state === 'error',
+      termination: tool.shellTermination,
       diff:
         open.value && tool.state === 'done' && action.kind === 'edit'
           ? describeToolCall({ name: tool.name, args: tool.args }).diff
@@ -33,6 +34,18 @@ const steps = computed(() =>
   })
 )
 const failures = computed(() => steps.value.filter((step) => step.failed).length)
+const failureSummary = computed(() => {
+  const timeouts = steps.value.filter((step) => step.termination === 'timeout').length
+  const cancelled = steps.value.filter((step) => step.termination === 'cancelled').length
+  const other = failures.value - timeouts - cancelled
+  return [
+    timeouts && t('studio.chat.runStage.timeouts', { count: timeouts }),
+    cancelled && t('studio.chat.runStage.cancelled', { count: cancelled }),
+    other && t('studio.chat.runStage.failures', { count: other })
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
 const heading = computed(() => {
   const title = props.stage.title?.trim()
   if (title) return sanitizeToolCardText(title)
@@ -59,7 +72,7 @@ const heading = computed(() => {
       </svg>
       <span class="label">{{ heading }}</span>
       <span v-if="failures && (stage.title || steps.length > 1)" class="failed">
-        {{ t('studio.chat.runStage.failures', { count: failures }) }}
+        {{ failureSummary }}
       </span>
       <svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 5 5-5 5" /></svg>
     </button>

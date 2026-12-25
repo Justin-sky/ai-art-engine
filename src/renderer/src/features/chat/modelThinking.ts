@@ -1,42 +1,101 @@
-import { computed, ref, watch, type ComputedRef } from 'vue'
+import { computed, watch, type Ref } from 'vue'
+import type { HarnessRunInput } from '@shared/ipc'
 import type { PiThinkingLevel } from '@shared/piThinking'
+import type { ChatSession } from '../../composables/useChatHistory'
 
 export interface ChatModelChoice {
   key: string
+  providerId: string
+  id: string
   label: string
   providerLabel: string
   levels: PiThinkingLevel[]
 }
 
-/** 同名模型在不同网关上可能支持不同档位，按服务商实例和模型的组合键保存。 */
-export function useModelThinking(current: ComputedRef<ChatModelChoice | undefined>) {
-  const saved = ref<PiThinkingLevel>('auto')
-  const level = computed(() => (current.value?.levels.includes(saved.value) ? saved.value : 'auto'))
-  const key = computed(() => current.value && 'studio.chat.thinking.' + current.value.key)
+export type ChatRunModel = Pick<HarnessRunInput, 'providerId' | 'model' | 'thinkingLevel'>
+
+// Older versions stored a shared model and per-provider effort. Only read these
+// as migration defaults. Changing them would also change untouched conversations.
+function legacyPreference(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+export function useSessionModels<T extends ChatModelChoice>(
+  active: Readonly<Ref<ChatSession | null>>,
+  options: Readonly<Ref<T[]>>,
+  defaultKey: Readonly<Ref<string>>,
+  persist: () => void
+) {
+  const legacyKey = legacyPreference('studio.chat.model')
+  const byKey = computed(() => new Map(options.value.map((model) => [model.key, model])))
+
+  function resolve(session: ChatSession | null, override?: string) {
+    const models = byKey.value
+    const source = session?.contextSource
+    const previous =
+      source?.providerId && source.requestedModelId
+        ? source.providerId + '::' + source.requestedModelId
+        : ''
+    const model =
+      models.get(override || '') ??
+      models.get(session?.modelKey || previous) ??
+      models.get(legacyKey || '') ??
+      models.get(defaultKey.value) ??
+      options.value[0]
+    const saved =
+      model &&
+      (session?.thinkingLevels?.[model.key] ??
+        legacyPreference('studio.chat.thinking.' + model.key))
+    const level = model?.levels.find((value) => value === saved) ?? 'auto'
+    return { model, level }
+  }
+
+  const current = computed(() => resolve(active.value))
+  const currentModel = computed(() => current.value.model)
+  const thinkingLevel = computed(() => current.value.level)
+
+  // Pin the first available default. A refresh may temporarily remove a model,
+  // so never overwrite an existing selection with its fallback.
   watch(
-    key,
-    (id) => {
-      saved.value = 'auto'
-      if (!id) return
-      try {
-        const value = localStorage.getItem(id) as PiThinkingLevel | null
-        if (value && current.value?.levels.includes(value)) saved.value = value
-      } catch {
-        /* 当前窗口仍可选择强度 */
+    [active, currentModel],
+    ([session, model]) => {
+      if (session && !session.modelKey && model) {
+        session.modelKey = model.key
+        persist()
       }
     },
-    { immediate: true, flush: 'sync' }
+    { immediate: true }
   )
 
+  function selectModel(key: string): void {
+    const session = active.value
+    if (!session || session.modelKey === key || !byKey.value.has(key)) return
+    session.modelKey = key
+    persist()
+  }
+
   function selectLevel(value: PiThinkingLevel): void {
-    if (!key.value || !current.value?.levels.includes(value)) return
-    saved.value = value
-    try {
-      if (value === 'auto') localStorage.removeItem(key.value)
-      else localStorage.setItem(key.value, value)
-    } catch {
-      /* 存储不可用时只保留当前选择 */
+    const session = active.value
+    const model = currentModel.value
+    if (!session || !model?.levels.includes(value)) return
+    session.modelKey = model.key
+    session.thinkingLevels = { ...session.thinkingLevels, [model.key]: value }
+    persist()
+  }
+
+  function modelForRun(session: ChatSession | null, override?: string): ChatRunModel {
+    const { model, level } = resolve(session, override)
+    if (!model) return {}
+    return {
+      providerId: model.providerId,
+      model: model.id.trim(),
+      ...(level !== 'auto' ? { thinkingLevel: level } : {})
     }
   }
-  return { level, selectLevel }
+
+  return { currentModel, thinkingLevel, selectModel, selectLevel, modelForRun }
 }

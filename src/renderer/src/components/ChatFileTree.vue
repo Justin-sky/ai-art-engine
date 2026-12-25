@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useStudioI18n } from '../composables/useStudioI18n'
+import {
+  fileMenuActions,
+  fileMenuPath,
+  type FileMenuTarget
+} from '../features/chat/previewFileMenu'
 import { usePreviewFiles } from '../features/chat/previewFiles'
 import type { ChatPreviewFile } from '../features/chat/previewTabs'
 import { chatPreviewKind } from '../features/media/chatPreviewKind'
+import { placeFixedMenu } from '../utils/clampFixedMenuPosition'
+import { copyTextToClipboard } from '../utils/copyText'
 
 const props = defineProps<{ workspace: string; name: string; file?: ChatPreviewFile }>()
 const emit = defineEmits<{ open: [path: string]; close: [] }>()
@@ -31,11 +38,88 @@ const first = computed(() => {
 const visible = computed(() => rows.value.slice(first.value, first.value + pageSize.value + 11))
 const activeIndex = computed(() => rows.value.findIndex((row) => 'entry' in row && row.selected))
 
+const menu = ref<HTMLElement>()
+const target = ref<FileMenuTarget>()
+const notice = ref('')
+let noticeTimer: ReturnType<typeof setTimeout>
+function notify(message: string): void {
+  clearTimeout(noticeTimer)
+  notice.value = message
+  noticeTimer = setTimeout(() => (notice.value = ''), 3000)
+}
+onBeforeUnmount(() => clearTimeout(noticeTimer))
+
+function closeMenu(): void {
+  menu.value?.hidePopover()
+  target.value = undefined
+}
+function onScroll(event: Event): void {
+  top.value = (event.currentTarget as HTMLElement).scrollTop
+  if (target.value) closeMenu()
+}
+async function showMenu(event: MouseEvent, entry?: FileMenuTarget): Promise<void> {
+  const anchor = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  target.value = entry ?? { name: props.name, path: '', isDirectory: true }
+  await nextTick()
+  const el = menu.value
+  if (!el || !target.value) return
+  el.showPopover()
+  const atCursor = event.type === 'contextmenu' && (event.clientX || event.clientY)
+  const { x, y } = placeFixedMenu(
+    el,
+    atCursor ? event.clientX : anchor.left,
+    atCursor ? event.clientY : anchor.bottom
+  )
+  el.style.left = x + 'px'
+  el.style.top = y + 'px'
+  el.querySelector('button')?.focus({ preventScroll: true })
+}
+watch(target, (entry, _, onCleanup) => {
+  if (!entry) return
+  window.addEventListener('blur', closeMenu)
+  window.addEventListener('resize', closeMenu)
+  onCleanup(() => {
+    window.removeEventListener('blur', closeMenu)
+    window.removeEventListener('resize', closeMenu)
+  })
+})
+function moveMenu(direction: number): void {
+  const items = Array.from(menu.value?.querySelectorAll('button') ?? [])
+  const index = items.findIndex((item) => item === document.activeElement)
+  items[(index + direction + items.length) % items.length]?.focus()
+}
+async function runAction(action: ReturnType<typeof fileMenuActions>[number]): Promise<void> {
+  const entry = target.value
+  closeMenu()
+  if (!entry) return
+  const { path } = entry
+  if (action === 'refresh') return refresh()
+  if (action === 'preview') return emit('open', path)
+  if (action === 'expand' || action === 'collapse') return toggle(path)
+  if (action === 'copyAbsolute' || action === 'copyRelative') {
+    const copied = await copyTextToClipboard(
+      fileMenuPath(props.workspace, path, action === 'copyRelative')
+    )
+    return notify(copied ? t('studio.chat.copied') : label('copyFailed'))
+  }
+  try {
+    const result = await window.studio.openHarnessFile({
+      mode: 'showInFolder',
+      workspace: props.workspace,
+      path
+    })
+    if (!result.ok) notify(result.error || label('openFailed'))
+  } catch {
+    notify(label('openFailed'))
+  }
+}
+
 watch(viewport, (el, _, onCleanup) => {
   if (!el) return
   const observer = new ResizeObserver(() => {
     const wasHidden = !height.value
     height.value = el.clientHeight
+    if (target.value) closeMenu()
     if (wasHidden && height.value && activeIndex.value >= 0) reveal(activeIndex.value)
   })
   observer.observe(el)
@@ -112,15 +196,28 @@ function glyph(name: string): string {
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
       </button>
     </div>
-    <div class="tree-heading">
-      <bdi :title="workspace">{{ name }}</bdi>
+    <div class="tree-heading" @contextmenu.prevent.stop="showMenu($event)">
+      <button
+        class="tree-root"
+        type="button"
+        :title="workspace"
+        aria-haspopup="menu"
+        @click="showMenu($event)"
+      >
+        <bdi>{{ name }}</bdi>
+      </button>
       <button class="tree-refresh" type="button" :title="label('refresh')" @click="refresh">
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M13.5 7a5.6 5.6 0 1 0-.9 4M10 7h3.5V3.5" />
         </svg>
       </button>
     </div>
-    <div ref="viewport" class="tree-list" @scroll="top = ($event.target as HTMLElement).scrollTop">
+    <div
+      ref="viewport"
+      class="tree-list"
+      @contextmenu.prevent.stop="showMenu($event)"
+      @scroll="onScroll"
+    >
       <div
         :style="{ height: rows.length * rowHeight + 'px', paddingTop: first * rowHeight + 'px' }"
       >
@@ -132,7 +229,12 @@ function glyph(name: string): string {
             v-if="'entry' in row"
             class="tree-row"
             type="button"
-            :class="{ 'is-active': row.selected, 'is-directory': row.entry.isDirectory }"
+            :class="{
+              'is-active': row.selected,
+              'is-directory': row.entry.isDirectory,
+              'is-target': target?.path === row.entry.path
+            }"
+            aria-haspopup="menu"
             :aria-current="row.selected ? 'page' : undefined"
             :aria-expanded="row.expanded"
             :title="row.entry.path"
@@ -140,6 +242,7 @@ function glyph(name: string): string {
             :data-index="first + i"
             :style="{ paddingLeft: 'min(40%, ' + (row.depth * 12 + 6) + 'px)' }"
             @click="row.entry.isDirectory ? toggle(row.entry.path) : emit('open', row.entry.path)"
+            @contextmenu.prevent.stop="showMenu($event, { ...row.entry, expanded: row.expanded })"
             @keydown.up.prevent="move(first + i, -1)"
             @keydown.down.prevent="move(first + i, 1)"
             @keydown.left.prevent="row.expanded && toggle(row.entry.path)"
@@ -192,11 +295,41 @@ function glyph(name: string): string {
         </template>
       </div>
     </div>
+    <div
+      ref="menu"
+      class="tree-menu"
+      role="menu"
+      popover="auto"
+      :aria-label="target?.name"
+      @toggle="!menu?.matches(':popover-open') && (target = undefined)"
+      @keydown.stop
+      @keydown.esc.prevent="closeMenu"
+      @keydown.up.prevent="moveMenu(-1)"
+      @keydown.down.prevent="moveMenu(1)"
+      @keydown.tab="closeMenu"
+      @contextmenu.prevent.stop
+    >
+      <template v-if="target">
+        <bdi :title="target.path || workspace">{{ target.name }}</bdi>
+        <button
+          v-for="action in fileMenuActions(target)"
+          :key="action"
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          @click="runAction(action)"
+        >
+          {{ action === 'preview' ? t('studio.chat.previewPane.preview') : label(action) }}
+        </button>
+      </template>
+    </div>
+    <div v-if="notice" class="tree-notice" role="status">{{ notice }}</div>
   </nav>
 </template>
 
 <style scoped>
 .chat-file-tree {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -264,7 +397,12 @@ input::placeholder {
   padding: 2px 8px 3px 12px;
   font-weight: 600;
 }
-.tree-heading button,
+.tree-root {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.tree-refresh,
 .tree-filter button {
   flex: none;
   width: 21px;
@@ -296,6 +434,51 @@ input::placeholder {
 .tree-row.is-active {
   background: var(--accent-18);
   box-shadow: inset 2px 0 var(--accent);
+}
+.tree-row.is-target {
+  background: var(--bg-hover);
+}
+.tree-menu,
+.tree-notice {
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 24%);
+}
+.tree-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(202px, 100vw - 16px);
+  max-height: calc(100vh - 16px);
+}
+.tree-menu bdi {
+  padding: 4px 8px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.tree-menu button {
+  width: 100%;
+  padding: 6px 8px;
+  justify-content: flex-start;
+}
+.tree-menu button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.tree-notice {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 .tree-row:focus-visible {
   outline: 1px solid var(--accent);

@@ -15,6 +15,14 @@ export function needsPi(plan?: AgentPlan): boolean {
   return !plan || plan.members.some((item) => item.id === 'pi')
 }
 
+/** Both spellings are local commands. Do not intercept similarly named skills or paths. */
+export function swarmCommand(text: string) {
+  const match = /^\/swar?m(?:\s+([\s\S]*))?$/i.exec(text.trim())
+  if (!match) return
+  const arg = match[1]?.trim() ?? ''
+  return { enable: !/^off$/i.test(arg), task: /^(on|off)$/i.test(arg) ? '' : arg }
+}
+
 // The saved connection may have changed in another session. Never link a task to a different host.
 export function agentDashboard(remote?: AgentCatalog['remote'], serverId?: string): string {
   if (!remote || remote.serverId !== serverId || remote.error) return ''

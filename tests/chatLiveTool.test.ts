@@ -1,9 +1,87 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, reactive, ref } from 'vue'
 import type { ChatMsg } from '../src/renderer/src/composables/useChatHistory'
-import { useLiveTool, type ToolPreview } from '../src/renderer/src/features/chat/liveTool'
+import {
+  lastSettledTool,
+  shellClock,
+  useLiveTool,
+  type ToolPreview
+} from '../src/renderer/src/features/chat/liveTool'
 import { chatRows } from '../src/renderer/src/features/chat/runActivity'
-import { applyChatToolEvent, toolCallKey } from '../src/renderer/src/features/chat/toolEvent'
+import {
+  applyChatToolEvent,
+  toolCallKey,
+  updateLiveShells,
+  type LiveShell
+} from '../src/renderer/src/features/chat/toolEvent'
+import { describeToolAction } from '../src/renderer/src/features/chat/toolAction'
+
+describe('live shell status', () => {
+  it('shows the last actual completion, even when the first command ends last', () => {
+    const first = {
+      kind: 'tool',
+      key: 'tool:a',
+      name: 'bash',
+      state: 'error',
+      finishedAt: 500
+    } as const
+    const second = { ...first, key: 'tool:b', state: 'done', finishedAt: 300 } as const
+    expect(lastSettledTool([first, second])).toBe(first)
+    expect(lastSettledTool([{ ...first, state: 'start' }, second])).toBe(second)
+  })
+  const progress = { startedAt: 1000, timeoutMs: 600_000, outputChars: 0 }
+  it('counts down even in silence and resets idle time only on actual output', () => {
+    expect(shellClock(progress, 1001)).toEqual({
+      elapsed: '0:00',
+      remaining: '10:00',
+      idle: undefined,
+      quiet: false
+    })
+    expect(shellClock(progress, 32000)).toMatchObject({ quiet: true, remaining: '9:29' })
+    const printed = { ...progress, outputChars: 300, lastOutputAt: 32000 }
+    expect(shellClock(printed, 33000)).toMatchObject({ quiet: false, idle: undefined })
+    expect(shellClock(printed, 62001)).toEqual({
+      elapsed: '1:01',
+      remaining: '8:59',
+      idle: '0:30',
+      quiet: true
+    })
+    expect(shellClock(printed, 601000).remaining).toBeUndefined()
+  })
+
+  it('combines statement changes with counters per call and drops settled and reused IDs', () => {
+    const shells = new Map<string, LiveShell>()
+    const start = { type: 'shell_progress', id: '0', progress } as const
+    updateLiveShells(shells, start)
+    updateLiveShells(shells, { ...start, parentId: 'sub' })
+    updateLiveShells(shells, { type: 'shell_progress', id: '0', command: 'npm test' })
+    const printed = { ...progress, outputChars: 20, lastOutputAt: 1001 }
+    updateLiveShells(shells, { ...start, progress: printed })
+    expect(shells.get('tool:0')).toEqual({ progress: printed, command: 'npm test' })
+    expect(shells.get('tool:sub/0')?.progress).toBe(progress)
+    const tool = { type: 'tool', id: '0', name: 'bash' } as const
+    updateLiveShells(shells, { ...tool, state: 'error' })
+    expect(shells.has('tool:0')).toBe(false)
+    updateLiveShells(shells, { ...tool, parentId: 'sub', state: 'start' })
+    expect(shells.size).toBe(0)
+    updateLiveShells(shells, start)
+    updateLiveShells(shells, { type: 'done', runId: 'run', aborted: true })
+    expect(shells.size).toBe(0)
+  })
+
+  it('preserves the termination reason on the correct card even when call IDs repeat', () => {
+    const messages: ChatMsg[] = []
+    const tool = { type: 'tool', id: '0', name: 'bash' } as const
+    for (const shellTermination of ['timeout', 'cancelled'] as const) {
+      applyChatToolEvent(messages, 0, { ...tool, state: 'start' })
+      applyChatToolEvent(messages, 0, { ...tool, state: 'error', shellTermination })
+    }
+    const labels = messages.flatMap((m) =>
+      m.kind === 'tool' ? [describeToolAction(m, true).label] : []
+    )
+    expect(labels).toEqual(['Command timed out', 'Cancelled'])
+  })
+})
 
 function fixture() {
   const scope = effectScope()

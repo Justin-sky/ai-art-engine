@@ -3,15 +3,17 @@ import { computed, ref, watch } from 'vue'
 import type { RsiProgress } from '@shared/rsi'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { runDuration, type RunActivity } from '../features/chat/runActivity'
-import { useLiveTool, type ToolPreview } from '../features/chat/liveTool'
+import { lastSettledTool, useLiveTool, type ToolPreview } from '../features/chat/liveTool'
 import { describeToolAction } from '../features/chat/toolAction'
+import type { LiveShell } from '../features/chat/toolEvent'
 import ChatRunLog from './ChatRunLog.vue'
+import ChatShellProgress from './ChatShellProgress.vue'
 
 const props = defineProps<{
   activity: RunActivity
   waiting: boolean
   preview?: ToolPreview
-  shellCommands?: ReadonlyMap<string, string>
+  liveShells?: ReadonlyMap<string, LiveShell>
   replyChars?: number
   rsi?: RsiProgress
   rsiChars?: number
@@ -39,12 +41,18 @@ const tool = useLiveTool(
   () => (live.value && !props.waiting ? props.activity.tools : []),
   () => props.preview
 )
+const shell = computed(() => {
+  const current = tool.value
+  if (current && 'key' in current && current.state === 'start')
+    return props.liveShells?.get(current.key)
+  return undefined
+})
 const action = computed(() => {
   const en = /^en/i.test(locale.value)
   const current = tool.value
   const labelOnly = (label: string) => ({ label, title: label })
   if (current && (!('state' in current) || current.state === 'start')) {
-    const activeCommand = 'key' in current ? props.shellCommands?.get(current.key) : undefined
+    const activeCommand = shell.value?.command
     return describeToolAction({ ...current, activeCommand }, en, current === props.preview)
   }
   if (props.replyChars)
@@ -62,11 +70,15 @@ const action = computed(() => {
     return labelOnly(round + t('studio.chat.rsi.stages.' + progress.stage) + output)
   }
   // Between calls retain a truthful summary, even after the short live preview has expired.
-  const last = current ?? props.activity.tools.at(-1)
+  const last = current ?? lastSettledTool(props.activity.tools)
   if (!last) return
   const done = describeToolAction(last, en)
-  const tail = ' · ' + t('studio.chat.runProcessing')
-  return { label: done.label + tail, title: done.title + tail }
+  const waiting = t('studio.chat.runProcessing')
+  const title = done.title + ' · ' + waiting
+  return {
+    label: current || last.state === 'error' ? done.label + ' · ' + waiting : waiting,
+    title
+  }
 })
 const summary = computed(() => {
   const { state, elapsedMs } = props.activity
@@ -79,7 +91,7 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <div class="run-status" :class="activity.state">
+  <div class="run-status" :class="[activity.state, { 'has-shell': shell?.progress }]">
     <div class="run-label" role="status" aria-atomic="true">
       <template v-if="live">
         <span class="pulse" :class="{ waiting }" aria-hidden="true" />
@@ -89,7 +101,10 @@ const summary = computed(() => {
       </template>
       <span v-else class="summary">{{ summary }}</span>
     </div>
-    <span v-if="live && clock && !waiting" class="run-clock" aria-hidden="true">{{ clock }}</span>
+    <ChatShellProgress v-if="shell?.progress" :progress="shell.progress" />
+    <span v-else-if="live && clock && !waiting" class="run-clock" aria-hidden="true">{{
+      clock
+    }}</span>
     <span class="rule" aria-hidden="true" />
     <button
       v-if="activity.tools.length"
@@ -114,7 +129,12 @@ const summary = computed(() => {
         <path d="M3 4v4h4M3.3 7.5a7 7 0 1 1 .4 5.8M10 6.5v4l2.6 1.5" />
       </svg>
     </button>
-    <ChatRunLog v-if="logOpen" :tools="activity.tools" @close="logOpen = false" />
+    <ChatRunLog
+      v-if="logOpen"
+      :tools="activity.tools"
+      :live-shells="liveShells"
+      @close="logOpen = false"
+    />
   </div>
 </template>
 
@@ -132,7 +152,8 @@ const summary = computed(() => {
   color: var(--text-muted);
 }
 .run-status {
-  flex: 0 0 24px;
+  flex: none;
+  min-height: 24px;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 18px;
@@ -141,6 +162,24 @@ const summary = computed(() => {
 }
 .run-label {
   white-space: nowrap;
+}
+.has-shell .shell-progress {
+  flex: none;
+}
+@container chat-main (max-width: 720px) {
+  .has-shell .run-label {
+    max-width: calc(100% - 48px);
+  }
+  .has-shell {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .has-shell .shell-progress {
+    order: 1;
+    flex: 0 0 100%;
+    box-sizing: border-box;
+    padding-inline-start: 16px;
+  }
 }
 .run-label > span:not(.pulse) {
   overflow: hidden;

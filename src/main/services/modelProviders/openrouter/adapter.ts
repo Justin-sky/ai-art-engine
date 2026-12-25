@@ -216,6 +216,7 @@ export const openRouterAdapter: ModelProviderAdapter = {
           architecture: m.architecture,
           context_length: readContextWindow(m),
           pricing: m.pricing,
+          reasoning: m.reasoning,
           supported_parameters: m.supported_parameters
         }
       }))

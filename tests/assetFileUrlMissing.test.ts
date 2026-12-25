@@ -80,6 +80,28 @@ afterEach(() => {
 })
 
 describe('projectService.getAssetFileUrl（asset:get-file-url 的委托方法）', () => {
+  it('独立聊天启动和关闭工程后，媒体读取返回空结果，工程操作仍要求打开工程', async () => {
+    const { projectService } = await import('../src/main/services/projectService')
+    async function expectNoProject() {
+      expect(projectService.getAssetFileUrl('Assets/logo.svg')).toBeNull()
+      await expect(projectService.getAssetPreviewUrl('Assets/logo.svg')).resolves.toBe('')
+      expect(projectService.getAssetMediaDataUrl('Assets/logo.svg')).toBe('')
+      // 即使进程工作目录中有同名文件，也不能把它当成工程资产读取。
+      expect(projectService.getAssetMediaDataUrl('package.json')).toBe('')
+      expect(() => projectService.getRoot()).toThrow()
+    }
+
+    await expectNoProject()
+    await openTempProject()
+    writeFileSync(join(dir, 'Assets', 'logo.svg'), '<svg/>')
+    const url = projectService.getAssetFileUrl('Assets/logo.svg')
+    expect(url).toMatch(/^studio-media:/)
+    await expect(projectService.getAssetPreviewUrl('Assets/logo.svg')).resolves.toBe(url)
+    expect(projectService.getAssetMediaDataUrl('Assets/logo.svg')).toContain('base64,PHN2Zy8+')
+    projectService.closeProject()
+    await expectNoProject()
+  })
+
   it('文件存在：媒体文件返回 studio-media URL（带 mtime 做缓存失效）', async () => {
     const service = await openTempProject()
     writeFileSync(join(dir, 'Assets', 'ok.png'), 'png-bytes')

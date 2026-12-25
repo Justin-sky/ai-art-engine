@@ -12,7 +12,9 @@ import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chatFileSpans } from '@shared/chatFileReferences'
+import { resolveProjectChatScope, useChatHistory } from '@renderer/composables/useChatHistory'
 import { createPreviewSource, createPreviewTabs } from '@renderer/features/chat/previewTabs'
+import { resolveAssetFileUrl, resolveAssetPreviewUrl } from '@renderer/features/media/assetUrlCache'
 import { listHarnessFiles, openHarnessFile } from '../src/main/agent/piHarnessService'
 import { handleStudioMediaRequest } from '../src/main/studioMediaProtocol'
 import type { OpenHarnessFileInput } from '../src/shared/ipc'
@@ -68,6 +70,55 @@ afterEach(() => {
 })
 
 describe('chat workspace file tree', () => {
+  it('opens the root or a nested directory directly and only selects files, including executables', async () => {
+    const dir = '资料/Design files'
+    const file = dir + '/工具.exe'
+    mkdirSync(join(workspace, dir), { recursive: true })
+    writeFileSync(join(workspace, file), '')
+    const show = (path: string) => openHarnessFile({ mode: 'showInFolder', workspace, path })
+    const canonical = realpathSync.native(workspace)
+    expect(await show('')).toEqual({ ok: true, absPath: canonical })
+    expect((await show(dir)).ok).toBe(true)
+    expect((await show(file)).ok).toBe(true)
+    expect(desktop.open.mock.calls).toEqual([[canonical], [join(canonical, dir)]])
+    expect(desktop.reveal.mock.calls).toEqual([[join(canonical, file)]])
+  })
+
+  it('never falls back to an arbitrary file, another project, or an excluded or linked item', async () => {
+    mkdirSync(join(workspace, 'node_modules'))
+    symlinkSync(outside, join(workspace, 'redirect'), 'junction')
+    const show = (path?: string, base = workspace) =>
+      openHarnessFile({ mode: 'showInFolder', workspace: base, path, extraWorkspaces: [outside] })
+    for (const path of [
+      undefined,
+      join(outside, 'note.md'),
+      '../chat-other/note.md',
+      '..\\chat-other\\note.md',
+      'file://' + join(outside, 'note.md'),
+      'node_modules',
+      'redirect',
+      'redirect/note.md',
+      'missing',
+      'note.md:stream'
+    ]) {
+      expect(await show(path)).toMatchObject({ ok: false, error: expect.any(String) })
+    }
+    expect((await show('note.md', '')).ok).toBe(false)
+    expect((await show('', parse(workspace).root)).ok).toBe(false)
+    expect((await show('', join(workspace, 'note.md'))).ok).toBe(false)
+    expect(desktop.open).not.toHaveBeenCalled()
+    expect(desktop.reveal).not.toHaveBeenCalled()
+  })
+
+  it('reports directory open failures without trying a different shell action', async () => {
+    desktop.open.mockResolvedValueOnce('Cannot open directory')
+    expect(await openHarnessFile({ mode: 'showInFolder', workspace, path: '' })).toEqual({
+      ok: false,
+      error: 'Cannot open directory'
+    })
+    expect(desktop.reveal).not.toHaveBeenCalled()
+  })
+
   it('lists only direct children, folders first, in natural order, with previewable paths', async () => {
     for (const folder of ['src', 'docs', '.git', 'node_modules', 'Library', '.aiartengine-tmp']) {
       mkdirSync(join(workspace, folder))
@@ -168,6 +219,45 @@ describe('chat workspace file tree', () => {
 })
 
 describe('read-only chat file previews', () => {
+  it('previews media only in the selected chat folder without a Studio project', async () => {
+    desktop.project = ''
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value)
+    })
+    const getAssetMediaDataUrl = vi.fn()
+    vi.stubGlobal('window', {
+      studio: {
+        getAssetFileUrl: async () => null,
+        getAssetPreviewUrl: async () => '',
+        getAssetMediaDataUrl,
+        openHarnessFile
+      }
+    })
+    try {
+      const chat = useChatHistory()
+      const scope = resolveProjectChatScope(null, null)
+      chat.setWorkspaceScope(scope, null)
+      for (const folder of [workspace, outside]) {
+        writeFileSync(join(folder, 'cover.png'), folder)
+        chat.addExternalProject(folder)
+        for (const lookup of [resolveAssetFileUrl, resolveAssetPreviewUrl]) {
+          const url = await lookup('cover.png')
+          const response = handleStudioMediaRequest(new Request(url))
+          expect(await response.text()).toBe(folder)
+        }
+      }
+      writeFileSync(join(workspace, 'other.png'), 'other')
+      expect(await resolveAssetPreviewUrl('other.png')).toBe('')
+      chat.load(scope)
+      expect(await resolveAssetFileUrl('cover.png')).toBe('')
+      expect(getAssetMediaDataUrl).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('opens a unique short filename or directory suffix in the active Unity workspace', async () => {
     const module = join(workspace, 'Assets', 'Scripts', 'FSCore', 'SnowAirDefense')
     const editor = join(module, 'Editor')

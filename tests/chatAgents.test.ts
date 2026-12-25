@@ -2,7 +2,12 @@ import { reactive } from 'vue'
 import { describe, expect, it } from 'vitest'
 import { isDirectImageRequest, type AgentCatalog, type AgentPlan } from '@shared/agents'
 import { defaultRsiConfig } from '@shared/rsi'
-import { agentDashboard, agentRunOptions, needsPi } from '../src/renderer/src/features/chat/agents'
+import {
+  agentDashboard,
+  agentRunOptions,
+  needsPi,
+  swarmCommand
+} from '../src/renderer/src/features/chat/agents'
 import { isRsiApproval } from '../src/renderer/src/features/chat/rsi'
 import { describeToolAction } from '../src/renderer/src/features/chat/toolAction'
 
@@ -13,6 +18,24 @@ const remote: AgentPlan = {
   mode: 'multi-rsi',
   remote: { serverId: 'local1', project: 'game' }
 }
+
+describe('swarm command', () => {
+  it.each(['/swam', ' /SWARM ', '/swam on', '/swarm ON'])('activates on %s', (text) => {
+    expect(swarmCommand(text)).toEqual({ enable: true, task: '' })
+  })
+  it.each(['/swam off', '/swarm OFF'])('deactivates on %s', (text) => {
+    expect(swarmCommand(text)).toEqual({ enable: false, task: '' })
+  })
+  it('keeps the full inline task', () => {
+    expect(swarmCommand('/swam check paths\nreview changes')).toEqual({
+      enable: true,
+      task: 'check paths\nreview changes'
+    })
+  })
+  it.each(['ask /swam', '/swarm-tool', '/swam/dir', '/model'])('does not intercept %s', (text) => {
+    expect(swarmCommand(text)).toBeUndefined()
+  })
+})
 
 describe('chat agents', () => {
   it('recognizes direct image commands without intercepting requests for text or code', () => {

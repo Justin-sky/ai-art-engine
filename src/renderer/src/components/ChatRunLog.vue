@@ -4,10 +4,11 @@ import { extractMcpToolStepsFromArgs } from '@shared/mcpToolOperationSummary'
 import { sanitizeToolCardText, sanitizeToolCardValue } from '@shared/piToolCard'
 import type { ChatMsg } from '../composables/useChatHistory'
 import { useStudioI18n } from '../composables/useStudioI18n'
+import type { LiveShell } from '../features/chat/toolEvent'
 import ChatToolOutput from './ChatToolOutput.vue'
 
 type Tool = Extract<ChatMsg, { kind: 'tool' }>
-const props = defineProps<{ tools: Tool[] }>()
+const props = defineProps<{ tools: Tool[]; liveShells?: ReadonlyMap<string, LiveShell> }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useStudioI18n()
 const dialog = ref<HTMLDialogElement>()
@@ -110,7 +111,14 @@ const groups = computed(() => {
                   })
                 }}
               </div>
-              <ChatToolOutput :tool="entry.tool">
+              <ChatToolOutput
+                :tool="entry.tool"
+                :progress="
+                  entry.tool.state === 'start'
+                    ? liveShells?.get(entry.tool.key)?.progress
+                    : undefined
+                "
+              >
                 <ul v-if="entry.steps.length" class="steps">
                   <li v-for="(step, j) in entry.steps" :key="j">
                     {{ step }}

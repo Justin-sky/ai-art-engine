@@ -1,12 +1,16 @@
 /** 渲染进程媒体 URL / 文本缓存，避免重复 IPC 与 fetch */
 import { isAnimatedImageFilePath, isVectorImageFilePath } from '@shared/import'
 import { getActiveChatProjectScopeSnapshot } from '../../composables/useChatHistory'
+import { isLocalAbsolutePath } from '@shared/chatReferencePaths'
 
 const fileUrlCache = new Map<string, string>()
 const previewUrlCache = new Map<string, string>()
 const textCache = new Map<string, string>()
 
-async function resolveSubProjectStudioMediaUrl(relativePath: string): Promise<string> {
+async function resolveSubProjectStudioMediaUrl(
+  relativePath: string,
+  projectCache: Map<string, string>
+): Promise<string> {
   if (
     !relativePath ||
     relativePath.startsWith('data:') ||
@@ -15,11 +19,24 @@ async function resolveSubProjectStudioMediaUrl(relativePath: string): Promise<st
     /^https?:\/\//i.test(relativePath) ||
     /^[A-Za-z]:[\\/]|^\//.test(relativePath) ||
     typeof window === 'undefined' ||
-    typeof window.studio?.getAssetMediaDataUrl !== 'function'
+    !window.studio
   ) {
     return ''
   }
   const snap = getActiveChatProjectScopeSnapshot()
+  if (!snap.workspaceRootPath) {
+    // 独立聊天可以随时切换文件夹，不能按相对路径写入工程缓存。
+    const workspace = snap.activeProject?.rootPath.trim()
+    if (!workspace) return ''
+    // 传绝对路径避免缺图时递归搜索同名文件。
+    const path = workspace.replace(/[\\/]+$/, '') + '/' + relativePath
+    try {
+      const result = await window.studio.openHarnessFile({ mode: 'preview', workspace, path })
+      return result.ok ? (result.mediaUrl ?? '') : ''
+    } catch {
+      return ''
+    }
+  }
   const candidateRoots: string[] = []
   if (snap.activeProject?.rootPath?.trim()) {
     candidateRoots.push(snap.activeProject.rootPath.trim())
@@ -35,7 +52,9 @@ async function resolveSubProjectStudioMediaUrl(relativePath: string): Promise<st
     try {
       const dataUrl = await window.studio.getAssetMediaDataUrl(absCandidate)
       if (dataUrl) {
-        return `studio-media://local/?path=${encodeURIComponent(absCandidate)}`
+        const url = `studio-media://local/?path=${encodeURIComponent(absCandidate)}`
+        projectCache.set(relativePath, url)
+        return url
       }
     } catch {
       /* 尝试下一个子工程 */
@@ -67,6 +86,9 @@ export async function resolveAssetFileUrl(relativePath: string): Promise<string>
   if (raw.startsWith('data:') || raw.startsWith('studio-media:') || /^https?:\/\//i.test(raw)) {
     return raw
   }
+  // 本地绝对路径（会话工程与媒体所在工程不一致时的 @ 引用）：直接构造本地媒体 URL；
+  // 文件缺失由 <img> 的 error 回退处理，不进入工程相对路径的子工程回退
+  if (isLocalAbsolutePath(raw)) return `studio-media://local/?path=${encodeURIComponent(raw)}`
   const key = raw.replace(/\\/g, '/')
   const hit = fileUrlCache.get(key)
   if (hit) return hit
@@ -80,12 +102,7 @@ export async function resolveAssetFileUrl(relativePath: string): Promise<string>
   } catch {
     // 路径越界等异常：同样尝试子工程回退
   }
-  const subUrl = await resolveSubProjectStudioMediaUrl(key)
-  if (subUrl) {
-    fileUrlCache.set(key, subUrl)
-    return subUrl
-  }
-  return ''
+  return resolveSubProjectStudioMediaUrl(key, fileUrlCache)
 }
 
 /** 图片 / 视频会 ensure 缩略图（视频为首帧 PNG）；其它类型等同 file URL */
@@ -95,6 +112,8 @@ export async function resolveAssetPreviewUrl(relativePath: string): Promise<stri
   if (raw.startsWith('data:') || raw.startsWith('studio-media:') || /^https?:\/\//i.test(raw)) {
     return raw
   }
+  // 本地绝对路径没有工程缩略图可用，直接给原文件的本地媒体 URL
+  if (isLocalAbsolutePath(raw)) return `studio-media://local/?path=${encodeURIComponent(raw)}`
   const key = raw.replace(/\\/g, '/')
   const hit = previewUrlCache.get(key)
   if (hit) return hit
@@ -107,12 +126,7 @@ export async function resolveAssetPreviewUrl(relativePath: string): Promise<stri
   } catch {
     // 尝试子工程回退
   }
-  const subUrl = await resolveSubProjectStudioMediaUrl(key)
-  if (subUrl) {
-    previewUrlCache.set(key, subUrl)
-    return subUrl
-  }
-  return ''
+  return resolveSubProjectStudioMediaUrl(key, previewUrlCache)
 }
 
 /**

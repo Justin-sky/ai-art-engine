@@ -34,8 +34,14 @@ export interface ChatMarkdownLabels {
 }
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i
-/** 内联引用写法：`@路径` / `@image: 路径`（与输入区 @ 选择器一致） */
-const INLINE_REF = /@(?:(image:)\s*)?([^\s@]+)/g
+/**
+ * 内联引用写法：`@路径` / `@image: 路径`（与输入区 @ 选择器一致）。
+ * 相对路径不含空白；本地绝对路径（盘符 / 根路径开头）允许空白，到第一个后面紧跟边界的扩展名即止，
+ * 以便会话工程与媒体所在工程不一致时写入的 `@C:/Users/John Doe/x.png` 仍能识别为图片卡片。
+ * 字符类里的引号用 \x22 / \x27 书写，避免硬编码中文巡检脚本把正则里的引号误判为字符串起点。
+ */
+const INLINE_REF =
+  /@(?:(image:)\s*)?((?:[A-Za-z]:[\\/]|\/)[^\r\n\x22\x27<>|]*?\.[A-Za-z0-9]{1,8}(?=$|[\s）)】\]”\x22\x27，、。；：,;:!?#])|[^\s@]+)/g
 /** Markdown 里出现 `<` 时，只有这些协议允许生成可点击链接 */
 const SAFE_HREF = /^(https?:\/\/|mailto:)/i
 /** 属性值统一用双引号包裹，转义只需补 `"` */

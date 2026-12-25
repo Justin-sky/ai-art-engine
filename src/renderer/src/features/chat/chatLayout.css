@@ -1,6 +1,5 @@
 .chat-panel {
-  --reading-width: 760px;
-  --chat-gutter: 18px;
+  --chat-gutter: 14px;
   --chat-header-height: 44px;
 }
 
@@ -84,7 +83,7 @@
 
 .chat-panel .chat-messages {
   box-sizing: border-box;
-  padding: 16px max(var(--chat-gutter), (100% - var(--reading-width)) / 2) 24px;
+  padding: 16px var(--chat-gutter) 24px;
   gap: 15px;
   overflow-x: hidden;
 }
@@ -164,8 +163,7 @@
 
 .chat-panel .chat-input {
   box-sizing: border-box;
-  width: min(calc(100% - 28px), calc(var(--reading-width) + 16px));
-  margin: 0 auto 14px;
+  margin: 0 var(--chat-gutter) var(--chat-gutter);
   padding: 10px;
   border-radius: 18px;
   border: 1px solid var(--border);
@@ -232,7 +230,7 @@
 }
 
 .chat-panel.is-compact {
-  --chat-gutter: 10px;
+  --chat-gutter: 8px;
   --chat-header-height: 37px;
 }
 
@@ -251,8 +249,6 @@
 }
 
 .chat-panel.is-compact .chat-input {
-  width: min(calc(100% - 16px), calc(var(--reading-width) + 16px));
-  margin-bottom: 8px;
   padding: 6px;
   gap: 4px;
   border-radius: 14px;

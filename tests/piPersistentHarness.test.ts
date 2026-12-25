@@ -251,6 +251,147 @@ function reply(content: string, finish_reason = 'stop', usage?: object) {
   })
 }
 
+describe('Pi 普通会话中断与续发', () => {
+  const normal = { ...start, persistentMode: false, task: '核对构建日志' }
+  const resume = { ...normal, task: '继续', canvasContext: 'unrelated-design-board' }
+
+  it('无工程聊天使用单独目录，不继承其他聊天的选中目录，也不将应用数据目录当作工作区', async () => {
+    const selected = join(desktop.home, 'selected')
+    mkdirSync(selected)
+    request.mockReset().mockResolvedValueOnce(reply('first')).mockResolvedValueOnce(reply('next'))
+    await service.runHarnessTask({ ...normal, sessionId: 'other', workspace: selected })
+    await waitForIdle()
+    expect(loadPiSession(desktop.home, 'other')?.cwd).toBe(selected)
+    const workspace = join(desktop.home, 'chat-workspace')
+    expect(existsSync(workspace)).toBe(false)
+    await service.runHarnessTask(normal)
+    await waitForIdle()
+    expect(existsSync(workspace)).toBe(true)
+    expect(loadPiSession(desktop.home, sessionId)?.cwd).toBe(workspace)
+    expect((await service.getHarnessStatus()).workspace).toBeUndefined()
+  })
+
+  it('首次请求和完整工具轮次都在下一个请求前落盘，重启后能接续原任务', async () => {
+    let initial: ReturnType<typeof loadPiSession> | undefined
+    let completed: ReturnType<typeof loadPiSession> | undefined
+    request
+      .mockReset()
+      .mockImplementationOnce(async () => {
+        initial = loadPiSession(desktop.home, sessionId)
+        return goalCall('update', 'checked', '已读取日志')
+      })
+      .mockImplementationOnce(async () => {
+        completed = loadPiSession(desktop.home, sessionId)
+        return new Response('bad request', { status: 400 })
+      })
+    await service.runHarnessTask(normal)
+    await waitForIdle()
+    expect(initial?.messages.map((m) => m.role)).toEqual(['user'])
+    expect(completed?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'toolResult'])
+    vi.resetModules()
+    service = await import('../src/main/agent/piHarnessService')
+    request.mockReset().mockResolvedValueOnce(reply('日志检查完成'))
+    await service.runHarnessTask(resume)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledOnce()
+    const body = String(request.mock.calls[0][1]?.body)
+    expect(body).toContain(normal.task)
+    expect(body).toContain('call_update')
+    expect(body).not.toContain(resume.canvasContext)
+  })
+
+  it('主进程仅剩无目标续发时从同一界面恢复，保留旧档案但不向模型重放旧画布和待办', async () => {
+    savePiSession(desktop.home, {
+      sessionId,
+      cwd: join(desktop.home, 'chat-workspace'),
+      messages: [
+        {
+          role: 'user',
+          content: '继续\n\n[Workspace Canvas & Node Context]\nold-GDD',
+          timestamp: 1
+        }
+      ],
+      todos: [{ content: 'old-GDD', status: 'in_progress' }]
+    })
+    const continuation = { sessionId, task: normal.task, progress: '已找到第 7 行' }
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('已确认原因'))
+      .mockResolvedValueOnce(reply('已核对结果'))
+    await service.runHarnessTask({ ...resume, continuation })
+    await waitForIdle()
+    await service.runHarnessTask({ ...resume, task: 'continue' })
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(2)
+    for (const [, init] of request.mock.calls) {
+      const body = String(init?.body)
+      expect(body).toContain(normal.task)
+      expect(body).toContain(continuation.progress)
+      expect(body).not.toContain('old-GDD')
+      expect(body).not.toContain(resume.canvasContext)
+    }
+    expect(String(request.mock.calls[1][1]?.body)).toContain('已确认原因')
+    const saved = loadPiSession(desktop.home, sessionId)
+    expect(JSON.stringify(saved?.messages[0])).toContain('old-GDD')
+    expect(saved?.todos).toEqual([])
+  })
+
+  it('找不到目标、跨会话或工作区不匹配时先澄清，不启动模型和工具', async () => {
+    request.mockReset()
+    await service.runHarnessTask(resume)
+    await waitForIdle()
+    const old = savePiSession(desktop.home, {
+      sessionId,
+      cwd: join(desktop.home, 'chat-workspace'),
+      messages: [1, 2].map((timestamp) => ({
+        role: 'user' as const,
+        content: '继续\n\n[Workspace Canvas & Node Context]\nold-GDD',
+        timestamp
+      })),
+      todos: [{ content: '旧画布任务', status: 'in_progress' }]
+    })
+    await service.runHarnessTask(resume)
+    await waitForIdle()
+    expect(loadPiSession(desktop.home, sessionId)).toEqual(old)
+    await service.runHarnessTask({
+      ...resume,
+      continuation: { sessionId: 'other', task: normal.task }
+    })
+    await waitForIdle()
+    savePiSession(desktop.home, {
+      sessionId,
+      cwd: join(desktop.home, 'other'),
+      messages: [{ role: 'user', content: 'unrelated', timestamp: 1 }]
+    })
+    await service.runHarnessTask(resume)
+    await waitForIdle()
+    expect(request).not.toHaveBeenCalled()
+    expect(desktop.events.filter((event) => event.type === 'final')).toHaveLength(4)
+    expect(desktop.events.some((event) => event.type === 'tool' && event.name !== 'pi-agent')).toBe(
+      false
+    )
+  })
+
+  it('旧任务的未完成清单不会在新任务的继续请求中触发自动追问', async () => {
+    savePiSession(desktop.home, {
+      sessionId,
+      cwd: join(desktop.home, 'chat-workspace'),
+      messages: [
+        { role: 'user', content: '设计旧海报', timestamp: 1 },
+        { role: 'user', content: normal.task, timestamp: 2 }
+      ],
+      todos: [{ content: '生成旧海报', status: 'pending' }]
+    })
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('检查完成'))
+      .mockResolvedValueOnce(reply('已停止'))
+    await service.runHarnessTask(resume)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledOnce()
+  })
+})
+
 describe('Pi 最终回复与事件顺序', () => {
   function notes() {
     return desktop.events.filter((e) => e.type === 'progress_note')
@@ -540,6 +681,234 @@ describe('Pi 会话上下文事件', () => {
         estimated: true
       }
     ])
+  })
+})
+
+describe('Pi native swarm', () => {
+  const swarm = { ...start, persistentMode: false, swarm: true }
+  const trees = () => desktop.events.filter((event) => event.type === 'subagent')
+  const call = (...tools: [string, string, object][]) => {
+    const tool_calls = tools.map(([id, name, args], index) => ({
+      index,
+      id,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(args) }
+    }))
+    const choices = [{ delta: { tool_calls }, finish_reason: 'tool_calls' }]
+    return new Response('data: ' + JSON.stringify({ choices }) + '\n\ndata: [DONE]\n\n', {
+      headers: { 'Content-Type': 'text/event-stream' }
+    })
+  }
+
+  it('runs independent agents concurrently with isolated contexts and no recursive delegation', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        call(
+          ['a', 'spawn_subagent', { prompt: 'inspect-one' }],
+          ['b', 'spawn_subagent', { prompt: 'inspect-two' }]
+        )
+      )
+      .mockResolvedValueOnce(reply('first'))
+      .mockResolvedValueOnce(reply('second'))
+      .mockResolvedValueOnce(reply('summary'))
+    await service.runHarnessTask(swarm)
+    await waitForIdle()
+    const bodies = request.mock.calls.map(([, options]) => String(options?.body))
+    expect(bodies[0]).toContain('spawn_subagent')
+    expect(bodies[0]).toContain('parallel collaboration')
+    expect(bodies).toHaveLength(4)
+    for (const body of bodies.slice(1, 3)) {
+      expect(body).not.toContain('spawn_subagent')
+      expect(body).not.toContain(swarm.task)
+      expect(body.match(/inspect-(one|two)/g)).toHaveLength(1)
+    }
+    expect(
+      trees().some(
+        ({ subagents }) =>
+          subagents.length === 2 && subagents.every((sub) => sub.status === 'running')
+      )
+    ).toBe(true)
+    expect(trees().at(-1)?.subagents).toMatchObject([
+      { status: 'completed', anchorCallId: 'a', startedAt: expect.any(Number) },
+      { status: 'completed', anchorCallId: 'b', startedAt: expect.any(Number) }
+    ])
+    request.mockResolvedValueOnce(reply('new round'))
+    await service.runHarnessTask({ ...swarm, swarm: false })
+    await waitForIdle()
+    expect(trees().at(-1)?.subagents).toEqual([])
+  })
+
+  it('reuses a child context for a follow-up but resets its visible tool state and description', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        call(['a', 'spawn_subagent', { role: 'reviewer', prompt: 'first-task' }])
+      )
+      .mockResolvedValueOnce(call(['child', 'search', { query: 'none' }]))
+      .mockResolvedValueOnce(reply('first-result'))
+      .mockImplementationOnce(async () =>
+        call([
+          'b',
+          'spawn_subagent',
+          {
+            prompt: 'next-task',
+            subagentSessionId: trees().at(-1)?.subagents[0].sessionId
+          }
+        ])
+      )
+      .mockResolvedValueOnce(reply('second-result'))
+      .mockResolvedValueOnce(reply('summary'))
+    await service.runHarnessTask({ ...swarm, workspace: desktop.home })
+    await waitForIdle()
+    expect(trees().some(({ subagents }) => subagents[0]?.activeTool === 'search')).toBe(true)
+    expect(trees().at(-1)?.subagents).toMatchObject([
+      {
+        role: 'reviewer',
+        description: 'next-task',
+        status: 'completed',
+        anchorCallId: 'b',
+        toolCount: 0
+      }
+    ])
+    expect(String(request.mock.calls[4][1]?.body)).toContain('first-result')
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({ type: 'tool', parentId: 'a', name: 'search' })
+    )
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({ type: 'tool', id: 'b', output: 'second-result' })
+    )
+  })
+
+  it('marks a terminal provider failure on the child and allows a parent response', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(call(['a', 'spawn_subagent', { prompt: 'check' }]))
+      .mockResolvedValueOnce(new Response('bad request', { status: 400 }))
+      .mockResolvedValueOnce(reply('handled'))
+    await service.runHarnessTask(swarm)
+    await waitForIdle()
+    expect(trees().at(-1)?.subagents).toMatchObject([{ status: 'error' }])
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({ type: 'final', text: 'handled' })
+    )
+  })
+
+  it('keeps a retrying child running until its final successful response', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(call(['a', 'spawn_subagent', { prompt: 'check' }]))
+      .mockResolvedValueOnce(new Response('context_length_exceeded', { status: 400 }))
+      .mockResolvedValueOnce(reply('recovered'))
+      .mockResolvedValueOnce(reply('finished'))
+    await service.runHarnessTask(swarm)
+    await waitForIdle()
+    expect(trees().map(({ subagents }) => subagents[0].status)).toEqual(['running', 'completed'])
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({ type: 'tool', id: 'a', output: 'recovered' })
+    )
+  })
+
+  it('continues only a selected completed member in its original workspace with refreshed model and access', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        call(['a', 'spawn_subagent', { prompt: 'first-brief', role: 'reviewer' }])
+      )
+      .mockResolvedValueOnce(reply('first-answer'))
+      .mockResolvedValueOnce(reply('parent-answer'))
+    await service.runHarnessTask({ ...swarm, sandboxMode: 'danger-full-access' })
+    await waitForIdle()
+    const id = trees().at(-1)!.subagents[0].sessionId
+    const follow = {
+      ...swarm,
+      task: '继续',
+      swarmFollowUp: id,
+      model: 'private',
+      sandboxMode: 'workspace-write' as const
+    }
+    for (const options of [
+      { sessionId: 'other' },
+      { workspace: desktop.home },
+      { swarm: false },
+      { persistentMode: true },
+      { swarmFollowUp: 'missing' }
+    ]) {
+      expect((await service.runHarnessTask({ ...follow, ...options })).started).toBe(false)
+    }
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        call(['b', 'spawn_subagent', { prompt: 'second-brief', subagentSessionId: id }])
+      )
+      .mockResolvedValueOnce(reply('second-answer'))
+      .mockResolvedValueOnce(reply('done'))
+    expect((await service.runHarnessTask(follow)).started).toBe(true)
+    await waitForIdle()
+    expect(String(request.mock.calls[0][1]?.body)).toContain(
+      'explicitly selected an existing subagent'
+    )
+    const body = String(request.mock.calls[1][1]?.body)
+    expect(body).toContain('first-brief')
+    expect(body).toContain('first-answer')
+    expect(body).toContain('second-brief')
+    expect(body).toContain('Restricted Workspace Mode')
+    expect(body).not.toContain('parent-answer')
+    expect(JSON.parse(body).model).toBe('private')
+    expect(trees().at(-1)?.subagents).toMatchObject([
+      {
+        sessionId: id,
+        role: 'reviewer',
+        description: 'second-brief',
+        anchorCallId: 'b',
+        status: 'completed'
+      }
+    ])
+    request.mockResolvedValueOnce(reply('unrelated'))
+    await service.runHarnessTask({ ...swarm, swarm: false })
+    await waitForIdle()
+    expect((await service.runHarnessTask(follow)).started).toBe(false)
+  })
+
+  it('keeps persistent runs single-agent even when given a stale swarm flag', async () => {
+    request.mockReset().mockResolvedValueOnce(goalCall('complete', 'ok'))
+    await service.runHarnessTask({ ...start, swarm: true })
+    await waitForIdle()
+    expect(String(request.mock.calls[0][1]?.body)).not.toContain('spawn_subagent')
+  })
+
+  it('uses the current sandbox policy and marks children stopped when cancelling during approval', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(call(['a', 'spawn_subagent', { prompt: 'check' }]))
+      .mockImplementationOnce(async () => {
+        service.setHarnessSandboxMode({ sessionId, sandboxMode: 'workspace-write' })
+        return call(['review', 'bash', { command: 'echo test', cwd: process.cwd() }])
+      })
+    await service.runHarnessTask({
+      ...swarm,
+      workspace: desktop.home,
+      sandboxMode: 'danger-full-access'
+    })
+    await vi.waitFor(() =>
+      expect(desktop.events).toContainEqual(
+        expect.objectContaining({ callId: 'review', sessionId, toolName: 'bash' })
+      )
+    )
+    const target = { subagentSessionId: trees().at(-1)!.subagents[0].sessionId, text: 'focus' }
+    expect((await service.steerHarnessTurn({ ...target, sessionId: 'other' })).steered).toBe(false)
+    expect((await service.steerHarnessTurn({ ...target, sessionId })).steered).toBe(true)
+    service.abortHarnessTask(sessionId)
+    await waitForIdle()
+    expect(trees().at(-1)?.subagents).toMatchObject([{ status: 'stopped', activeTool: undefined }])
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['plan', 'ask'] as const)('ignores the flag in %s mode', async (mode) => {
+    request.mockReset().mockResolvedValueOnce(reply('ok'))
+    await service.runHarnessTask({ ...swarm, mode })
+    await waitForIdle()
+    expect(String(request.mock.calls[0][1]?.body)).not.toContain('spawn_subagent')
   })
 })
 

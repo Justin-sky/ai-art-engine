@@ -92,12 +92,14 @@ describe('text catalog context windows', () => {
 
   it('keeps OpenRouter capability fields when taking the top provider limit', async () => {
     const architecture = { output_modalities: ['text'] }
+    const reasoning = { mandatory: true, supported_efforts: ['max', 'high', 'low'] }
     get.mockResolvedValueOnce({
       data: {
         data: [
           {
             id: 'relay/chat',
             architecture,
+            reasoning,
             supported_parameters: ['reasoning'],
             top_provider: { context_length: 48000 }
           }
@@ -107,6 +109,7 @@ describe('text catalog context windows', () => {
     const models = await openRouterAdapter.fetchCatalog(provider(openRouterAdapter), 'text')
     expect(models[0].capabilities).toMatchObject({
       architecture,
+      reasoning,
       supported_parameters: ['reasoning'],
       context_length: 48000
     })

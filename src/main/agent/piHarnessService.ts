@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -29,6 +30,11 @@ import { parseClaudeSkillMarkdown, parseGitHubSkillSourceUrl } from '@shared/cla
 import { defErrSimple, formatBi } from '@shared/errors/appError'
 import { isModelFilePath } from '@shared/import'
 import { chatFileKind } from '@shared/chatFileReferences'
+import { isBareContinuation } from '@shared/chatContinuation'
+import {
+  chatReferenceCandidatePaths,
+  extractChatImageReferencePaths
+} from '@shared/chatReferencePaths'
 import { modalityConfig } from '@shared/modelProvider'
 import type { ApprovalAnswer, ApprovalRequestView } from '@shared/dshApproval'
 import {
@@ -141,7 +147,8 @@ import {
   resolveChatModelContextWindow,
   resolvePiModelFromProviders,
   type ResolvedPiChatModel,
-  type RuntimeAgentTool
+  type RuntimeAgentTool,
+  type RuntimeToolResult
 } from './piModelResolver'
 import {
   STUDIO_DOMAIN_SUBAGENTS,
@@ -164,14 +171,16 @@ import {
   buildPiSessionExportZip,
   compactPiContextMessages,
   deletePiSession,
+  estimatePiMessagesPayloadBytes,
   loadPiSession,
+  planPiContinuation,
   rewindPiSession,
   savePiSession,
   searchPiSessions,
   stripRuntimeSystemMessages
 } from './piSessionStore'
 import { truncateShellOutput } from './piShellOutput'
-import { formatPiToolOutput } from './piToolOutput'
+import { formatPiToolOutput, shellTermination } from './piToolOutput'
 import { createPiToolPreview, stringifyPiToolStartArgs } from './piToolPreview'
 import {
   buildPersistentStartPrompt,
@@ -179,8 +188,12 @@ import {
   resolvePersistentResume,
   validResumeBudget
 } from './piPersistentMode'
-import { findPreviewMatches, listWorkspaceEntries } from './piWorkspaceFiles'
-import { createPiWorkspaceTools } from './piWorkspaceTools'
+import {
+  findPreviewMatches,
+  listWorkspaceEntries,
+  resolveWorkspaceTreeEntry
+} from './piWorkspaceFiles'
+import { createPiWorkspaceTools, type WorkspaceToolsOptions } from './piWorkspaceTools'
 
 export { listStudioDomainSubagents }
 
@@ -197,7 +210,8 @@ interface QueuedRunItem {
 
 interface ActiveSubagentRuntime {
   view: HarnessSubagentView
-  agent: Agent
+  /** Toolset discovery may still be in progress when the user stops the run. */
+  agent?: Agent
 }
 
 interface SessionRunnerState {
@@ -238,6 +252,61 @@ let activeWorkspaceOverride = ''
 let defaultSandboxMode: HarnessSandboxMode = 'workspace-write'
 
 const sessionRunners = new Map<string, SessionRunnerState>()
+interface SwarmHistory {
+  sessionId: string
+  subId: string
+  workspace: string
+  role?: string
+  messages: AgentMessage[]
+}
+
+// Preserve only recent transcripts. Never retain a finished child Agent, its credentials or permissions.
+const swarmHistory = new Map<string, SwarmHistory>()
+const staleSubagent = defErrSimple(
+  'pi.swarm.stale',
+  '无法继续该子任务，请在原会话和目录中重新分配任务。',
+  'This subagent is unavailable. Start a new assignment in the original chat and directory.'
+)
+function clearSwarmHistory(sessionId: string): void {
+  for (const [key, history] of swarmHistory) {
+    if (history.sessionId === sessionId) swarmHistory.delete(key)
+  }
+}
+
+function sameSwarmWorkspace(history: SwarmHistory, workspace: string): boolean {
+  try {
+    return !relative(history.workspace, realpathSync.native(workspace))
+  } catch {
+    return false
+  }
+}
+
+function rememberSwarm(runner: SessionRunnerState): void {
+  if (runner.abortRequested || !runner.subagents.size) return
+  try {
+    const workspace = realpathSync.native(runner.workspace)
+    for (const [subId, { agent, view }] of runner.subagents) {
+      if (!agent || view.status !== 'completed') continue
+      const messages = compactPiContextMessages(stripRuntimeSystemMessages(agent.state.messages), {
+        contextWindow: agent.state.model.contextWindow,
+        maxTextBytes: 512_000,
+        maxTotalPayloadBytes: 1_000_000
+      })
+      if (estimatePiMessagesPayloadBytes(messages).totalBytes > 1_000_000) continue
+      swarmHistory.set(subId, {
+        sessionId: runner.sessionId,
+        subId,
+        workspace,
+        role: view.role,
+        messages
+      })
+      if (swarmHistory.size > 24) swarmHistory.delete(swarmHistory.keys().next().value!)
+    }
+  } catch {
+    // Deleted directories and uncacheable results must not prevent run cleanup.
+  }
+}
+
 const overflowQueue: QueuedRunItem[] = []
 const activeSchedules = new Map<string, ScheduleTimerEntry>()
 let quitting = false
@@ -250,6 +319,11 @@ const unavailableModel = defErrSimple(
   'pi.goal.unavailableModel',
   '之前使用的模型已不可用，请检查模型和服务商配置后继续。',
   'The previous model is unavailable. Check your model and provider settings before resuming.'
+)
+const missingContinuation = defErrSimple(
+  'pi.chat.missingContinuation',
+  '当前会话和工作区里没有可确认的上一项任务。你想继续哪件事？请补充一句任务目标。',
+  'I could not identify a previous task in this conversation and workspace. Which task should I continue?'
 )
 const waitingForUser = defErrSimple(
   'pi.goal.waiting',
@@ -286,6 +360,15 @@ function emitHarnessEvent(
     ...(runId ? { runId } : {})
   }
   broadcastToAllWindows(IpcChannels.HARNESS_EVENT, payload)
+}
+
+function shellUpdates(
+  emit: (event: Extract<HarnessEventCore, { type: 'shell_progress' }>) => void
+): Pick<WorkspaceToolsOptions, 'onShellCommand' | 'onShellProgress'> {
+  return {
+    onShellCommand: (id, command) => emit({ type: 'shell_progress', id, command }),
+    onShellProgress: (id, progress) => emit({ type: 'shell_progress', id, progress })
+  }
 }
 
 function contextUsageEvent(
@@ -341,6 +424,10 @@ const approvalBroker = new PiApprovalBroker({
   }
 })
 
+function defaultChatWorkspace(): string {
+  return join(app.getPath('userData'), 'chat-workspace')
+}
+
 function resolveWorkspace(preferredWorkspace?: string): string {
   if (typeof preferredWorkspace === 'string') {
     const trimmed = preferredWorkspace.trim()
@@ -350,7 +437,7 @@ function resolveWorkspace(preferredWorkspace?: string): string {
   if (explicit && existsSync(explicit)) return explicit
   const root = projectService.getOpenProjectState()?.rootPath?.trim()
   if (root && existsSync(root)) return root
-  return app.getPath('userData')
+  return defaultChatWorkspace()
 }
 
 // RSI 只接受显式选择的工程，不能退回到最近一次会话或应用数据目录。
@@ -420,13 +507,19 @@ function extractPromptReferencedImages(
   supportsImages: boolean
 ): ImageContent[] {
   if (!supportsImages) return []
-  const matches = taskText.match(/@([^\s"'`<>|*?]+\.(?:png|jpe?g|webp|gif))/gi) ?? []
-  const uniquePaths = Array.from(new Set(matches.map((m) => m.slice(1))))
+  const uniquePaths = extractChatImageReferencePaths(taskText)
   const images: ImageContent[] = []
+  // 粘贴 / 拖入的媒体落在当前打开的 Studio 工程；会话属于其它挂载工程时相对引用要回退到该工程根
+  const openProjectRoot = projectService.getOpenProjectState()?.rootPath?.trim()
 
   for (const rawRel of uniquePaths.slice(0, 8)) {
-    const abs = isAbsolute(rawRel) ? resolvePath(rawRel) : resolvePath(workspaceRoot, rawRel)
-    if (!existsSync(abs)) continue
+    const abs = chatReferenceCandidatePaths(
+      rawRel,
+      { sessionRoot: workspaceRoot, openProjectRoot },
+      join,
+      resolvePath
+    ).find((candidate) => existsSync(candidate))
+    if (!abs) continue
     try {
       const st = statSync(abs)
       if (!st.isFile() || st.size > 12 * 1024 * 1024) continue
@@ -856,6 +949,8 @@ function buildNativeCoordinationTools(opts: {
   resolvedModel: NonNullable<ReturnType<typeof resolvePiModelFromProviders>>
   projectMemory: string | null
   interactive: boolean
+  swarm: boolean
+  swarmFollowUp?: SwarmHistory
   onTodosUpdated?: () => void
 }): RuntimeAgentTool[] {
   const { runner, publicSessionId, resolvedModel, projectMemory, interactive, onTodosUpdated } =
@@ -1224,16 +1319,52 @@ function buildNativeCoordinationTools(opts: {
         }
       }
 
-      const roleId = String(params.role ?? 'general').trim()
-      const domainProfile = STUDIO_DOMAIN_SUBAGENTS.find((p) => p.id === roleId)
-      const subId =
+      const resumed = opts.swarmFollowUp
+      const requested =
         (typeof params.subagentSessionId === 'string' && params.subagentSessionId.trim()) ||
-        `sub-${roleId}-${randomUUID().slice(0, 8)}`
+        resumed?.subId
+      const previous = requested ? runner.subagents.get(requested) : undefined
+      const roleId =
+        previous?.view.role ||
+        resumed?.role ||
+        sanitizeToolCardText(String(params.role ?? '').trim()).slice(0, 80) ||
+        'general'
+      const domainProfile = STUDIO_DOMAIN_SUBAGENTS.find((p) => p.id === roleId)
+      const subId = requested || `sub-${roleId}-${randomUUID().slice(0, 8)}`
+      const failure = (text: string): RuntimeToolResult => ({
+        content: [{ type: 'text', text }],
+        details: { subagentSessionId: subId },
+        isError: true
+      })
+      if (previous?.view.status === 'running') return failure('This subagent is still running.')
+      if (opts.swarm && requested && !previous && requested !== resumed?.subId)
+        return failure('Unknown subagent. Omit subagentSessionId to start a new assignment.')
 
-      let existing = runner.subagents.get(subId)
-      let childText = ''
+      // Reserve before the first await so parallel calls cannot race to reuse an agent.
+      const now = Date.now()
+      const runtime: ActiveSubagentRuntime = previous ?? {
+        view: {
+          sessionId: subId,
+          parentSessionId: publicSessionId,
+          label: domainProfile?.title ?? roleId,
+          role: roleId,
+          agentType: roleId,
+          status: 'running',
+          toolCount: 0,
+          updatedAt: now
+        }
+      }
+      const { view } = runtime
+      view.anchorCallId = anchorCallId
+      view.description = sanitizeToolCardText(prompt).slice(0, 120)
+      view.status = 'running'
+      view.startedAt = view.updatedAt = now
+      view.toolCount = 0
+      view.activeTool = undefined
+      runner.subagents.set(subId, runtime)
+      emitSubagentTree(runner, publicSessionId)
 
-      if (!existing) {
+      const createChild = async (): Promise<Agent> => {
         const subGovernance = new PiTurnGovernance({
           sessionId: publicSessionId,
           mode: 'craft',
@@ -1271,13 +1402,12 @@ function buildNativeCoordinationTools(opts: {
 
         const subWorkspaceTools = createPiWorkspaceTools({
           getWorkspaceRoot: () => runner.workspace,
-          onShellCommand: (id, command) =>
+          ...shellUpdates((event) =>
             emitHarnessEvent(publicSessionId, runner.runId, {
-              type: 'shell_progress',
-              id,
-              parentId: view.anchorCallId,
-              command
+              ...event,
+              parentId: view.anchorCallId
             })
+          )
         })
         const subWebTools = createPiWebSearchTools({
           getWorkspaceRoot: () => runner.workspace
@@ -1290,6 +1420,7 @@ function buildNativeCoordinationTools(opts: {
           buildPiSystemPrompt({
             mode: 'craft',
             singleAgent: true,
+            subagent: true,
             sandboxMode: runner.sandboxMode,
             workspaceRoot: runner.workspace,
             projectMemory,
@@ -1300,19 +1431,6 @@ function buildNativeCoordinationTools(opts: {
             : [])
         ].join('\n')
 
-        const view: HarnessSubagentView = {
-          sessionId: subId,
-          parentSessionId: publicSessionId,
-          anchorCallId,
-          label: domainProfile?.title ?? roleId,
-          role: roleId,
-          agentType: roleId,
-          description: prompt.slice(0, 120),
-          status: 'running',
-          toolCount: 0,
-          updatedAt: Date.now()
-        }
-
         const subFinishController = createPiFinishTurnController({
           getAgent: () => childAgentRef,
           getMode: () => 'craft',
@@ -1321,6 +1439,11 @@ function buildNativeCoordinationTools(opts: {
         const childAgent = new Agent({
           initialState: {
             systemPrompt: subSystemPrompt,
+            messages: resumed
+              ? compactPiContextMessages(resumed.messages, {
+                  contextWindow: resolvedModel.model.contextWindow
+                })
+              : [],
             model: resolvedModel.model,
             thinkingLevel: resolvedModel.thinkingLevel,
             tools: subLazy.buildActiveTools()
@@ -1334,7 +1457,11 @@ function buildNativeCoordinationTools(opts: {
               MIN_SAFE_OUTPUT_TOKENS,
               model
             ),
-          beforeToolCall: (ctx, sig) => subGovernance.beforeToolCall(ctx, sig),
+          beforeToolCall: (ctx, sig) => {
+            // A policy change also applies to already-running and resumed children.
+            subGovernance.setSandboxMode(runner.sandboxMode)
+            return subGovernance.beforeToolCall(ctx, sig)
+          },
           prepareNextTurnWithContext: (turn) => ({
             context: {
               messages: compactPiContextMessages(turn.context.messages, {
@@ -1349,10 +1476,10 @@ function buildNativeCoordinationTools(opts: {
         })
         childAgentRef = childAgent
 
+        const activeTools = new Map<string, string>()
         childAgent.subscribe((ev) => {
-          if (ev.type === 'message_update' && ev.assistantMessageEvent.type === 'text_delta') {
-            childText += ev.assistantMessageEvent.delta
-          } else if (ev.type === 'tool_execution_start') {
+          if (ev.type === 'tool_execution_start') {
+            activeTools.set(ev.toolCallId, ev.toolName)
             view.toolCount += 1
             view.activeTool = ev.toolName
             view.updatedAt = Date.now()
@@ -1361,77 +1488,58 @@ function buildNativeCoordinationTools(opts: {
               type: 'tool',
               id: ev.toolCallId,
               parentId: view.anchorCallId,
+              subagentSessionId: view.sessionId,
               name: ev.toolName,
               state: 'start',
               args: stringifyPiToolStartArgs(ev.toolName, ev.args)
             })
           } else if (ev.type === 'tool_execution_end') {
-            view.activeTool = undefined
+            activeTools.delete(ev.toolCallId)
+            view.activeTool = Array.from(activeTools.values()).at(-1)
             view.updatedAt = Date.now()
             emitSubagentTree(runner, publicSessionId)
             emitHarnessEvent(publicSessionId, runner.runId, {
               type: 'tool',
               id: ev.toolCallId,
               parentId: view.anchorCallId,
+              subagentSessionId: view.sessionId,
               name: ev.toolName,
               state: ev.isError ? 'error' : 'done',
+              shellTermination: shellTermination(ev.toolName, ev.result?.details),
               output: formatPiToolOutput(stripMcpToolPrefix(ev.toolName), ev.result)
             })
           }
         })
 
-        existing = { view, agent: childAgent }
-        runner.subagents.set(subId, existing)
-      } else {
-        // 续用子会话时保留历史，但跟随本轮主会话的模型、密钥和推理强度。
-        if (!existing.agent.state.isStreaming) {
-          existing.agent.state.model = resolvedModel.model
-          existing.agent.state.thinkingLevel = resolvedModel.thinkingLevel
-          existing.agent.getApiKey = () => resolvedModel.apiKey
-        }
-        existing.view.status = 'running'
-        existing.view.anchorCallId = anchorCallId
-        existing.view.updatedAt = Date.now()
+        return childAgent
       }
 
-      emitSubagentTree(runner, publicSessionId)
-      const onParentAbort = (): void => existing?.agent.abort()
-      if (signal) signal.addEventListener('abort', onParentAbort, { once: true })
+      const stopped = () => runner.abortRequested || !!signal?.aborted
+      const onParentAbort = (): void => runtime.agent?.abort()
+      signal?.addEventListener('abort', onParentAbort, { once: true })
 
       try {
+        const agent = (runtime.agent ??= await createChild())
+        if (stopped()) return failure('Subagent stopped.')
         await runPiAgentWithSelfHealing({
-          agent: existing.agent,
+          agent,
           provider: resolvedModel.provider,
           prompt,
           signal,
-          isAborted: () => runner.abortRequested || Boolean(signal?.aborted)
+          isAborted: stopped
         })
-        existing.view.status = existing.agent.state.errorMessage ? 'error' : 'completed'
-        existing.view.updatedAt = Date.now()
-        emitSubagentTree(runner, publicSessionId)
-
-        if (existing.agent.state.errorMessage) {
-          return {
-            content: [
-              { type: 'text', text: `子代理执行出错：${existing.agent.state.errorMessage}` }
-            ],
-            details: { subagentSessionId: subId },
-            isError: true
-          }
+        const last = agent.state.messages.at(-1)
+        if (stopped() || (last?.role === 'assistant' && last.stopReason === 'aborted')) {
+          view.status = 'stopped'
+          return failure('Subagent stopped.')
         }
+        if (agent.state.errorMessage || (last?.role === 'assistant' && last.stopReason === 'error'))
+          return failure(agent.state.errorMessage || 'Subagent failed.')
 
-        const lastAssistant = [...existing.agent.state.messages]
-          .reverse()
-          .find((m) => m.role === 'assistant')
+        // Only the settled answer belongs to this assignment, never prior turns or retry drafts.
         const summaryText =
-          childText.trim() ||
-          (lastAssistant && lastAssistant.role === 'assistant'
-            ? lastAssistant.content
-                .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
-                .map((b) => b.text)
-                .join('\n')
-            : '') ||
-          '子代理已完成任务。'
+          last?.role === 'assistant' ? publicPiText(contentText(last.content)).trim() : ''
+        view.status = 'completed'
 
         return {
           content: [
@@ -1440,26 +1548,34 @@ function buildNativeCoordinationTools(opts: {
               text: JSON.stringify({
                 subagentSessionId: subId,
                 role: roleId,
-                result: summaryText
+                result: summaryText || '子代理已完成任务。'
               })
             }
           ],
           details: { subagentSessionId: subId, role: roleId }
         }
+      } catch (error) {
+        return failure(
+          stopped() ? 'Subagent stopped.' : error instanceof Error ? error.message : String(error)
+        )
       } finally {
-        if (signal) signal.removeEventListener('abort', onParentAbort)
+        signal?.removeEventListener('abort', onParentAbort)
+        if (stopped()) view.status = 'stopped'
+        else if (view.status === 'running') view.status = 'error'
+        view.updatedAt = Date.now()
+        view.activeTool = undefined
+        emitSubagentTree(runner, publicSessionId)
       }
     }
   }
 
-  // Chat delegates only to the lineup explicitly chosen in the agent picker.
   // Background graph jobs retain their existing domain-agent orchestration.
   return [
     todoWriteTool,
     presentFilesTool,
     goalManageTool,
     scheduleManageTool,
-    ...(interactive ? [] : [spawnSubagentTool])
+    ...(!interactive || opts.swarm ? [spawnSubagentTool] : [])
   ]
 }
 
@@ -1828,6 +1944,8 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   let rawTask = String(input.task ?? '').trim()
   const publicSessionId = input.sessionId?.trim() || undefined
   const runId = String(++runCounter)
+  const swarmFollowUp = input.swarmFollowUp ? swarmHistory.get(input.swarmFollowUp) : undefined
+  clearSwarmHistory(runner.sessionId)
 
   const savedGoal = readSessionGoal(runner)
   runner.running = true
@@ -1835,10 +1953,19 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   runner.abortRequested = false
   runner.activeWaiter = waiter
   runner.turnSeq = 0
+  if (runner.subagents.size) {
+    runner.subagents.clear()
+    emitSubagentTree(runner, publicSessionId)
+  }
 
   if (!input.agents || input.agents.remote || input.rsi) delete runner.lastTeamTurn
-  if (!input.agents && input.rsi === undefined && typeof input.workspace === 'string') {
-    const candidate = input.workspace.trim()
+  if (
+    !input.agents &&
+    input.rsi === undefined &&
+    (!waiter || typeof input.workspace === 'string')
+  ) {
+    // A new chat without a project must not inherit a different session's selection.
+    const candidate = input.workspace?.trim()
     activeWorkspaceOverride = candidate && existsSync(candidate) ? candidate : ''
   }
   const workspace =
@@ -1869,11 +1996,20 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   }
 
   const cleanupAndPump = (): void => {
+    if (
+      !waiter &&
+      input.swarm === true &&
+      publicSessionId &&
+      sessionRunners.get(publicSessionId) === runner
+    )
+      rememberSwarm(runner)
+    for (const child of runner.subagents.values()) child.agent = undefined
     runner.running = false
     runner.persistentRunId = undefined
     runner.rsiAbort = undefined
     runner.agent = null
     runner.governance = null
+    runner.lazyManager = null
     runner.activeSkill = null
     if (input.rsi === undefined && !input.agents) {
       clearWorkerSlotActiveHarnessRun(runner.slotId)
@@ -1888,6 +2024,29 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     emitHarnessEvent(publicSessionId, runId, { type: 'error', message })
     settleWaiter({ ok: false, error: message })
     cleanupAndPump()
+  }
+  if (workspace === defaultChatWorkspace()) {
+    try {
+      // A plain working directory, separate from saved chats, settings and Studio projects.
+      mkdirSync(workspace, { recursive: true })
+      if (!lstatSync(workspace).isDirectory()) {
+        rejectStart(formatBi(directoryUnavailable))
+        return
+      }
+    } catch {
+      rejectStart(formatBi(directoryUnavailable))
+      return
+    }
+  }
+  // Recheck after queueing. The directory or available conversation may have changed.
+  if (
+    input.swarmFollowUp !== undefined &&
+    (!swarmFollowUp ||
+      swarmFollowUp.sessionId !== publicSessionId ||
+      !sameSwarmWorkspace(swarmFollowUp, workspace))
+  ) {
+    rejectStart(formatBi(staleSubagent))
+    return
   }
   const slashResume = savedGoal?.persistent && /^\/goal\s+resume$/i.test(rawTask)
   const replyToBlocker =
@@ -2248,27 +2407,55 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     return
   }
 
-  syncActiveCanvasFromWorkspaceContext(input.canvasContext)
-  const canvasCtx = String(input.canvasContext ?? '').trim()
+  const persisted = persistenceSessionId ? loadPiSession(dshHome(), persistenceSessionId) : null
+  const interactive = !waiter
+  const continuing =
+    interactive && !resuming && !usePersistentMode && !swarmFollowUp && isBareContinuation(rawTask)
+  // Delegated teams, RSI and game jobs already left through their dedicated paths.
+  const swarm =
+    input.swarm === true &&
+    interactive &&
+    mode === 'craft' &&
+    !resuming &&
+    !input.persistentMode &&
+    !continuing &&
+    !input.continuation &&
+    !skillPreprocessed.activeSkill &&
+    !rawTask.startsWith('/')
+  if (swarmFollowUp && !swarm) {
+    rejectStart(formatBi(staleSubagent))
+    return
+  }
+  const followUp = continuing
+    ? planPiContinuation(publicSessionId ?? '', workspace, persisted, input.continuation)
+    : null
+  if (continuing && !followUp) {
+    const question = formatBi(missingContinuation)
+    emitRunEnd(question)
+    cleanupAndPump()
+    return
+  }
+  // 续发只使用原任务上下文，不能把新选中的画布或预览项目当作当前任务。
+  if (followUp) enrichedTask = rawTask + followUp.suffix
+  else syncActiveCanvasFromWorkspaceContext(input.canvasContext)
+  const canvasCtx = followUp ? '' : String(input.canvasContext ?? '').trim()
   const finalPromptText = canvasCtx
     ? `${enrichedTask}\n\n[Workspace Canvas & Node Context]\n${canvasCtx}`
     : enrichedTask
 
-  const persisted = persistenceSessionId ? loadPiSession(dshHome(), persistenceSessionId) : null
-  if (persisted) {
+  if (followUp?.recovering) {
+    runner.todos = []
+  } else if (persisted) {
     runner.todos = persisted.todos
     if (!runner.goal && persisted.goal) runner.goal = persisted.goal
   }
 
   const projectMemory = await readProjectMemoryForWorkspace(workspace)
-  const interactive = !waiter
 
   let agentRef: Agent | null = null
   const resumeHasIncompleteTodos =
-    runner.todos.some((t) => t.status === 'pending' || t.status === 'in_progress') &&
-    /^(?:继续|接着|继续执行|继续完成|把剩下的做完|continue|go on|resume)\b/i.test(
-      skillPreprocessed.taskText.trim()
-    )
+    !!followUp?.resumeTodos &&
+    runner.todos.some((t) => t.status === 'pending' || t.status === 'in_progress')
 
   const finishTurnController = createPiFinishTurnController({
     getAgent: () => agentRef,
@@ -2328,14 +2515,13 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         agentRef.state.tools = lazyManager.buildActiveTools()
       }
     },
-    initialToolsetIds: persisted?.loadedToolsets ?? []
+    initialToolsetIds: followUp?.recovering ? [] : (persisted?.loadedToolsets ?? [])
   })
   runner.lazyManager = lazyManager
 
   const workspaceTools = createPiWorkspaceTools({
     getWorkspaceRoot: () => runner.workspace,
-    onShellCommand: (id, command) =>
-      emitHarnessEvent(publicSessionId, runId, { type: 'shell_progress', id, command })
+    ...shellUpdates((event) => emitHarnessEvent(publicSessionId, runId, event))
   })
   const webSearchTools = createPiWebSearchTools({
     getWorkspaceRoot: () => runner.workspace
@@ -2348,6 +2534,8 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     resolvedModel,
     projectMemory,
     interactive,
+    swarm,
+    swarmFollowUp,
     onTodosUpdated: () => finishTurnController.markTodosActivated()
   })
   const allNativeTools: RuntimeAgentTool[] = [
@@ -2371,17 +2559,24 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     return
   }
 
-  const systemPrompt = buildPiSystemPrompt({
+  let systemPrompt = buildPiSystemPrompt({
     mode,
-    singleAgent: interactive,
+    singleAgent: interactive && !swarm,
+    swarm,
     sandboxMode,
     workspaceRoot: workspace,
     projectMemory,
     toolsetDirectory: lazyManager.getDirectorySummaries()
   })
+  if (swarmFollowUp) {
+    systemPrompt += `\nThe user explicitly selected an existing subagent. First call spawn_subagent with subagentSessionId=${JSON.stringify(swarmFollowUp.subId)} and the user's follow-up as its prompt. Wait for its result and answer the user.`
+  }
 
-  const priorMessages: AgentMessage[] = persisted?.messages
-    ? compactPiContextMessages(stripRuntimeSystemMessages(persisted.messages), {
+  // 恢复时保留已有会话档案，但不把错位的轮次发给模型。
+  const history = persisted?.messages ?? []
+  const archived = followUp?.start ? history.slice(0, followUp.start) : []
+  const priorMessages: AgentMessage[] = history.length
+    ? compactPiContextMessages(stripRuntimeSystemMessages(history.slice(archived.length)), {
         contextWindow: resolvedModel.model.contextWindow
       })
     : []
@@ -2434,7 +2629,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       loadedToolsets: lazyManager.getLoadedToolsetIds(),
       todos: runner.todos,
       goal: runner.goal,
-      messages: agent.state.messages
+      messages: archived.length ? [...archived, ...agent.state.messages] : agent.state.messages
     })
   }
 
@@ -2521,8 +2716,8 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
             confirmProgress(completing || message.stopReason === 'length' ? '' : text)
           }
         }
-        // 首次模型请求也可能被中断。此处保存完整指令及附件，不只依赖状态条的短目标。
-        if (runner.persistentRunId && !savedInitialPrompt && ev.message.role === 'user') {
+        // 普通会话也可能在请求或工具执行中断。先保存用户指令及附件。
+        if (interactive && !savedInitialPrompt && ev.message.role === 'user') {
           savedInitialPrompt = true
           try {
             checkpoint()
@@ -2606,6 +2801,11 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           id: ev.toolCallId,
           name: ev.toolName,
           state: ev.isError ? 'error' : 'done',
+          ...(ev.toolName === 'spawn_subagent' &&
+          typeof ev.result?.details?.subagentSessionId === 'string'
+            ? { subagentSessionId: ev.result.details.subagentSessionId }
+            : {}),
+          shellTermination: shellTermination(ev.toolName, ev.result?.details),
           output,
           ...(detail ? { detail: sanitizeToolCardText(detail) } : {}),
           ...(steps.length ? { steps: steps.map(sanitizeToolCardText) } : {})
@@ -2633,7 +2833,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       }
       case 'turn_end': {
         if (
-          runner.persistentRunId &&
+          (runner.persistentRunId || (interactive && ev.toolResults.length > 0)) &&
           !quitting &&
           ev.message.role === 'assistant' &&
           ev.message.stopReason !== 'aborted'
@@ -2838,6 +3038,33 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
   if (!task && !input?.persistentResume) return { started: false, message: '任务内容为空' }
 
   const key = input.sessionId?.trim() || '__default__'
+  if (input.swarmFollowUp !== undefined) {
+    const runner = sessionRunners.get(key)
+    const previous = swarmHistory.get(input.swarmFollowUp)
+    const workspace =
+      input.workspace?.trim() ||
+      projectService.getOpenProjectState()?.rootPath?.trim() ||
+      defaultChatWorkspace()
+    if (
+      input.swarm !== true ||
+      input.mode !== 'craft' ||
+      !input.sessionId?.trim() ||
+      !previous ||
+      previous.sessionId !== key ||
+      !runner ||
+      runner.running ||
+      runner.queue.length ||
+      input.agents ||
+      input.gameDevelopment ||
+      input.rsi ||
+      input.persistentMode ||
+      input.persistentResume ||
+      input.continuation ||
+      task.startsWith('/') ||
+      !sameSwarmWorkspace(previous, workspace)
+    )
+      return { started: false, message: formatBi(staleSubagent) }
+  }
   if (input.gameDevelopment !== undefined) {
     if (
       input.mode !== 'craft' ||
@@ -2957,6 +3184,7 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
 }
 
 export async function runHarnessJobWait(input: HarnessJobWaitInput): Promise<HarnessJobWaitResult> {
+  if (input?.swarmFollowUp !== undefined) return { ok: false, error: formatBi(staleSubagent) }
   if (input?.agents !== undefined || input?.rsi !== undefined || input?.rsiBudget !== undefined)
     return { ok: false, error: formatBi(invalidRsi) }
   const task = String(input?.task ?? '').trim()
@@ -3023,7 +3251,7 @@ export function abortHarnessTask(sessionId?: string): void {
       askUserBroker.cancelSession(cleanId)
       approvalBroker.cancelSession(cleanId)
       for (const sub of runner.subagents.values()) {
-        sub.agent.abort()
+        sub.agent?.abort()
       }
       runner.agent?.abort()
     }
@@ -3040,7 +3268,7 @@ export function abortHarnessTask(sessionId?: string): void {
     runner.rsiAbort?.abort()
     runner.queue.length = 0
     for (const sub of runner.subagents.values()) {
-      sub.agent.abort()
+      sub.agent?.abort()
     }
     runner.agent?.abort()
   }
@@ -3063,7 +3291,10 @@ export async function steerHarnessTurn(
 
   const key = input.sessionId?.trim() || '__default__'
   const runner =
-    sessionRunners.get(key) ?? Array.from(sessionRunners.values()).find((r) => r.running)
+    sessionRunners.get(key) ??
+    (input.subagentSessionId
+      ? undefined
+      : Array.from(sessionRunners.values()).find((r) => r.running))
 
   if (!runner || !runner.running || !runner.agent) {
     return { ok: false, steered: false, error: '当前无运行中的 Agent 轮次' }
@@ -3071,7 +3302,7 @@ export async function steerHarnessTurn(
 
   if (input.subagentSessionId) {
     const sub = runner.subagents.get(input.subagentSessionId.trim())
-    if (!sub) {
+    if (!sub?.agent || sub.view.status !== 'running' || runner.abortRequested) {
       return { ok: false, steered: false, error: `未找到子代理会话：${input.subagentSessionId}` }
     }
     sub.agent.steer({
@@ -3149,6 +3380,7 @@ export async function deleteHarnessSession(sessionId: string): Promise<void> {
   const goal = sessionRunners.get(clean)?.goal ?? loadPiSession(dshHome(), clean)?.goal
   if (isRsiGoal(goal) && goal?.id) clearRsiRun(dshHome(), goal.id)
   sessionRunners.delete(clean)
+  clearSwarmHistory(clean)
   deletePiSession(dshHome(), clean)
 }
 
@@ -3208,6 +3440,7 @@ export async function rewindHarnessSession(
   const previous = target && loadPiSession(dshHome(), target)?.goal
   const result = rewindPiSession(dshHome(), input)
   if (result.ok && result.sessionId) {
+    clearSwarmHistory(result.sessionId)
     if (previous && isRsiGoal(previous) && previous.id) clearRsiRun(dshHome(), previous.id)
     const runner = sessionRunners.get(result.sessionId)
     if (runner && !runner.running && runner.goal?.persistent) publishGoal(runner, null)
@@ -3430,17 +3663,47 @@ const directoryUnavailable = defErrSimple(
   'Unable to list this directory. Check the chat workspace path and permissions.'
 )
 
+async function fileTreeRoot(workspace?: string): Promise<string | undefined> {
+  // Never fall back to a different open project or the app data directory.
+  const path = workspace?.trim()
+  if (!path || !isPreviewRoot(path)) return
+  const root = await realpath(path)
+  return isPreviewRoot(root) ? root : undefined
+}
+
 export async function listHarnessFiles(
   input: ListHarnessFilesInput
 ): Promise<ListHarnessFilesResult> {
   const unavailable = { ok: false, entries: [], error: formatBi(directoryUnavailable) }
   try {
-    // Never fall back to a different open project or the app data directory.
-    const workspace = input?.workspace?.trim()
-    if (!workspace || !isPreviewRoot(workspace)) return unavailable
-    const root = await realpath(workspace)
-    if (!isPreviewRoot(root)) return unavailable
+    const root = await fileTreeRoot(input?.workspace)
+    if (!root) return unavailable
     return await listWorkspaceEntries(root, input.directory, input.query)
+  } catch {
+    return unavailable
+  }
+}
+
+const showInFolderUnavailable = defErrSimple(
+  'pi.preview.showInFolderUnavailable',
+  '无法在文件夹中打开，请检查当前聊天工程的路径和访问权限。',
+  'Unable to show this item in its folder. Check the chat workspace path and permissions.'
+)
+
+async function showFileTreeItem(input: OpenHarnessFileInput): Promise<OpenHarnessFileResult> {
+  const unavailable = { ok: false, error: formatBi(showInFolderUnavailable) }
+  try {
+    const root = await fileTreeRoot(input.workspace)
+    if (!root || typeof input.path !== 'string') return unavailable
+    const entry = await resolveWorkspaceTreeEntry(root, input.path)
+    if (!entry) return unavailable
+    if (entry.isDirectory) {
+      const error = await shell.openPath(entry.absPath)
+      if (error) return { ok: false, error }
+    } else {
+      shell.showItemInFolder(entry.absPath)
+    }
+    return { ok: true, absPath: entry.absPath }
   } catch {
     return unavailable
   }
@@ -3536,6 +3799,7 @@ async function previewHarnessFile(
 }
 
 export async function openHarnessFile(input: OpenHarnessFileInput): Promise<OpenHarnessFileResult> {
+  if (input?.mode === 'showInFolder') return showFileTreeItem(input)
   const rawPath = String(input?.path ?? input?.filePath ?? '').trim()
   if (input?.mode === 'preview') return previewHarnessFile(input, rawPath)
   if (!rawPath) return { ok: false, error: '文件路径为空' }

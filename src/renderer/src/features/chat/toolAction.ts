@@ -1,4 +1,5 @@
 import { formatMcpToolDisplayName, stripMcpToolPrefix } from '@shared/mcpToolOperationSummary'
+import type { ShellTermination } from '@shared/ipc'
 import { sanitizeToolLabelLine as singleLine } from '@shared/piToolCard'
 import { shellCommandLabel } from '@shared/shellCommandLabel'
 import enUS from '../../i18n/locales/en-US'
@@ -12,6 +13,7 @@ type Tool = {
   detail?: string
   steps?: string[]
   state?: 'start' | 'done' | 'error'
+  shellTermination?: ShellTermination
   id?: string
 }
 type FileAction = 'read' | 'edit' | 'write' | 'search'
@@ -92,7 +94,8 @@ export function describeStageAction(
   )
   const kind = fileAction(name, args.command)
   const action = (verb: string, target = '', short = target) => {
-    if (tool.state === 'error') verb = words.failed
+    if (tool.state === 'error')
+      verb = tool.shellTermination ? words[tool.shellTermination] : words.failed
     const label = [verb, short].filter(Boolean).join(' ')
     const title = [verb, target].filter(Boolean).join(' ')
     return {
@@ -142,7 +145,8 @@ export function describeStageAction(
       (value): value is string => typeof value === 'string' && !!value.trim()
     )
     const command = raw && shellCommandLabel(raw)
-    return { ...action(verbs.shell, command || words.shellCommand), kind: 'shell' }
+    const target = command || (tool.shellTermination ? '' : words.shellCommand)
+    return { ...action(verbs.shell, target), kind: 'shell' }
   }
   if (name === 'web_search') return action(verbs.webSearch, field('query', 'q'))
   if (name === 'web_fetch' || name === 'web_extract_article')

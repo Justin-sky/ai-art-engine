@@ -77,6 +77,7 @@ import {
 import { renameReplaceSync } from '../persistence/atomicRename'
 import { fail, defErr, defErrSimple } from '@shared/errors/appError'
 import { MAIN_ERRORS } from '../errors/messages'
+import { toMediaUrl } from './modelProviders/mediaUrl'
 import { settingsService } from './settingsService'
 import { autosaveRepository } from '../repositories/autosaveRepository'
 import { assetRepository } from '../repositories/assetRepository'
@@ -1311,8 +1312,14 @@ class ProjectService {
     return next
   }
 
+  /** 独立聊天或工程关闭后仍可能收到媒体请求，不能让相对路径落到进程工作目录。 */
+  getAssetMediaDataUrl(pathOrUrl: string): string {
+    if (!this.rootPath) return ''
+    return toMediaUrl(pathOrUrl, this.rootPath)
+  }
+
   /**
-   * 资产文件 → 可加载 URL；文件在磁盘上不存在时返回 **null（不抛错）**。
+   * 资产文件 → 可加载 URL；未打开工程或文件在磁盘上不存在时返回 **null（不抛错）**。
    *
    * 文件缺失是预期状态：用户会删/移文件、清缓存目录、把工程拷走却不带缓存。
    * 此前这里直接 `throw fail(E_ASSET_FILE_MISSING)`，异常穿过 IPC handler 后变成
@@ -1322,7 +1329,8 @@ class ProjectService {
    * 越界路径（assertInsideProject）仍然抛错——那是调用方 bug，不属于预期降级。
    */
   getAssetFileUrl(relativePath: string): string | null {
-    const root = this.getRoot()
+    const root = this.rootPath
+    if (!root) return null
     const abs = assertInsideProject(root, join(root, relativePath))
     if (!existsSync(abs)) return null
 
@@ -1378,13 +1386,14 @@ class ProjectService {
    * 预览级 URL：
    * - 图片：缩略图已就绪则返回 thumb，否则立刻返回原图并后台生成；
    * - 视频：缩略图已就绪则返回首帧 PNG；否则等待系统提取首帧后再返回（无法用视频 URL 作 img）。
-   * - 源文件缺失时返回空串（预览场景常见，避免 IPC 刷错）。
+   * - 未打开工程或源文件缺失时返回空串（预览场景常见，避免 IPC 刷错）。
    *
    * 内部取 URL 一律经 `?? ''` 收口：getAssetFileUrl 现在用 null 表示「文件没了」，
    * 预览层的契约仍是「空串 = 没有可展示的预览」，两边的缺失语义在这里对齐。
    */
   async getAssetPreviewUrl(relativePath: string): Promise<string> {
-    const root = this.getRoot()
+    const root = this.rootPath
+    if (!root) return ''
     const abs = assertInsideProject(root, join(root, relativePath))
     if (!existsSync(abs)) return ''
     const posix = relativePath.replace(/\\/g, '/')

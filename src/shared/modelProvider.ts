@@ -1039,6 +1039,11 @@ export interface OpenRouterTextModel {
   pricing?: Record<string, string>
   context_length?: number
   supported_parameters?: string[]
+  reasoning?: {
+    mandatory?: boolean
+    /** null 表示接受任意档位，省略则不提供强度选择。 */
+    supported_efforts?: string[] | null
+  }
   /** TTS 模型可用声音 */
   supported_voices?: string[]
 }

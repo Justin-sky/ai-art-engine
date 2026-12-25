@@ -1,4 +1,5 @@
 import type { ChatMsg } from '../../composables/useChatHistory'
+import { isBareContinuation, type ChatContinuation } from '@shared/chatContinuation'
 import { sanitizeToolCardText } from '@shared/piToolCard'
 
 type Run = Extract<ChatMsg, { kind: 'run' }>
@@ -43,6 +44,29 @@ export function currentTool(tools: Tool[]) {
 export function beginRun(list: ChatMsg[], startedAt: number, task?: string) {
   if (task !== undefined) list.push({ kind: 'user', text: task })
   list.push({ kind: 'run', startedAt })
+}
+
+/** Read before beginRun. Skip repeated "continue" turns and their possibly unrelated answers. */
+export function visibleContinuation(
+  sessionId: string,
+  messages: readonly ChatMsg[]
+): ChatContinuation | undefined {
+  let progress: string | undefined
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (msg.kind === 'assistant' && msg.phase === 'progress' && !progress) {
+      progress = msg.text.trim().slice(-1200)
+    }
+    if (msg.kind !== 'user') continue
+    const task = msg.text.trim()
+    if (isBareContinuation(task)) {
+      progress = undefined
+      continue
+    }
+    if (!task || task.startsWith('/')) return undefined
+    return { sessionId, task: task.slice(0, 8000), ...(progress ? { progress } : {}) }
+  }
+  return undefined
 }
 
 /** 恢复会话时可能没有运行时的 sessionStart。以最近的任务标记为准。 */

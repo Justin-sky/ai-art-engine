@@ -130,7 +130,7 @@ import {
 import { runBlenderTool } from './services/blenderMcpService'
 import { runBlenderPreviz } from './services/blenderPrevizService'
 import { blenderToolSpec } from '@shared/blenderMcp'
-import { modelProviderFacade, toMediaUrl } from './services/modelProviders'
+import { modelProviderFacade } from './services/modelProviders'
 import { YOLO_CATALOG_ALL } from '@shared/yoloCatalog'
 import {
   cancelYoloModelDownload,
@@ -373,7 +373,7 @@ export function registerIpcHandlers(): void {
     return updated
   })
   handle(IpcChannels.ASSET_MEDIA_DATA_URL, (relativePath: string) =>
-    toMediaUrl(relativePath, projectService.getRoot())
+    projectService.getAssetMediaDataUrl(relativePath)
   )
   handle(IpcChannels.OBJECT_STORAGE_UPLOAD_MEDIA, async (relativePath: string) => {
     const uploaded = await uploadProjectMedia(relativePath)

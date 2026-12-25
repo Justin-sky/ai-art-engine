@@ -70,6 +70,8 @@ export function listStudioDomainSubagents(): ReadonlyArray<{
 
 export interface BuildPiSystemPromptOptions {
   singleAgent?: boolean
+  swarm?: boolean
+  subagent?: boolean
   mode: ChatMode
   sandboxMode: HarnessSandboxMode
   workspaceRoot: string
@@ -101,7 +103,7 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
   )
 
   if (mode !== 'ask') {
-    if (opts.singleAgent) {
+    if ((opts.singleAgent && !opts.subagent) || opts.swarm) {
       lines.push(
         'For long, multi-step tasks, give short public progress updates in the user’s language at meaningful milestones. Before the next batch of tool calls, include one or two sentences as normal assistant text in the same response. Share a concrete finding or completed check and what you will do next. Skip routine tool narration, private reasoning and repetitive updates.',
         'End with one self-contained summary of the outcome, important changes, verification and any remaining limitations. For a persistent task, put this final answer in the goal_manage complete summary.',
@@ -112,7 +114,10 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
       '=== On-Demand Lazy MCP Toolset Architecture (load_toolset) ===',
       'To keep your active tool definitions lean and strictly below the 128-tool API ceiling, tools are organized into:',
       '1. Always-Active Core Tools (immediately callable right now):',
-      '   - Workspace, Web & Coordination: `read`, `write`, `edit`, `search`, `web_search`, `web_fetch`, `bash`, `load_toolset`, `ask_user`, `todo_write`, `present_files`, `goal_manage`, `schedule_manage`' +
+      '   - Workspace, Web & Coordination: `read`, `write`, `edit`, `search`, `web_search`, `web_fetch`, `bash`, `load_toolset`' +
+        (opts.subagent
+          ? ''
+          : ', `ask_user`, `todo_write`, `present_files`, `goal_manage`, `schedule_manage`') +
         (opts.singleAgent ? '' : ', `spawn_subagent`'),
       '   - Studio Core (`studio_core`): `app_status`, `project_list`, `project_memory_read`, `asset_list`, `asset_create`, `models_list`, `graph_node_types`, `graph_read`, `graph_edit`, `task_run`, `task_status`, `render_svg`',
       '2. On-Demand Domain & External MCP Toolsets (call `load_toolset({ toolsets: ["<id>"], query?: "..." })` whenever a task needs tools from an `[UNLOADED]` toolset below; they mount immediately on your next turn):'
@@ -177,10 +182,14 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
     '- NEVER use `read`, `write`, `edit`, `search`, or `bash` on `.canvas.asset.json` or `$DSH_HOME/skills`! Use `graph_read` / `graph_edit` (including 3D Director Stage `ops`: `object_update`, `hide_object`, `show_object`, `camera_update`, `lighting_preset`, `environment_update`, `anim_control`, etc.) and `skill_install` (via `load_toolset({ toolsets: ["skills_web_vision"] })`).',
     '- Headless/local browser (`msedge.exe` / `chrome.exe`) is disabled in `bash`: use `render_svg` to inspect SVG/HTML, `web_extract_article` for web pages/articles, and `web_fetch_video` for Bilibili clips.',
     '- Generated media must never be written into workspace root via `bash` or `write`; always run canvas nodes via `task_run` so outputs land in `Cache/*`.',
-    '- Visual Self-Critique & Coordination: Inspect attached preview images returned by `task_run`, `render_svg`, `timeline_preview`, and `get_viewport_screenshot`. Use `todo_write` for multi-step progress, `present_files` for deliverable cards, `goal_manage` for multi-round objectives and `schedule_manage` for session reminders.',
+    opts.subagent
+      ? '- Work only on your assigned brief. Report findings, changed files, checks and blockers to the parent. Leave coordination and user questions to the parent.'
+      : '- Visual Self-Critique & Coordination: Inspect attached preview images returned by `task_run`, `render_svg`, `timeline_preview`, and `get_viewport_screenshot`. Use `todo_write` for multi-step progress, `present_files` for deliverable cards, `goal_manage` for multi-round objectives and `schedule_manage` for session reminders.',
     opts.singleAgent
       ? '- This chat is in single-agent mode. Do the work yourself. Do not launch other agents through tools or commands.'
-      : '- Use `spawn_subagent` (`storyboard-director`, `visual-asset-artist`, `blender-3d-director`, `timeline-audio-editor`) for parallel production.',
+      : opts.swarm
+        ? '- The user enabled parallel collaboration. For independent tasks, issue multiple `spawn_subagent` calls together in one response. Give each a self-contained brief, a specific role and disjoint file ownership. Each has a separate conversation and shares your workspace and access policy. To follow up during this turn, pass the returned `subagentSessionId`. Verify and integrate their results before answering. Handle simple or strictly sequential work directly.'
+        : '- Use `spawn_subagent` (`storyboard-director`, `visual-asset-artist`, `blender-3d-director`, `timeline-audio-editor`) for parallel production.',
     ''
   )
 
@@ -198,7 +207,7 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
       'After presenting the plan, call `ask_user` with concise self-contained options (such as "确认执行计划", "调整方案", "取消") and wait for the user answer.',
       'Only after the user confirms the plan via `ask_user` will write/generation tools unlock so you can execute the plan in the same run.'
     )
-  } else {
+  } else if (!opts.subagent) {
     lines.push(
       '=== Current Turn Mode: Craft ===',
       'When you need user preference disambiguation or confirmation between design options, call `ask_user` with 2-6 self-contained options and wait for the user answer before proceeding.'

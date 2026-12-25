@@ -1155,8 +1155,14 @@ export interface SetHarnessSandboxModeInput {
 export interface HarnessRunInput {
   gameDevelopment?: GameBinding
   agents?: import('./agents').AgentPlan
+  /** Explicit opt-in for native Pi delegation on this interactive Craft turn only. */
+  swarm?: boolean
+  /** Continue a completed member from this conversation's last swarm turn. */
+  swarmFollowUp?: string
   /** 用户发给 agent 的任务文本 */
   task: string
+  /** 短续发指令对应的同会话可见任务，供主进程在异常退出后核对。 */
+  continuation?: import('./chatContinuation').ChatContinuation
   /**
    * 可选：agent 交互模式。
    * - craft：完整 agent，可调用工具并生成资产（默认）
@@ -1703,7 +1709,8 @@ export interface OpenHarnessFileInput {
   filePath?: string
   revealInFolder?: boolean
   reveal?: boolean
-  mode?: 'open' | 'reveal' | 'read' | 'preview' | 'write'
+  /** showInFolder takes a file-tree path ('' for the root). It never launches a file. */
+  mode?: 'open' | 'reveal' | 'read' | 'preview' | 'write' | 'showInFolder'
   workspace?: string
   extraWorkspaces?: string[]
   writeContent?: string
@@ -1752,7 +1759,8 @@ export interface HarnessSubagentView {
   role?: string
   agentType?: string
   description?: string
-  status: 'running' | 'idle' | 'completed' | 'error'
+  status: 'running' | 'idle' | 'completed' | 'error' | 'stopped'
+  startedAt?: number
   activeTool?: string
   activeToolDetail?: string
   toolCount: number
@@ -1799,6 +1807,16 @@ export interface HarnessCanvasEventResult {
   error?: string
 }
 
+/** Live counters only. Command output stays in the main process until sanitized. */
+export interface ShellProgress {
+  startedAt: number
+  timeoutMs: number
+  outputChars: number
+  lastOutputAt?: number
+}
+
+export type ShellTermination = 'timeout' | 'cancelled'
+
 /** Harness：任务事件流核心载荷 */
 export type HarnessEventCore =
   | { type: 'assistant'; text: string }
@@ -1808,8 +1826,14 @@ export type HarnessEventCore =
   | { type: 'rsi_output'; chars: number }
   /** 模型正在生成文件工具参数。仅作瞬时预览，不表示已执行，空名称清除预览。 */
   | { type: 'tool_preview'; name: string; args?: string }
-  /** Ephemeral, sanitized command being executed within an existing shell call. */
-  | { type: 'shell_progress'; id: string; parentId?: string; command: string }
+  /** Statement labels and process counters update independently within a shell call. */
+  | {
+      type: 'shell_progress'
+      id: string
+      parentId?: string
+      command?: string
+      progress?: ShellProgress
+    }
   | {
       type: 'status'
       text: string
@@ -1826,8 +1850,11 @@ export type HarnessEventCore =
       id?: string
       /** 子代理发起的工具调用：所属顶层 subagent 调用的 callId，面板据此嵌套在该卡片下 */
       parentId?: string
+      /** Identifies the worker even when a provider reuses the parent call ID. */
+      subagentSessionId?: string
       name: string
       state: 'start' | 'done' | 'error'
+      shellTermination?: ShellTermination
       detail?: string
       /** 工具调用拆解出的可读操作步骤列表（如「新建节点 n1『1. 剧本』」「连线 n1 → n2」「删除节点 n3」） */
       steps?: string[]

@@ -16,6 +16,8 @@ async function bootstrap(): Promise<void> {
   app.use(createPinia())
   app.use(router)
   app.use(i18n)
+  // Resolve the requested window before mounting the chat and its event subscriptions.
+  await router.isReady()
   app.mount('#app')
 }
 

@@ -1,3 +1,4 @@
+import type { OpenRouterTextModel } from './modelProvider'
 import {
   doesOpenAiModelSupportReasoningNone,
   normalizeOpenAiTextModelId
@@ -5,6 +6,29 @@ import {
 
 const levels = ['auto', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
 export type PiThinkingLevel = (typeof levels)[number]
+type EffortMap = Partial<Record<Exclude<PiThinkingLevel, 'auto'>, string>>
+
+/** 旧目录没有 reasoning 对象时才回退到模型名和 supported_parameters。 */
+export function openRouterThinkingMap(
+  capabilities?: Record<string, unknown>
+): EffortMap | undefined {
+  const info = capabilities?.reasoning
+  if (!info || typeof info !== 'object') return undefined
+  const { mandatory, supported_efforts: efforts } = info as NonNullable<
+    OpenRouterTextModel['reasoning']
+  >
+  const map: EffortMap = {}
+  for (const level of levels) {
+    if (level === 'auto' || (mandatory && level === 'off')) continue
+    const effort = level === 'off' ? 'none' : level
+    if (efforts === null || (Array.isArray(efforts) && efforts.includes(effort))) {
+      map[level] = effort
+    }
+  }
+  // Pi 的最高档为 xhigh，部分端点只接受 max。
+  if (!map.xhigh && Array.isArray(efforts) && efforts.includes('max')) map.xhigh = 'max'
+  return map
+}
 
 /** 同一份能力表用于界面选项与主进程校验。auto 沿用原有协议、模型和默认强度。 */
 export function getPiThinkingLevels(
@@ -14,6 +38,9 @@ export function getPiThinkingLevels(
 ): PiThinkingLevel[] {
   const id = modelId.trim().toLowerCase().split('/').pop()?.split(':')[0] ?? ''
   if (!id || capabilities?.reasoning === false) return ['auto']
+
+  const routerMap = providerKind === 'openrouter' ? openRouterThinkingMap(capabilities) : undefined
+  if (routerMap) return levels.filter((level) => level === 'auto' || level in routerMap)
 
   const declared = capabilities?.supported_reasoning_efforts ?? capabilities?.reasoning_efforts
   if (Array.isArray(declared)) {

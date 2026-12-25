@@ -1,4 +1,4 @@
-import { opendir, readdir, realpath } from 'node:fs/promises'
+import { lstat, opendir, readdir, realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import type { HarnessFileEntry, ListHarnessFilesResult } from '@shared/ipc'
 
@@ -32,6 +32,22 @@ function treeComponent(name: string, isDirectory: boolean): boolean {
   if (process.platform === 'win32' && /[. ]$/.test(name)) return false
   const key = name.toLowerCase()
   return key !== '.git' && (!isDirectory || (!skip.has(key) && key !== '.aiartengine-tmp'))
+}
+
+/** Resolve an exact tree entry under a canonical workspace. Never follow nested links. */
+export async function resolveWorkspaceTreeEntry(root: string, path: string) {
+  if (path.length > 4096) return
+  const parts = path.split('/')
+  const name = parts.pop()!
+  if (path && (!treeComponent(name, false) || !parts.every((part) => treeComponent(part, true))))
+    return
+  const absPath = join(root, path)
+  if (relative(absPath, await realpath(absPath))) return
+  const entry = await lstat(absPath)
+  if (entry.isDirectory()) {
+    if (path && !treeComponent(name, true)) return
+  } else if (!path || !entry.isFile()) return
+  return { absPath, isDirectory: entry.isDirectory() }
 }
 
 /** Read one level, or search file names under a canonical chat workspace without reading contents. */

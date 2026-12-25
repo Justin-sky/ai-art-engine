@@ -10,7 +10,8 @@ import {
   watch,
   type Directive
 } from 'vue'
-import type { AssetInfo, AssetType } from '@shared/domain'
+import type { AssetInfo } from '@shared/domain'
+import { useComposerDrafts, vComposerDraft } from '../features/chat/composerDrafts'
 import {
   isClaudeDrawing,
   isDirectImageRequest,
@@ -18,7 +19,14 @@ import {
   type AgentCatalog,
   type AgentPlan
 } from '@shared/agents'
-import { agentDashboard, agentNames, agentRunOptions, needsPi } from '../features/chat/agents'
+import {
+  agentDashboard,
+  agentNames,
+  agentRunOptions,
+  needsPi,
+  swarmCommand
+} from '../features/chat/agents'
+import { teamActivity } from '../features/chat/teamActivity'
 import type {
   ApprovalRequestView,
   AskUserQuestion,
@@ -43,7 +51,11 @@ import {
   type ContextSelection
 } from '../features/chat/contextUsage'
 import { getPiThinkingLevels } from '@shared/piThinking'
-import { type ChatModelChoice, useModelThinking } from '../features/chat/modelThinking'
+import {
+  type ChatModelChoice,
+  type ChatRunModel,
+  useSessionModels
+} from '../features/chat/modelThinking'
 import { validRsiExtension, type RsiBudget, type RsiConfig } from '@shared/rsi'
 import {
   canAutoResume,
@@ -55,7 +67,7 @@ import {
   type ExecutionMode,
   type RsiPage
 } from '../features/chat/rsi'
-import { applyChatToolEvent, toolCallKey } from '../features/chat/toolEvent'
+import { applyChatToolEvent, updateLiveShells, type LiveShell } from '../features/chat/toolEvent'
 import { detectChatSkillInstallOrSearchIntent } from '@shared/claudeSkill'
 import {
   isAssistantReportingSandboxBlock,
@@ -104,6 +116,7 @@ import { promptConfirm } from '../composables/useStudioPrompt'
 import { estimateTokenCount } from '@shared/textTokens'
 import { isImageLikePath, renderChatMarkdown, renderInlineChatRefs } from '@shared/chatMarkdown'
 import { chatFileTarget } from '@shared/chatFileReferences'
+import { toChatReferencePath } from '@shared/chatReferencePaths'
 import { fingerprintMap, selectChangedFiles } from '@shared/git'
 import { insertRoundChanges } from '../features/chat/gitRound'
 import {
@@ -120,8 +133,10 @@ import {
   chatRows,
   finishRun,
   recordProgress,
-  setRunAnswer
+  setRunAnswer,
+  visibleContinuation
 } from '../features/chat/runActivity'
+import { isBareContinuation } from '@shared/chatContinuation'
 import { resolveChatNextActions, type ChatNextActionPill } from '@shared/chatNextActions'
 import { isModelFilePath } from '@shared/import'
 import { resolvePreviewMediaPath } from '@shared/media/thumbnailPath'
@@ -136,8 +151,10 @@ import ChatChangesCard from './ChatChangesCard.vue'
 import ChatOneSentenceGameCard from './ChatOneSentenceGameCard.vue'
 import ChatAssetPicker from './ChatAssetPicker.vue'
 import ChatCopyIcon from './ChatCopyIcon.vue'
+import TrashIcon from './icons/TrashIcon.vue'
 import ChatModelPicker from './ChatModelPicker.vue'
 import ChatAgentDialog from './ChatAgentDialog.vue'
+import ChatAgentBoard from './ChatAgentBoard.vue'
 import ChatGoalBar from './ChatGoalBar.vue'
 import ChatRsiDialog from './ChatRsiDialog.vue'
 import ChatRunStatus from './ChatRunStatus.vue'
@@ -155,7 +172,6 @@ import {
   notifyWeatherTaskStart
 } from '../graph/vfx/canvasWeatherEngine'
 
-const CHAT_MODEL_KEY = 'studio.chat.model'
 const CHAT_MODE_KEY = 'studio.chat.mode'
 const CHAT_SANDBOX_RESTRICTED_KEY = 'studio.chat.sandboxRestricted'
 const CHAT_PROJECT_SANDBOX_MAP_KEY = 'studio.chat.projectSandboxRestricted.v1'
@@ -351,6 +367,11 @@ const todoDoneCount = computed(
 const sessionGoal = ref<HarnessGoalView | null>(null)
 const agents = computed(() => activeSession.value?.agents)
 const agentDialog = ref(false)
+const configureTeam = ref(false)
+function openTeamDialog(): void {
+  configureTeam.value = true
+  agentDialog.value = true
+}
 const pendingTeam = ref<AgentPlan>()
 const remoteServer = ref<AgentCatalog['remote']>()
 const dashboard = computed(() => agentDashboard(remoteServer.value, agents.value?.remote?.serverId))
@@ -376,7 +397,14 @@ const execution = computed(() =>
 const rsiPage = ref<RsiPage | null>(null)
 watch([activeId, activeChatScope], () => {
   agentDialog.value = false
+  composing.value = false
+  mentionOpen.value = false
+  skillsOpen.value = false
+  closeSlashMenu()
   closeRsi()
+})
+watch(agentDialog, (open) => {
+  if (!open) configureTeam.value = false
 })
 watch(
   () => agents.value?.remote?.serverId,
@@ -404,6 +432,10 @@ function saveAgents(plan?: AgentPlan, config?: RsiConfig): void {
   }
   if (sessionGoal.value?.persistent && sessionGoal.value.phase === 'active')
     void onControlGoal('pause')
+  const rt = getSessionRuntime(activeId.value)
+  rt.swarm = false
+  rt.subagents = []
+  rt.agents = false
   updateSessionById(activeId.value, (session) => {
     if (plan) session.agents = plan
     else delete session.agents
@@ -433,6 +465,7 @@ function setExecution(choice: ExecutionMode, config?: RsiConfig): void {
   }
   rsiPage.value = null
   const changed = execution.value !== choice
+  if (choice !== 'normal') getSessionRuntime(activeId.value).swarm = false
   updateSessionById(activeId.value, (session) => {
     session.persistentMode = choice !== 'normal'
     if (choice === 'rsi') session.rsi = config
@@ -470,26 +503,13 @@ const latestUserPromptText = computed(() => {
   return ''
 })
 
-/** Stage 3：子代理并发实时监控看板状态 */
-const sessionSubagents = ref<HarnessSubagentView[]>([])
-const subagentBoardOpen = ref(false)
-const subagentFollowupTarget = ref<string | null>(null)
-const subagentFollowupDraft = ref('')
-const runningSubagentsCount = computed(
-  () => sessionSubagents.value.filter((item) => item.status === 'running').length
-)
-
 /** @ 资产引用弹窗与已引用资产（工程内相对路径） */
 const mentionOpen = ref(false)
 
-/** 已引用资产：path 用于组装任务，名称/类型/缩略图用于 chips 预览 */
-interface MentionAsset {
-  path: string
-  name: string
-  type: AssetType
-  thumbUrl: string
-}
-const referenced = ref<MentionAsset[]>([])
+const { composer, draft, referenced, clearDraft, discardDraft } = useComposerDrafts(
+  activeChatScope,
+  activeId
+)
 const project = useProjectStore()
 const workspaceStore = useWorkspaceStore()
 const mcpActivities = useMcpActivitiesStore()
@@ -550,7 +570,6 @@ function saveCurrentActiveSessionState(): void {
     rt.preparingTask = preparingTask
     rt.sessionStart = sessionStart
     rt.roundStartAt = roundStartAt
-    rt.subagents = [...sessionSubagents.value]
     rt.schedules = [...sessionSchedules.value]
     rt.latestCanvasEvent = latestCanvasEvent.value
     rt.lastRoundOutcome = lastRoundOutcome.value
@@ -594,9 +613,6 @@ function loadActiveMessages(): void {
   sessionStart = rt.sessionStart
   roundStartAt = rt.roundStartAt
   sessionSchedules.value = [...rt.schedules]
-  sessionSubagents.value = [...rt.subagents]
-  subagentFollowupTarget.value = null
-  subagentFollowupDraft.value = ''
   latestCanvasEvent.value = rt.latestCanvasEvent
   lastRoundOutcome.value = rt.lastRoundOutcome
 }
@@ -621,7 +637,6 @@ function onNewWorkspaceSession(): void {
   persistHistory()
   createWorkspaceSession()
   loadActiveMessages()
-  resetEditor()
   composing.value = false
   conversationsSectionOpen.value = true
   scrollToBottom()
@@ -638,7 +653,6 @@ async function onAddChatProjectFolder(): Promise<void> {
     const entry = addExternalChatProject(dir.trim())
     if (!entry) return
     loadActiveMessages()
-    resetEditor()
     composing.value = false
     scrollToBottom()
     pushStatus(t('studio.chat.projectAddedStatus', { name: entry.name }), 'waiting')
@@ -814,7 +828,6 @@ async function onNewSessionInProject(targetScope: string): Promise<void> {
   persistHistory()
   createSessionInProject(targetScope)
   loadActiveMessages()
-  resetEditor()
   composing.value = false
   scrollToBottom()
   void nextTick(() => inputRef.value?.focus())
@@ -876,11 +889,11 @@ async function onDeleteProjectSession(targetScope: string, sessionId: string): P
   if (!ok) return
   const wasActive = targetScope.trim() === activeChatScope.value && sessionId === activeId.value
   removeProjectSession(targetScope, sessionId)
+  discardDraft(targetScope, sessionId)
   delete sessionRuntimes[sessionId]
   window.studio?.deleteHarnessSession?.(sessionId).catch(() => undefined)
   if (wasActive) {
     loadActiveMessages()
-    resetEditor()
     composing.value = false
     scrollToBottom()
   }
@@ -903,7 +916,6 @@ function onRemoveChatProjectFolder(targetScope: string): void {
   removeChatProject(targetScope, currentProjectChatScope.value)
   if (wasActiveScope) {
     loadActiveMessages()
-    resetEditor()
     composing.value = false
     scrollToBottom()
   }
@@ -923,12 +935,12 @@ async function onClearCommand(): Promise<void> {
         abortPendingMcpTasks()
       }
       await window.studio.abortHarnessTask(clearingSessionId || undefined)
-      running.value = false
+      rt.running = false
       markSessionStoppedInStatus(clearingSessionId)
       endSessionCanvasEffects(clearingSessionId, 'aborted')
     }
-    resetEditor()
-    referenced.value = []
+    if (activeId.value !== clearingSessionId) return
+    discardDraft(activeChatScope.value, clearingSessionId)
     rt.stageTitle = undefined
     // 换 session 后队列里的消息已无归属，一并清掉
     clearSendQueue()
@@ -962,10 +974,10 @@ function isLocalSlashCommand(text: string): 'clear' | 'model' | 'skills' | null 
 
 /** 对话面板支持的斜杠指令（输入 `/` 时弹出） */
 type SlashCommandDef = {
-  id: 'clear' | 'model' | 'skills'
+  id: 'clear' | 'model' | 'skills' | 'swam'
   name: string
   /** i18n 描述键（相对 studio.chat） */
-  descKey: 'slashClearDesc' | 'slashModelDesc' | 'slashSkillsDesc'
+  descKey: 'slashClearDesc' | 'slashModelDesc' | 'slashSkillsDesc' | 'slashSwamDesc'
 }
 
 type SlashSkillItem = {
@@ -982,7 +994,8 @@ type SlashMenuItem = SlashCommandDef | SlashSkillItem
 const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   { id: 'clear', name: '/clear', descKey: 'slashClearDesc' },
   { id: 'model', name: '/model', descKey: 'slashModelDesc' },
-  { id: 'skills', name: '/skills', descKey: 'slashSkillsDesc' }
+  { id: 'skills', name: '/skills', descKey: 'slashSkillsDesc' },
+  { id: 'swam', name: '/swam', descKey: 'slashSwamDesc' }
 ]
 
 const slashOpen = ref(false)
@@ -994,7 +1007,7 @@ const slashItems = computed<SlashMenuItem[]>(() => {
   const builtins = !q
     ? [...SLASH_COMMANDS]
     : SLASH_COMMANDS.filter(
-        (c) => c.name.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)
+        (c) => c.name.toLowerCase().includes(q) || (c.id === 'swam' && 'swarm'.startsWith(q))
       )
   const skillItems: SlashSkillItem[] = sessionSkills.value
     .filter((s) => s.userInvocable !== false)
@@ -1049,8 +1062,8 @@ function updateSlashMenuFromCursor(): void {
   }
 }
 
-/** 把光标前触发斜杠菜单的 `/xxx` 替换为 `/skill-name `，方便继续填写 `$ARGUMENTS` 或直接回车发送 */
-function applySlashSkillToEditor(skillName: string): void {
+/** Only replace the slash token, keeping surrounding rich-text references intact. */
+function replaceSlashToken(replacement: string): void {
   const el = inputRef.value
   if (!el) return
   el.focus()
@@ -1065,13 +1078,18 @@ function applySlashSkillToEditor(skillName: string): void {
       cut.deleteContents()
     }
   }
-  insertPlainText(`/${skillName} `)
+  if (replacement) insertPlainText(replacement)
+  else syncDraftFromEditor()
 }
 
 async function applySlashCommand(cmd: SlashMenuItem): Promise<void> {
   closeSlashMenu()
   if ('skillName' in cmd) {
-    applySlashSkillToEditor(cmd.skillName)
+    replaceSlashToken(`/${cmd.skillName} `)
+    return
+  }
+  if (cmd.id === 'swam') {
+    if (setSwarm(true)) replaceSlashToken('')
     return
   }
   resetEditor()
@@ -1202,13 +1220,13 @@ async function onDeleteSessionById(id: string): Promise<void> {
 
   const wasActive = id === activeId.value
   removeSession(id)
+  discardDraft(activeChatScope.value, id)
   delete sessionRuntimes[id]
   // 同步清理磁盘上的 dsh 持久化记录，避免同 id 会话被「幽灵恢复」
   window.studio.deleteHarnessSession(id).catch(() => undefined)
 
   if (wasActive) {
     loadActiveMessages()
-    resetEditor()
     composing.value = false
     scrollToBottom()
   }
@@ -1218,11 +1236,16 @@ async function onDeleteSessionById(id: string): Promise<void> {
 
 /** 输入框内容变化：同步文本模型；光标前是 @ 时弹出资产选择器（支持在指令文本中间引用） */
 function onComposerInput(): void {
+  // Chromium can leave a placeholder BR after Select All + Backspace.
+  const el = inputRef.value
+  if (!composing.value && el?.childNodes.length === 1 && el.firstChild?.nodeName === 'BR') {
+    el.replaceChildren()
+  }
   syncDraftFromEditor()
   // 用户直接删除编辑区内的引用节点时，chips 同步移除
   const text = draft.value
   if (referenced.value.some((r) => !text.includes(`@${r.path}`))) {
-    referenced.value = referenced.value.filter((r) => text.includes(`@${r.path}`))
+    composer.value.references = referenced.value.filter((r) => text.includes(`@${r.path}`))
   }
   if (composing.value || agents.value) return
   const before = textBeforeCursor()
@@ -1253,18 +1276,18 @@ function resolveMentionThumb(asset: AssetInfo): Promise<string> {
 }
 
 /** 把单个相对路径加入已引用列表（去重），并异步填充缩略图 */
-function addReferencedPath(raw: string): void {
+function addReferencedPath(raw: string, references = referenced.value): void {
   const path = raw.replace(/\\/g, '/').trim()
-  if (!path || referenced.value.some((r) => r.path === path)) return
+  if (!path || references.some((r) => r.path === path)) return
   const known = new Map(
     project.assets.map((a) => [a.relativePath?.replace(/\\/g, '/').trim() ?? '', a])
   )
   const asset = known.get(path)
   if (asset) {
-    referenced.value.push({ path, name: asset.name, type: asset.type, thumbUrl: '' })
+    references.push({ path, name: asset.name, type: asset.type, thumbUrl: '' })
     void resolveMentionThumb(asset)
       .then((url) => {
-        const item = referenced.value.find((r) => r.path === path)
+        const item = references.find((r) => r.path === path)
         if (item) item.thumbUrl = url
       })
       .catch(() => {
@@ -1274,7 +1297,7 @@ function addReferencedPath(raw: string): void {
   }
   // 资产库可能尚未刷新到该文件（如刚粘贴/拖入落盘），按扩展名推断类型；非音频才请求缩略图
   const inferredType = inferChatMediaAssetType(path)
-  referenced.value.push({
+  references.push({
     path,
     name: path.split('/').pop() ?? path,
     type: inferredType,
@@ -1283,7 +1306,7 @@ function addReferencedPath(raw: string): void {
   if (inferredType !== 'voice') {
     void resolveAssetPreviewUrl(path)
       .then((url) => {
-        const item = referenced.value.find((r) => r.path === path)
+        const item = references.find((r) => r.path === path)
         if (item) item.thumbUrl = url
       })
       .catch(() => {
@@ -1293,8 +1316,7 @@ function addReferencedPath(raw: string): void {
 }
 
 /** 编辑区内容序列化为文本模型：图片引用 → `@相对路径`，块级元素/换行 → \n */
-function editorText(): string {
-  const el = inputRef.value
+function editorText(el: HTMLElement | DocumentFragment | null = inputRef.value): string {
   if (!el) return draft.value
   const walk = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
@@ -1314,9 +1336,16 @@ function editorText(): string {
     }
     if (node instanceof HTMLImageElement) return node.dataset.path ? `@${node.dataset.path}` : ''
     let out = ''
-    for (const c of node.childNodes) out += walk(c)
-    const tag = (node as HTMLElement).tagName
-    if (tag === 'DIV' || tag === 'P') out += '\n'
+    let previousBlock = false
+    for (const child of node.childNodes) {
+      const block = child.nodeName === 'DIV' || child.nodeName === 'P'
+      if ((block || previousBlock) && child.previousSibling) out += '\n'
+      // Chromium uses a single BR as a placeholder for an empty block.
+      if (!(block && child.childNodes.length === 1 && child.firstChild?.nodeName === 'BR')) {
+        out += walk(child)
+      }
+      previousBlock = block
+    }
     return out
   }
   return walk(el)
@@ -1324,7 +1353,7 @@ function editorText(): string {
 
 /** 编辑区 → draft 同步（编辑区是唯一数据源，发送/构建任务以 draft 文本为准） */
 function syncDraftFromEditor(): void {
-  draft.value = editorText()
+  composer.value.text = editorText()
 }
 
 function hasAgentAttachments(): boolean {
@@ -1336,9 +1365,9 @@ function hasAgentAttachments(): boolean {
 
 /** 清空编辑区与草稿 */
 function resetEditor(): void {
-  const el = inputRef.value
-  if (el) el.replaceChildren()
-  draft.value = ''
+  inputRef.value?.replaceChildren()
+  clearDraft()
+  mentionOpen.value = false
   closeSlashMenu()
 }
 
@@ -1388,19 +1417,23 @@ function createMentionNode(path: string): HTMLElement {
     img.className = 'editor-mention-img'
     img.alt = name
     span.appendChild(img)
+    // 预览解析失败或文件缺失（如其它工程的绝对路径已被移走）时退化为 @路径 文本，避免残留破图
+    const showLabel = (): void => {
+      if (img.parentNode !== span) return
+      img.remove()
+      const label = document.createElement('span')
+      label.className = 'editor-mention-label'
+      label.textContent = `@${path}`
+      span.appendChild(label)
+    }
+    img.addEventListener('error', showLabel, { once: true })
     void resolveAssetPreviewUrl(path)
       .then((url) => {
-        if (img.isConnected) img.src = url
+        if (img.parentNode !== span) return
+        if (url) img.src = url
+        else showLabel()
       })
-      .catch(() => {
-        if (img.isConnected) {
-          img.remove()
-          const label = document.createElement('span')
-          label.className = 'editor-mention-label'
-          label.textContent = `@${path}`
-          span.appendChild(label)
-        }
-      })
+      .catch(showLabel)
   } else if (
     mediaType === 'video' ||
     mediaType === 'voice' ||
@@ -1420,7 +1453,7 @@ function createMentionNode(path: string): HTMLElement {
     if (mediaType === 'video') {
       void resolveAssetPreviewUrl(path)
         .then((url) => {
-          if (!url || !label.isConnected) return
+          if (!url || label.parentNode !== span) return
           const thumb = document.createElement('img')
           thumb.className = 'editor-mention-media-thumb'
           thumb.alt = ''
@@ -1441,11 +1474,33 @@ function createMentionNode(path: string): HTMLElement {
 }
 
 /**
+ * 对话引用路径口径：粘贴 / 拖入的媒体落在当前打开的 Studio 工程，而该会话可能属于
+ * 工作空间里挂载的另一个工程；两者不一致时写绝对路径，避免 `@Assets/...` 被解析到别的工程根。
+ */
+function chatReferencePath(path: string, sessionId: string): string {
+  return toChatReferencePath(path, {
+    fileRoot: project.rootPath,
+    sessionRoot: getSessionWorkspace(sessionId) || workspace.value
+  })
+}
+
+/**
  * 在光标处插入内联引用节点（图片显示缩略图，非图片显示 @路径 chip），
  * 节点后自动补一个不换行空格，避免与后续文本粘连并防止误触发 @ 选择器。
  * 插入后光标移到补空格之后，便于连续插入（如多张图片粘贴）。
  */
-function insertMentionNode(path: string): void {
+function insertMentionNode(
+  rawPath: string,
+  owner = composer.value,
+  sessionId: string = activeId.value
+): void {
+  const path = chatReferencePath(rawPath, sessionId)
+  if (owner !== composer.value) {
+    owner.content.append(createMentionNode(path), document.createTextNode('\u00A0'))
+    addReferencedPath(path, owner.references)
+    owner.text = editorText(owner.content)
+    return
+  }
   const el = inputRef.value
   if (!el) return
   el.focus()
@@ -1596,6 +1651,37 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
+// Reading and importing files can outlive the visible editor. Keep their original
+// draft as the destination, unless it was sent, discarded or its project closed.
+async function importComposerMedia(
+  source: 'paste' | 'drop',
+  files: Array<{ file: File; outputDir: string }>
+): Promise<void> {
+  const owner = composer.value
+  const ownerSessionId = activeId.value
+  const revision = owner.revision
+  const epoch = project.sessionEpoch
+  const expired = () => owner.revision !== revision || project.sessionEpoch !== epoch
+  for (const { file, outputDir } of files) {
+    try {
+      const dataUrl = await readFileAsDataUrl(file)
+      if (expired()) return
+      if (!dataUrl) continue
+      const relativePath = await window.studio.saveGraphRunMedia({
+        dataUrl,
+        key: `${source}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        outputDir
+      })
+      if (expired()) return
+      if (!relativePath) continue
+      void project.scheduleRefreshLibrary()
+      insertMentionNode(relativePath, owner, ownerSessionId)
+    } catch (error) {
+      console.error('[ChatPanel] import media failed', error)
+    }
+  }
+}
+
 /**
  * 输入框粘贴：支持截图 / 剪贴板图片。把图片落盘到工程资产库（Assets/Images/Paste），
  * 再以内联缩略图节点插入光标处（图文混排）——复用资产引用链路，模型可将图片作为参考图使用。
@@ -1625,23 +1711,10 @@ async function onComposerPaste(event: ClipboardEvent): Promise<void> {
   event.preventDefault()
   const text = clipboard.getData('text/plain').trim()
   if (text && !looksLikeMediaFilePath(text)) insertPlainText(text)
-  for (const file of images) {
-    try {
-      const dataUrl = await readFileAsDataUrl(file)
-      if (!dataUrl) continue
-      const relativePath = await window.studio.saveGraphRunMedia({
-        dataUrl,
-        key: `paste_${Date.now()}`,
-        outputDir: 'Assets/Images/Paste'
-      })
-      if (!relativePath) continue
-      // 落盘后刷新资产库，让新图出现在工程资产中；引用本身不依赖注册即可预览
-      void project.scheduleRefreshLibrary()
-      insertMentionNode(relativePath)
-    } catch (error) {
-      console.error('[ChatPanel] paste image failed', error)
-    }
-  }
+  await importComposerMedia(
+    'paste',
+    images.map((file) => ({ file, outputDir: 'Assets/Images/Paste' }))
+  )
 }
 
 function clearAssetDragOver(): void {
@@ -1745,37 +1818,22 @@ async function onChatDrop(event: DragEvent): Promise<void> {
   // 2) 系统外部媒体文件拖入
   const files = event.dataTransfer?.files
   if (!files?.length) return
-  const mediaEntries: Array<{ file: File; kind: 'image' | 'video' | 'voice' }> = []
+  const mediaEntries: Array<{ file: File; outputDir: string }> = []
   for (let i = 0; i < files.length; i++) {
     const file = files[i]
     if (!file) continue
     const kind = classifyDroppedExternalMediaFile(file)
-    if (kind) mediaEntries.push({ file, kind })
+    if (kind) mediaEntries.push({ file, outputDir: resolveChatDropOutputDir(kind) })
   }
   if (!mediaEntries.length) return
   event.preventDefault()
   placeComposerCaretAtDropPoint(event)
-  for (const { file, kind } of mediaEntries) {
-    try {
-      const dataUrl = await readFileAsDataUrl(file)
-      if (!dataUrl) continue
-      const relativePath = await window.studio.saveGraphRunMedia({
-        dataUrl,
-        key: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        outputDir: resolveChatDropOutputDir(kind)
-      })
-      if (!relativePath) continue
-      void project.scheduleRefreshLibrary()
-      insertMentionNode(relativePath)
-    } catch (error) {
-      console.error('[ChatPanel] drop media failed', error)
-    }
-  }
+  await importComposerMedia('drop', mediaEntries)
 }
 
 /** 移除引用：chips 同步删除编辑区内的对应内联引用节点 */
 function removeMention(path: string): void {
-  referenced.value = referenced.value.filter((r) => r.path !== path)
+  composer.value.references = referenced.value.filter((r) => r.path !== path)
   const el = inputRef.value
   if (!el) return
   el.querySelectorAll<HTMLElement>('.editor-mention[data-path]').forEach((n) => {
@@ -1990,6 +2048,7 @@ const currentModeLabel = computed(
   () => modeOptions.value.find((m) => m.value === mode.value)?.label ?? ''
 )
 function selectMode(value: ChatMode): void {
+  if (value !== 'craft') getSessionRuntime(activeId.value).swarm = false
   mode.value = value
   modeOpen.value = false
 }
@@ -2273,7 +2332,6 @@ function onModeOutside(e: MouseEvent | KeyboardEvent): void {
     projectCtxMenu.value = null
   }
 }
-const draft = ref('')
 const claudeDrawing = computed(() => isClaudeDrawing(agents.value, draft.value))
 const needsImageTools = computed(
   () => !!agents.value && !claudeDrawing.value && isDirectImageRequest(draft.value)
@@ -2291,6 +2349,7 @@ interface QueueItem {
   /** 来源消息下标（重发时用于按钮反馈）；手输的消息为 null */
   sourceIndex: number | null
   automation?: boolean
+  runModel: ChatRunModel
   /** 用户点了「立即发送」：等当前轮真正停下来后必须发出去，不再回队 */
   forcing: boolean
 }
@@ -2307,10 +2366,12 @@ interface SessionRuntime {
   sessionStart: number
   roundStartAt: number
   toolPreview?: Extract<HarnessEvent, { type: 'tool_preview' }>
-  shellCommands: Map<string, string>
+  liveShells: Map<string, LiveShell>
   replyChars?: number
   rsiChars?: number
   stageTitle?: string
+  swarm?: boolean
+  swarmRound?: boolean
   subagents: HarnessSubagentView[]
   schedules: HarnessScheduleView[]
   latestCanvasEvent: HarnessCanvasEventView | null
@@ -2344,7 +2405,7 @@ function getSessionRuntime(sessionId?: string): SessionRuntime {
       abortIgnoreUntil: 0,
       sessionStart: 0,
       roundStartAt: 0,
-      shellCommands: new Map(),
+      liveShells: new Map(),
       subagents: [],
       schedules: [],
       latestCanvasEvent: null,
@@ -2533,6 +2594,34 @@ watch(
 
 // 状态行仅影响显示，历史、上报用量和会话回退始终使用整份消息。
 const visibleRows = computed(() => chatRows(messages.value, running.value))
+const agentRuntime = computed(() => getSessionRuntime(activeId.value))
+const multiTeam = computed(() =>
+  agents.value && agents.value.mode !== 'single' ? agents.value : undefined
+)
+const swarmEnabled = computed(
+  () =>
+    !agents.value &&
+    mode.value === 'craft' &&
+    execution.value === 'normal' &&
+    !!agentRuntime.value.swarm
+)
+const agentRun = computed(() => {
+  const rt = agentRuntime.value
+  if (multiTeam.value ? !rt.agents : !rt.swarmRound && !rt.subagents.length) return
+  const rows = visibleRows.value
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const msg = rows[i].msg
+    if (msg.kind === 'activity') return msg
+  }
+  return undefined
+})
+const boardMembers = computed(() => {
+  if (multiTeam.value) {
+    const run = agentRun.value
+    return teamActivity(multiTeam.value, run?.tools ?? [], run?.state)
+  }
+  return agents.value ? [] : agentRuntime.value.subagents
+})
 const waitingForInput = computed(
   () => running.value && hasUnansweredPromptOrApproval(messages.value)
 )
@@ -2575,7 +2664,8 @@ function enqueueSend(
   text: string,
   sourceIndex: number | null = null,
   targetSessionId: string = activeId.value,
-  automation = false
+  automation = false,
+  runModel = modelForRun(getSessionById(targetSessionId))
 ): void {
   // 从检查点恢复不带新消息。主进程已在执行时不能将空白任务排到下一轮。
   if (!text.trim()) return
@@ -2585,6 +2675,7 @@ function enqueueSend(
     text,
     sourceIndex,
     automation,
+    runModel,
     forcing: false
   })
   if (!targetSessionId || targetSessionId === activeId.value) {
@@ -2604,18 +2695,16 @@ function clearSendQueue(): void {
 type ModelOption = ChatModelChoice & ContextSelection
 
 const modelOptions = ref<ModelOption[]>([])
-/** 当前选中项：`providerId::modelId` 组合键，避免不同 provider 下同 id 模型冲突 */
-const selectedKey = ref('')
+const defaultModelKey = ref('')
+const { currentModel, thinkingLevel, selectModel, selectLevel, modelForRun } = useSessionModels(
+  activeSession,
+  modelOptions,
+  defaultModelKey,
+  persistHistory
+)
 
 function modelKey(providerId: string, modelId: string): string {
   return `${providerId}::${modelId}`
-}
-
-function splitModelKey(key: string): { providerId: string; modelId: string } {
-  const idx = key.indexOf('::')
-  return idx < 0
-    ? { providerId: '', modelId: key }
-    : { providerId: key.slice(0, idx), modelId: key.slice(idx + 2) }
 }
 
 /** 从设置汇总所有可用文本模型，并保留/回退当前选择 */
@@ -2646,45 +2735,21 @@ async function loadModels(): Promise<void> {
     }
     modelOptions.value = options
 
-    const saved = localStorage.getItem(CHAT_MODEL_KEY)
-    if (saved && options.some((o) => modelKey(o.providerId, o.id) === saved)) {
-      selectedKey.value = saved
-      return
-    }
     // 回退：DeepSeek 官方默认 → 该 provider 首个模型 → 全局首个模型
     const ds = providers.find((p) => p.providerKind === 'deepseek' && p.enabled && p.apiKey?.trim())
-    if (ds) {
-      const def = modalityConfig(ds, 'text').defaultModelId?.trim()
-      if (def && options.some((o) => o.providerId === ds.id && o.id === def)) {
-        selectedKey.value = modelKey(ds.id, def)
-        return
-      }
-      const first = options.find((o) => o.providerId === ds.id)
-      if (first) {
-        selectedKey.value = modelKey(first.providerId, first.id)
-        return
-      }
-    }
-    selectedKey.value = options[0] ? modelKey(options[0].providerId, options[0].id) : ''
+    const def = ds && modalityConfig(ds, 'text').defaultModelId?.trim()
+    defaultModelKey.value =
+      options.find((o) => o.providerId === ds?.id && o.id === def)?.key ??
+      options.find((o) => o.providerId === ds?.id)?.key ??
+      ''
   } catch {
     modelOptions.value = []
   }
 }
 
-watch(selectedKey, (value) => {
-  if (value) localStorage.setItem(CHAT_MODEL_KEY, value)
-})
-
-/** 当前选中的模型项（找不到时为 undefined） */
-const currentModel = computed<ModelOption | undefined>(() => {
-  const key = selectedKey.value
-  if (!key) return undefined
-  return modelOptions.value.find((o) => modelKey(o.providerId, o.id) === key)
-})
 /** 模型选择下拉的开合状态 */
 const modelOpen = ref(false)
 const modelDropdownRef = ref<HTMLElement | null>(null)
-const { level: thinkingLevel, selectLevel } = useModelThinking(currentModel)
 /** 会话选择下拉的开合状态 */
 const sessionOpen = ref(false)
 const sessionDropdownRef = ref<HTMLElement | null>(null)
@@ -3249,14 +3314,8 @@ function onHarnessEvent(event: HarnessEvent): void {
   const targetSid = (event.sessionId ?? '').trim()
   const rt = getSessionRuntime(targetSid || activeId.value)
   if (event.type === 'reasoning') return
-  // Keep live commands out of the persisted tool arguments and the activity count.
-  if (event.type === 'shell_progress') {
-    if (rt.running) rt.shellCommands.set(toolCallKey(event), event.command)
-    return
-  }
-  if (event.type === 'tool') rt.shellCommands.delete(toolCallKey(event))
-  if (event.type === 'done' || event.type === 'error' || event.type === 'final')
-    rt.shellCommands.clear()
+  if (rt.running || rt.liveShells.size) updateLiveShells(rt.liveShells, event)
+  if (event.type === 'shell_progress') return
   if (event.type === 'todo')
     rt.stageTitle = event.todos
       ?.find((item) => item.status === 'in_progress')
@@ -3393,14 +3452,7 @@ function onHarnessEvent(event: HarnessEvent): void {
       }
       break
     case 'subagent':
-      sessionSubagents.value = event.subagents ?? []
-      rt.subagents = [...sessionSubagents.value]
-      if (
-        sessionSubagents.value.some((s) => s.status === 'running') &&
-        sessionSubagents.value.length === 1
-      ) {
-        subagentBoardOpen.value = true
-      }
+      rt.subagents = event.subagents ?? []
       break
     case 'canvas-event':
       latestCanvasEvent.value = event.event
@@ -3734,8 +3786,8 @@ function onClickSidebarAutomations(): void {
   automationsViewOpen.value = !automationsViewOpen.value
   if (automationsViewOpen.value) {
     closePreviewOverlay()
-    if (!automationDraft.modelId && selectedKey.value) {
-      automationDraft.modelId = selectedKey.value
+    if (!automationDraft.modelId && currentModel.value) {
+      automationDraft.modelId = currentModel.value.key
     }
     if (!automationDraft.title.trim()) {
       automationDraft.title = t('studio.chat.automationUntitled')
@@ -3816,7 +3868,7 @@ function onCreateAutomation(): void {
   automationTimeDropdownOpen.value = false
   const created = createChatAutomation({
     title: automationDraft.title.trim() || t('studio.chat.automationUntitled'),
-    modelId: automationDraft.modelId || selectedKey.value,
+    modelId: automationDraft.modelId || currentModel.value?.key,
     frequency: automationDraft.frequency,
     timeOfDay: normalizedTime,
     instructions,
@@ -3843,14 +3895,11 @@ function onRunAutomationItemNow(item: ChatAutomationItem): void {
     pushStatus(t('studio.chat.agents.manualOnly'), 'warn')
     return
   }
-  if (
-    item.modelId &&
-    modelOptions.value.some((m) => modelKey(m.providerId, m.id) === item.modelId)
-  ) {
-    selectedKey.value = item.modelId
-  }
   pushStatus(t('studio.chat.automationTriggeredStatus', { title: item.title }), 'waiting')
-  void runTask(item.instructions, { automation: true })
+  void runTask(item.instructions, {
+    automation: true,
+    runModel: modelForRun(activeSession.value, item.modelId)
+  })
 }
 
 function checkDueAutomations(): void {
@@ -3891,7 +3940,7 @@ async function onRewindAtMessage(msgIndex: number, fork: boolean): Promise<void>
       message: t('studio.chat.rewindConfirm'),
       confirmLabel: t('studio.chat.rewindTitle')
     })
-    if (!ok) return
+    if (!ok || activeId.value !== sid) return
   }
 
   const slicedMessages = messages.value.slice(0, msgIndex)
@@ -3900,6 +3949,8 @@ async function onRewindAtMessage(msgIndex: number, fork: boolean): Promise<void>
     : sid
   if (fork) {
     forkSession(targetSessionId, slicedMessages, ' (Fork)')
+    loadActiveMessages()
+    await nextTick()
   }
 
   if (typeof window.studio?.rewindHarnessSession === 'function') {
@@ -3912,8 +3963,8 @@ async function onRewindAtMessage(msgIndex: number, fork: boolean): Promise<void>
       .catch(() => undefined)
   }
 
+  if (activeId.value !== targetSessionId) return
   if (fork) {
-    loadActiveMessages()
     pushStatus(t('studio.chat.forkSuccess'), 'waiting')
   } else {
     messages.value = slicedMessages
@@ -3953,12 +4004,9 @@ watch(currentProjectChatScope, (nextScope, prevScope) => {
     running.value = false
   }
   clearSendQueue()
-  referenced.value = []
-  resetEditor()
   composing.value = false
   sessionOpen.value = false
   todoBoardOpen.value = false
-  subagentBoardOpen.value = false
   scheduleMenuOpen.value = false
   setWorkspaceScope(nextScope, project.rootPath)
   loadHistory(nextScope)
@@ -5083,7 +5131,9 @@ async function runTask(
   options: {
     sourceIndex?: number
     sessionId?: string
+    swarmFollowUp?: string
     automation?: boolean
+    runModel?: ChatRunModel
     resume?: {
       id: string
       reason: 'manual' | 'auto'
@@ -5096,13 +5146,15 @@ async function runTask(
   const targetSessionId = (options.sessionId ?? activeSession.value?.id ?? activeId.value).trim()
   const rt = getSessionRuntime(targetSessionId)
   const isForeground = () => !targetSessionId || targetSessionId === activeId.value
+  // A different conversation may become active during preflight or while queued.
+  const session = getSessionById(targetSessionId)
+  const runModel = options.runModel ?? modelForRun(session)
 
   if (rt.running || rt.preparingTask || (isForeground() && preparingTask)) {
-    enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation)
+    enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
     return
   }
   const effectiveMode = options.resume ? 'craft' : isForeground() ? mode.value : rt.mode
-  const session = getSessionById(targetSessionId)
   const team = options.resume ? options.resume.agents : session?.agents
   if (team && (options.automation || options.resume?.reason === 'auto' || !validAgentPlan(team))) {
     if (isForeground())
@@ -5141,7 +5193,7 @@ async function runTask(
   const myAbortSeq = rt.clientAbortSeq
   rt.abortIgnoreUntil = 0
   rt.toolPreview = undefined
-  rt.shellCommands.clear()
+  rt.liveShells.clear()
   rt.replyChars = 0
   rt.rsiChars = 0
   rt.lastRoundOutcome = 'idle'
@@ -5154,8 +5206,24 @@ async function runTask(
     preparingTask = true
   }
   let taskForHarness = text
+  const continuing =
+    !options.resume &&
+    !options.swarmFollowUp &&
+    !options.automation &&
+    !team &&
+    !executionInput.rsi &&
+    !executionInput.persistentMode &&
+    isBareContinuation(text)
+  const continuation = continuing
+    ? visibleContinuation(
+        targetSessionId,
+        isForeground() ? messages.value : (session?.messages ?? [])
+      )
+    : undefined
   const gameSelection =
     isForeground() &&
+    !options.swarmFollowUp &&
+    !continuing &&
     !options.automation &&
     !options.resume &&
     !team?.remote &&
@@ -5173,7 +5241,7 @@ async function runTask(
     // 仅当「该会话自身」在主进程中仍有在途轮次时转入该会话专属队列；其它会话在跑时直接并行放行
     if (isSessionRunningInMain(targetSessionId)) {
       rt.running = true
-      enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation)
+      enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
       return
     }
     // 环境未就绪时不静默丢弃：把原因作为状态消息告知用户
@@ -5211,6 +5279,14 @@ async function runTask(
     }
     rt.rsi = !!executionInput.rsi
     rt.agents = !!team
+    rt.subagents = []
+    rt.swarmRound =
+      !!rt.swarm &&
+      !team &&
+      !options.automation &&
+      !options.resume &&
+      !executionInput.persistentMode &&
+      effectiveMode === 'craft'
     const slashSkillMatch = /^\/([a-zA-Z0-9._-]+)(?:\s|$)/.exec(task.trim())
     if (!team && !rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
     rt.stageTitle = undefined
@@ -5242,7 +5318,7 @@ async function runTask(
       targetSessionId,
       task || getSessionById(targetSessionId)?.goal?.objective
     )
-    if (!options.resume && !team && !rt.rsi)
+    if (!options.resume && !options.swarmFollowUp && !team && !rt.rsi)
       taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
   } finally {
     if (rt.clientAbortSeq === myAbortSeq) {
@@ -5256,7 +5332,6 @@ async function runTask(
     endSessionCanvasEffects(targetSessionId, 'aborted')
     return
   }
-  const { providerId, modelId } = splitModelKey(selectedKey.value)
   const fgNow = isForeground()
   const effectiveWorkspace = team
     ? teamWorkspace
@@ -5280,7 +5355,8 @@ async function runTask(
       ? 'workspace-write'
       : 'danger-full-access'
   resolvingCanvasContextSessionId = targetSessionId
-  const canvasContext = options.resume || team || rt.rsi ? undefined : buildActiveCanvasContext()
+  const canvasContext =
+    options.resume || team || rt.rsi || continuing ? undefined : buildActiveCanvasContext()
   resolvingCanvasContextSessionId = ''
   let gameDevelopment: GameBinding | undefined
   if (gameSelection && gameSelection.workspace === effectiveWorkspace) {
@@ -5322,16 +5398,17 @@ async function runTask(
     }
     result = await window.studio.runHarnessTask({
       task: taskForHarness,
+      ...(continuation ? { continuation } : {}),
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
-      ...(needsPi(team)
+      ...(needsPi(team) ? runModel : {}),
+      ...executionInput,
+      ...(rt.swarmRound && !gameDevelopment
         ? {
-            model: modelId.trim() || undefined,
-            ...(thinkingLevel.value !== 'auto' ? { thinkingLevel: thinkingLevel.value } : {}),
-            ...(providerId ? { providerId } : {})
+            swarm: true,
+            ...(options.swarmFollowUp ? { swarmFollowUp: options.swarmFollowUp } : {})
           }
         : {}),
-      ...executionInput,
       ...(gameDevelopment ? { gameDevelopment } : {}),
       ...(options.resume
         ? { persistentResume: options.resume.reason, persistentGoalId: options.resume.id }
@@ -5436,11 +5513,48 @@ function canSendAgentTask(
   return true
 }
 
+function setSwarm(enable: boolean): boolean {
+  if (running.value || preparingTask || sendQueue.value.length) {
+    pushStatus(t('studio.chat.swarm.busy'), 'warn')
+    return false
+  }
+  if (!enable) {
+    if (multiTeam.value) saveAgents()
+    agentRuntime.value.swarm = false
+    agentRuntime.value.subagents = []
+    return true
+  }
+  if (mode.value !== 'craft') {
+    pushStatus(t('studio.chat.agents.craftOnly'), 'warn')
+    return false
+  }
+  if (agents.value) {
+    if (!multiTeam.value) openTeamDialog()
+    return !!multiTeam.value
+  }
+  if (execution.value !== 'normal') {
+    pushStatus(t('studio.chat.swarm.normalOnly'), 'warn')
+    return false
+  }
+  if (!agentRuntime.value.swarm) agentRuntime.value.swarmRound = false
+  agentRuntime.value.swarm = true
+  return true
+}
+
 async function onSend(): Promise<void> {
   if (composing.value) return
   if (!draft.value.trim()) syncDraftFromEditor()
-  const raw = draft.value.trim()
+  let raw = draft.value.trim()
   if (!raw) return
+  const swarm = swarmCommand(raw)
+  if (swarm) {
+    if (!setSwarm(swarm.enable)) return
+    raw = swarm.task
+    if (!raw) {
+      resetEditor()
+      return
+    }
+  }
   if (agents.value && !canSendAgentTask(agents.value, raw)) return
   if (agents.value && hasAgentAttachments()) {
     pushStatus(t('studio.chat.agents.textOnly'), 'warn')
@@ -5448,7 +5562,7 @@ async function onSend(): Promise<void> {
   }
   closePreviewOverlay()
   // 本地指令：不消耗模型、不依赖 MCP 就绪
-  const slash = agents.value ? null : isLocalSlashCommand(raw)
+  const slash = agents.value || swarm ? null : isLocalSlashCommand(raw)
   if (slash) {
     resetEditor()
     if (slash === 'clear') await onClearCommand()
@@ -5457,7 +5571,6 @@ async function onSend(): Promise<void> {
     return
   }
   const task = buildTask(raw)
-  referenced.value = []
   resetEditor()
   // 当前会话正在执行：转入当前会话自己的发送队列；其它会话正在跑时互不影响，直接并行启动
   if (running.value || preparingTask) {
@@ -5510,7 +5623,7 @@ async function abortCurrentRun(): Promise<void> {
   const rt = getSessionRuntime(targetSid)
   finishRun(messages.value, rt.sessionStart, 'stopped')
   rt.toolPreview = undefined
-  rt.shellCommands.clear()
+  rt.liveShells.clear()
   rt.replyChars = 0
   rt.clientAbortSeq++
   rt.abortIgnoreUntil = Date.now() + 600
@@ -5527,7 +5640,10 @@ async function abortCurrentRun(): Promise<void> {
   for (let i = messages.value.length - 1; i >= sessionStart; i--) {
     const m = messages.value[i]
     if (m?.kind === 'tool' && m.state === 'start') {
-      m.state = 'done'
+      if (m.name === 'bash') {
+        m.state = 'error'
+        m.shellTermination = 'cancelled'
+      } else m.state = 'done'
     }
   }
   try {
@@ -5619,6 +5735,7 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   if (!dequeued) return
   await runTask(dequeued.text, {
     automation: dequeued.automation,
+    runModel: dequeued.runModel,
     ...(dequeued.sourceIndex === null ? {} : { sourceIndex: dequeued.sourceIndex }),
     ...(sid ? { sessionId: sid } : {})
   })
@@ -5653,6 +5770,7 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
     }
     await runTask(item.text, {
       automation: item.automation,
+      runModel: item.runModel,
       ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
       ...(targetSid ? { sessionId: targetSid } : {})
     })
@@ -5689,6 +5807,7 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
   }
   await runTask(item.text, {
     automation: item.automation,
+    runModel: item.runModel,
     ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
     ...(targetSid ? { sessionId: targetSid } : {})
   })
@@ -5710,6 +5829,21 @@ function forceQueuedSend(id: number): void {
   void startQueuedSend(item, true)
 }
 
+function recordSteeredMessage(sessionId: string, text: string): void {
+  const message: ChatMsg = { kind: 'user', text, steered: true }
+  if (sessionId !== activeId.value) {
+    updateSessionById(sessionId, (session) => {
+      session.messages.push(message)
+    })
+    return
+  }
+  messages.value.push(message)
+  scrollToBottom()
+  commitMessages([...messages.value])
+  persistHistory()
+  pushStatus(t('studio.chat.steeredStatus'), 'waiting')
+}
+
 /**
  * Stage 1：盘中实时转向（Mid-Turn Live Steering）
  * 在 Agent 运行期间，不中断当前轮次与已启动工具，将用户新指令直接通过 IPC 注入给当前会话正在运行的 Agent。
@@ -5721,25 +5855,21 @@ async function onSteerNow(): Promise<void> {
   if (!raw) return
   closePreviewOverlay()
   const task = buildTask(raw)
-  referenced.value = []
+  const sessionId = activeId.value
   resetEditor()
   if (typeof window.studio?.steerHarnessTurn === 'function') {
     const res = await window.studio
       .steerHarnessTurn({
         text: task,
-        ...(activeId.value ? { sessionId: activeId.value } : {})
+        sessionId
       })
       .catch(() => ({ ok: false }))
     if (res?.ok) {
-      messages.value.push({ kind: 'user', text: task, steered: true })
-      scrollToBottom()
-      commitMessages([...messages.value])
-      persistHistory()
-      pushStatus(t('studio.chat.steeredStatus'), 'waiting')
+      recordSteeredMessage(sessionId, task)
       return
     }
   }
-  enqueueSend(task)
+  enqueueSend(task, null, sessionId)
 }
 
 /**
@@ -5747,37 +5877,37 @@ async function onSteerNow(): Promise<void> {
  */
 async function onSteerQueued(id: number): Promise<void> {
   if (agents.value) return
+  const sessionId = activeId.value
   const item = sendQueue.value.find((q) => q.id === id)
   if (!item) return
   if (running.value && typeof window.studio?.steerHarnessTurn === 'function') {
     const res = await window.studio
       .steerHarnessTurn({
         text: item.text,
-        ...(activeId.value ? { sessionId: activeId.value } : {})
+        sessionId
       })
       .catch(() => ({ ok: false }))
     if (res?.ok) {
-      sendQueue.value = sendQueue.value.filter((q) => q.id !== id)
-      messages.value.push({ kind: 'user', text: item.text, steered: true })
-      scrollToBottom()
-      commitMessages([...messages.value])
-      persistHistory()
-      pushStatus(t('studio.chat.steeredStatus'), 'waiting')
+      const rt = getSessionRuntime(sessionId)
+      rt.sendQueue = rt.sendQueue.filter((q) => q.id !== id)
+      recordSteeredMessage(sessionId, item.text)
       return
     }
   }
-  void startQueuedSend(item, true)
+  if (activeId.value === sessionId) void startQueuedSend(item, true)
 }
 
 /**
  * Stage 3：向指定子代理会话发送追问或盘中转向（支持运行中实时注入或已完成子代理的多轮续写）。
  */
-async function onSteerSubagent(sub: HarnessSubagentView): Promise<void> {
-  const text = subagentFollowupDraft.value.trim()
+async function onSteerSubagent(sub: HarnessSubagentView, text: string): Promise<void> {
+  const sid = activeId.value
   if (!text) return
-  subagentFollowupDraft.value = ''
-  subagentFollowupTarget.value = null
-  if (running.value && typeof window.studio?.steerHarnessTurn === 'function') {
+  if (
+    running.value &&
+    sub.status === 'running' &&
+    typeof window.studio?.steerHarnessTurn === 'function'
+  ) {
     const res = await window.studio
       .steerHarnessTurn({
         text,
@@ -5785,6 +5915,7 @@ async function onSteerSubagent(sub: HarnessSubagentView): Promise<void> {
         ...(activeId.value ? { sessionId: activeId.value } : {})
       })
       .catch(() => ({ ok: false }))
+    if (activeId.value !== sid) return
     if (res?.ok) {
       messages.value.push({
         kind: 'user',
@@ -5798,11 +5929,11 @@ async function onSteerSubagent(sub: HarnessSubagentView): Promise<void> {
       return
     }
   }
-  const dispatchPrompt = `[Continue subagent session_id="${sub.sessionId}" (@${sub.agentType})] ${text}`
   if (running.value) {
-    enqueueSend(dispatchPrompt)
+    pushStatus(t('studio.chat.swarm.busy'), 'warn')
+    appendGameDraft(text)
   } else {
-    await runTask(dispatchPrompt)
+    await runTask(text, { swarmFollowUp: sub.sessionId })
   }
 }
 
@@ -5854,12 +5985,14 @@ watch(running, (isRunning) => {
   }
 })
 
+let disposed = false
 onMounted(async () => {
   setWorkspaceScope(currentProjectChatScope.value, project.rootPath)
   // 按当前工作空间作用域恢复历史会话（新建工作空间自动创建独立空白会话，显示在 Conversations 区），再订阅事件流
   loadHistory(currentProjectChatScope.value)
   loadActiveMessages()
   await refreshStatus()
+  if (disposed) return
   window.addEventListener('dragend', clearAssetDragOver)
   void refreshSessionSkills()
   void refreshInstalledWorkflows()
@@ -5876,6 +6009,7 @@ onMounted(async () => {
   document.addEventListener('keydown', onModeOutside)
   document.addEventListener('contextmenu', onDocumentContextMenu)
   await loadModels()
+  if (disposed) return
   subscribed = true
   void restorePersistentGoals()
   automationTimer = window.setInterval(checkDueAutomations, 15_000)
@@ -5890,6 +6024,7 @@ onActivated(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   subscribed = false
   restoreGeneration++
   stopEvent?.()
@@ -6251,7 +6386,7 @@ onBeforeUnmount(() => {
                     {{ s.title || t('studio.chat.untitledConversation') }}
                   </span>
                 </button>
-                <!-- 悬停操作组：归档导出 (📥) + 置顶 (📌) + 更多/删除 (⋮)，还原截图悬停工具条 -->
+                <!-- 悬停操作组：导出、置顶、删除 -->
                 <div class="codex-conv-hover-tools">
                   <button
                     type="button"
@@ -6303,19 +6438,10 @@ onBeforeUnmount(() => {
                     class="codex-conv-tool-btn danger"
                     :disabled="isSessionBusy(s.id)"
                     :title="t('studio.chat.deleteSession')"
+                    :aria-label="t('studio.chat.deleteSession')"
                     @click.stop="onDeleteProjectSession(group.scope, s.id)"
                   >
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <circle cx="8" cy="3.8" r="1.15" />
-                      <circle cx="8" cy="8" r="1.15" />
-                      <circle cx="8" cy="12.2" r="1.15" />
-                    </svg>
+                    <TrashIcon />
                   </button>
                 </div>
                 <!-- 运行中：右侧同行显示 2×2 四点流光追逐动画 -->
@@ -6465,19 +6591,10 @@ onBeforeUnmount(() => {
                   class="codex-conv-tool-btn danger"
                   :disabled="isSessionBusy(s.id)"
                   :title="t('studio.chat.deleteSession')"
+                  :aria-label="t('studio.chat.deleteSession')"
                   @click.stop="onDeleteProjectSession(currentProjectChatScope, s.id)"
                 >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="12"
-                    height="12"
-                    fill="currentColor"
-                    aria-hidden="true"
-                  >
-                    <circle cx="8" cy="3.8" r="1.15" />
-                    <circle cx="8" cy="8" r="1.15" />
-                    <circle cx="8" cy="12.2" r="1.15" />
-                  </svg>
+                  <TrashIcon />
                 </button>
               </div>
               <span
@@ -6850,6 +6967,7 @@ onBeforeUnmount(() => {
       <ChatAgentDialog
         v-if="agentDialog"
         :plan="agents"
+        :configure-team="configureTeam"
         :workspace="agentWorkspace"
         :pi-ready="ready"
         :has-attachments="hasAgentAttachments()"
@@ -6914,87 +7032,21 @@ onBeforeUnmount(() => {
         </ul>
       </div>
 
-      <!-- Stage 3：子代理并发实时监控看板（Subagent Concurrency Board） -->
-      <div v-if="!agents && sessionSubagents.length" class="harness-subagent-board">
-        <button
-          type="button"
-          class="subagent-board-head"
-          @click="subagentBoardOpen = !subagentBoardOpen"
-        >
-          <span class="subagent-board-title">{{ t('studio.chat.subagentBoardTitle') }}</span>
-          <span class="subagent-board-summary">
-            {{
-              t('studio.chat.subagentBoardSummary', {
-                running: runningSubagentsCount,
-                total: sessionSubagents.length
-              })
-            }}
-          </span>
-          <span class="todo-board-chevron" :class="{ open: subagentBoardOpen }">▾</span>
-        </button>
-        <ul v-if="subagentBoardOpen" class="subagent-board-list">
-          <li
-            v-for="sub in sessionSubagents"
-            :key="sub.sessionId"
-            class="subagent-board-item"
-            :class="sub.status"
-          >
-            <div class="subagent-item-top">
-              <span class="subagent-status-badge" :class="sub.status">
-                {{
-                  sub.status === 'running'
-                    ? t('studio.chat.subagentStatusRunning')
-                    : sub.status === 'idle'
-                      ? t('studio.chat.subagentStatusIdle')
-                      : sub.status === 'error'
-                        ? t('studio.chat.subagentStatusError')
-                        : t('studio.chat.subagentStatusCompleted')
-                }}
-              </span>
-              <code class="subagent-type-tag">@{{ sub.agentType }}</code>
-              <span class="subagent-desc" :title="sub.description">{{ sub.description }}</span>
-              <span class="subagent-calls">
-                {{ t('studio.chat.subagentCalls', { count: sub.toolCount }) }}
-              </span>
-              <button
-                type="button"
-                class="subagent-followup-toggle"
-                @click.stop="
-                  subagentFollowupTarget =
-                    subagentFollowupTarget === sub.sessionId ? null : sub.sessionId
-                "
-              >
-                {{ t('studio.chat.subagentFollowupBtn') }}
-              </button>
-            </div>
-            <div v-if="sub.activeTool" class="subagent-active-tool">
-              {{ t('studio.chat.subagentActiveTool', { tool: sub.activeTool }) }}
-            </div>
-            <div
-              v-if="subagentFollowupTarget === sub.sessionId"
-              class="subagent-followup-row"
-              @click.stop
-            >
-              <input
-                v-model="subagentFollowupDraft"
-                type="text"
-                class="subagent-followup-input"
-                :placeholder="t('studio.chat.subagentFollowupPlaceholder')"
-                @keydown.stop
-                @keydown.enter.prevent="onSteerSubagent(sub)"
-              />
-              <button
-                type="button"
-                class="subagent-followup-send"
-                :disabled="!subagentFollowupDraft.trim()"
-                @click.stop="onSteerSubagent(sub)"
-              >
-                {{ t('studio.chat.steerNow') }}
-              </button>
-            </div>
-          </li>
-        </ul>
-      </div>
+      <ChatAgentBoard
+        v-if="swarmEnabled || boardMembers.length"
+        :key="activeId"
+        class="harness-subagent-board"
+        :members="boardMembers"
+        :team="multiTeam"
+        :run="agentRun"
+        :running="running"
+        :native="swarmEnabled"
+        :can-edit="!running && !sendQueue.length && mode === 'craft'"
+        :live-shells="agentRuntime.liveShells"
+        @configure="openTeamDialog"
+        @disable="setSwarm(false)"
+        @followup="onSteerSubagent"
+      />
 
       <!-- Stage 2：画布异步事件触发器横幅（Reactive Canvas Event Hook） -->
       <div
@@ -7148,8 +7200,8 @@ onBeforeUnmount(() => {
             <ChatRunStatus
               v-else-if="msg.kind === 'activity'"
               :activity="msg"
-              :shell-commands="
-                msg.state === 'running' ? getSessionRuntime(activeId).shellCommands : undefined
+              :live-shells="
+                msg.state === 'running' ? getSessionRuntime(activeId).liveShells : undefined
               "
               :rsi-chars="
                 msg.state === 'running' ? getSessionRuntime(activeId).rsiChars : undefined
@@ -8169,7 +8221,9 @@ onBeforeUnmount(() => {
             {{ t('studio.chat.dropMediaHint') }}
           </div>
           <div
+            :key="composer.key"
             ref="inputRef"
+            v-composer-draft="composer"
             class="composer-editor"
             :class="{ composing }"
             :style="{ height: `${composerHeight}px` }"
@@ -8301,7 +8355,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="agent-trigger"
-            :class="{ selected: !!agents, solo: !needsPi(agents) }"
+            :class="{ selected: !!agents || swarmEnabled, solo: !needsPi(agents) }"
             aria-haspopup="dialog"
             :aria-label="t('studio.chat.agents.title') + ' · ' + agentLabel"
             :title="
@@ -8325,7 +8379,7 @@ onBeforeUnmount(() => {
               <rect x="3" y="5.5" width="14" height="11" rx="3" />
               <path d="M10 2v3M1 10v2M19 10v2M7.5 10v2M12.5 10v2" />
             </svg>
-            <span>{{ agents ? agentLabel : 'Pi' }}</span>
+            <span>{{ swarmEnabled ? 'Pi · Swarm' : agentLabel }}</span>
             <svg
               class="caret"
               viewBox="0 0 12 12"
@@ -8351,7 +8405,7 @@ onBeforeUnmount(() => {
               @execution="setExecution"
               @library="rsiPage = 'library'"
               @refresh="loadModels"
-              @select="selectedKey = $event"
+              @select="selectModel"
               @effort="selectLevel"
             />
           </div>
@@ -9278,7 +9332,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 悬停时右侧浮现的 [📥 归档] [📌 置顶] [⋮ 删除] 图标组 */
+/* 悬停时显示导出、置顶和删除操作 */
 .codex-conv-hover-tools {
   display: none;
   align-items: center;
@@ -9319,6 +9373,7 @@ onBeforeUnmount(() => {
 
 .codex-conv-tool-btn.danger:hover:not(:disabled) {
   color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
 .codex-session-dots-btn {
@@ -12018,163 +12073,6 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
   cursor: pointer;
   font-size: 14px;
-}
-
-/* Stage 3：子代理并发实时监控看板 */
-.harness-subagent-board {
-  margin: 0 10px 6px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  overflow: hidden;
-}
-
-.subagent-board-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.subagent-board-title {
-  font-weight: 600;
-}
-
-.subagent-board-summary {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.subagent-board-list {
-  margin: 0;
-  padding: 0 10px 8px;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.subagent-board-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-input);
-  font-size: 11px;
-}
-
-.subagent-item-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.subagent-status-badge {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--bg-panel);
-  color: var(--text-muted);
-}
-
-.subagent-status-badge.running {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent-fg);
-}
-
-.subagent-status-badge.completed {
-  background: color-mix(in srgb, var(--success, #2da44e) 20%, transparent);
-  color: var(--success, #2da44e);
-}
-
-.subagent-status-badge.error {
-  background: color-mix(in srgb, var(--danger, #e5534b) 20%, transparent);
-  color: var(--danger, #e5534b);
-}
-
-.subagent-type-tag {
-  flex: none;
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: var(--bg-panel);
-  font-family: var(--mono);
-  font-size: 10px;
-}
-
-.subagent-desc {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-}
-
-.subagent-calls {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10px;
-}
-
-.subagent-followup-toggle {
-  flex: none;
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.subagent-active-tool {
-  font-size: 10px;
-  color: var(--accent-fg);
-  font-family: var(--mono);
-}
-
-.subagent-followup-row {
-  display: flex;
-  gap: 4px;
-  margin-top: 2px;
-}
-
-.subagent-followup-input {
-  flex: 1;
-  min-width: 0;
-  padding: 3px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 11px;
-}
-
-.subagent-followup-send {
-  padding: 3px 8px;
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-panel));
-  color: var(--accent-fg);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
 }
 </style>
 

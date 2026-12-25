@@ -1504,7 +1504,15 @@ export default {
       runGenerated: '{count} characters generated',
       runGenerating: 'Generating reply · {count} characters',
       runRetry: 'Output truncated, retrying · {limit} token limit',
-      runProcessing: 'Analyzing results',
+      runProcessing: 'Waiting for model response',
+      shellProgress: {
+        elapsed: 'Elapsed {time}',
+        remaining: 'Timeout in {time}',
+        stopping: 'Timed out, stopping',
+        output: '{count} characters received',
+        silent: 'No output yet',
+        idle: 'No new output for {time}'
+      },
       runAction: {
         agent: {
           propose: 'is drafting a proposal',
@@ -1537,6 +1545,8 @@ export default {
         candidate: 'Editing candidate',
         staged: 'Staged candidate change',
         failed: 'Operation failed',
+        timeout: 'Command timed out',
+        cancelled: 'Cancelled',
         read: 'Reading',
         edit: 'Editing',
         write: 'Writing',
@@ -1560,6 +1570,8 @@ export default {
       runStage: {
         actions: '{count} actions',
         failures: '{count} failed',
+        timeouts: '{count} timed out',
+        cancelled: '{count} cancelled',
         read: '{count} reads',
         search: '{count} searches',
         edit: '{count} edits',
@@ -1584,8 +1596,7 @@ export default {
       persistentResumeFailed: 'Could not resume the persistent task',
       persistentProgressRestored: 'Resumed from the last saved step',
       agents: {
-        noSlash:
-          'Slash commands are available only with Pi in single mode. Describe your task in plain text.',
+        noSlash: 'These agents do not support this command. Describe your task in plain text.',
         readOnly: 'This server only allows read-only tasks.',
         title: 'Choose agents',
         local: 'Local',
@@ -1856,6 +1867,14 @@ export default {
           filter: 'Filter files…',
           clear: 'Clear filter',
           refresh: 'Refresh file list',
+          openFolder: 'Open folder',
+          reveal: 'Show in folder',
+          copyAbsolute: 'Copy absolute path',
+          copyRelative: 'Copy relative path',
+          expand: 'Expand',
+          collapse: 'Collapse',
+          copyFailed: 'Copy failed',
+          openFailed: 'Could not open folder',
           loading: 'Loading…',
           empty: 'Empty folder',
           noMatches: 'No matching files',
@@ -1941,6 +1960,35 @@ export default {
       slashClearDesc: 'Clear context and start a fresh session',
       slashModelDesc: 'Open the model picker',
       slashSkillsDesc: 'Open the installed skills list',
+      slashSwamDesc: 'Enable multiple agents and view their work live',
+      swarm: {
+        title: 'Agent activity',
+        busy: 'Wait for the current task and queue to finish before switching agents.',
+        configure: 'Choose members',
+        disable: 'Exit multi-agent mode',
+        lead: 'Lead',
+        reviewer: 'Reviewer',
+        worker: 'Subagent',
+        ready: 'Ready',
+        normalOnly: 'Switch to normal execution mode before using /swam.',
+        prepare: 'No tasks delegated yet',
+        hint: 'Send a task. Pi will delegate as needed. Select an agent to inspect its activity.',
+        running: '{count} running',
+        completed: '{count} completed',
+        failed: '{count} failed',
+        empty: 'No activity yet',
+        detail: 'View tasks and activity for {name}',
+        followUp: 'Send instructions or a follow-up to {name}',
+        stage: {
+          propose: 'Proposal',
+          draw: 'Drawing',
+          evaluate: 'Review',
+          verify: 'Verification',
+          reflect: 'Reflection',
+          trial: 'Trial',
+          compare: 'Comparison'
+        }
+      },
       slashEmpty: 'No matching commands',
       // Note: vue-i18n parses a leading @ in a message as linked format; escape it with {'@'}
       // Button shows only @, full label lives in title (mentionTitle)

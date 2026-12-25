@@ -1,6 +1,8 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
+import { defErr, defErrSimple, formatBi } from '@shared/errors/appError'
+import type { ShellProgress } from '@shared/ipc'
 import { sniffImageMimeFromBytes } from '@shared/media/imageMimeSniff'
 import { shellCommandLabel } from '@shared/shellCommandLabel'
 import { createBashProgress } from './piBashProgress'
@@ -26,6 +28,19 @@ const MAX_READ_LINES = 2000
 const DEFAULT_READ_LINES = 500
 const MAX_READ_BYTES = 140 * 1024
 const MAX_BASH_OUTPUT_CHARS = 64_000
+const DEFAULT_SHELL_TIMEOUT_SECONDS = 600
+const MAX_SHELL_TIMEOUT_SECONDS = 3600
+const shellTimeout = defErr(
+  'pi.shell.timeout',
+  (seconds: number) => `[命令执行超时：${seconds} 秒]`,
+  (seconds) => `[Command timed out after ${seconds} ${seconds === 1 ? 'second' : 'seconds'}]`
+)
+const invalidShellTimeout = defErrSimple(
+  'pi.shell.invalidTimeout',
+  `timeoutSeconds 必须是 1 到 ${MAX_SHELL_TIMEOUT_SECONDS} 之间的整数`,
+  `timeoutSeconds must be an integer from 1 to ${MAX_SHELL_TIMEOUT_SECONDS}`
+)
+const shellCancelled = defErrSimple('pi.shell.cancelled', '[命令已被中止]', '[Command cancelled]')
 
 const BINARY_EXTENSIONS = new Set([
   '.png',
@@ -132,34 +147,40 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(regex, 'i')
 }
 
-function killProcessTree(pid: number | undefined): void {
+function killProcessTree(child: ChildProcess): void {
+  const pid = child.pid
   if (!pid || pid <= 0) return
   if (process.platform === 'win32') {
+    // An inherited output pipe can outlive the shell. Never taskkill a recycled shell PID.
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const taskkill = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
     try {
-      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      const killer = spawn(taskkill, ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
-        windowsHide: true
+        windowsHide: true,
+        timeout: 3000
+      })
+      killer.once('error', () => child.kill())
+      killer.once('exit', (code) => {
+        if (code !== 0) child.kill()
       })
       killer.unref()
     } catch {
-      /* ignore */
+      child.kill()
     }
     return
   }
   try {
     process.kill(-pid, 'SIGKILL')
   } catch {
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      /* ignore */
-    }
+    child.kill('SIGKILL')
   }
 }
 
 export interface WorkspaceToolsOptions {
   getWorkspaceRoot: () => string
   onShellCommand?: (callId: string, command: string) => void
+  onShellProgress?: (callId: string, progress: ShellProgress) => void
 }
 
 /**
@@ -621,7 +642,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
     name: 'bash',
     label: '终端命令执行 (Shell)',
     description:
-      'Execute a non-interactive shell command (PowerShell on Windows, bash on macOS/Linux) in the project workspace with hidden console window. Waits for exit or cancellation without a time limit. Never launch browsers (msedge/chrome) or edit .canvas.asset.json.',
+      'Execute a non-interactive shell command (PowerShell on Windows, bash on macOS/Linux) in the project workspace with hidden console window. A timeout stops the process tree and returns partial output. Never launch browsers (msedge/chrome) or edit .canvas.asset.json.',
     parameters: {
       type: 'object',
       properties: {
@@ -635,6 +656,13 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         cwd: {
           type: 'string',
           description: 'Optional working directory (defaults to current workspace root).'
+        },
+        timeoutSeconds: {
+          type: 'integer',
+          minimum: 1,
+          maximum: MAX_SHELL_TIMEOUT_SECONDS,
+          default: DEFAULT_SHELL_TIMEOUT_SECONDS,
+          description: `Total runtime limit in seconds (default ${DEFAULT_SHELL_TIMEOUT_SECONDS}, maximum ${MAX_SHELL_TIMEOUT_SECONDS}). Increase for known long-running builds or imports.`
         }
       },
       required: ['command']
@@ -654,6 +682,27 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           isError: true
         }
       }
+      const timeoutSeconds = params.timeoutSeconds ?? DEFAULT_SHELL_TIMEOUT_SECONDS
+      if (
+        typeof timeoutSeconds !== 'number' ||
+        !Number.isInteger(timeoutSeconds) ||
+        timeoutSeconds < 1 ||
+        timeoutSeconds > MAX_SHELL_TIMEOUT_SECONDS
+      ) {
+        return {
+          content: [{ type: 'text', text: formatBi(invalidShellTimeout) }],
+          details: null,
+          isError: true
+        }
+      }
+      const timeoutMs = timeoutSeconds * 1000
+      if (signal?.aborted) {
+        return {
+          content: [{ type: 'text', text: formatBi(shellCancelled) }],
+          details: { exitCode: 130, timedOut: false, cancelled: true },
+          isError: true
+        }
+      }
       const cwd = params.cwd
         ? resolveTargetAbs(String(params.cwd), workspaceRoot)
         : resolvePath(workspaceRoot)
@@ -664,6 +713,23 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         const stdout = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
         const stderr = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
         let settled = false
+
+        // Count decoded output only. Never forward command traces or raw stream contents to the UI.
+        const progress: ShellProgress = { startedAt: Date.now(), timeoutMs, outputChars: 0 }
+        let progressTimer: ReturnType<typeof setTimeout> | undefined
+        const reportProgress = (): void => {
+          progressTimer = undefined
+          opts.onShellProgress?.(callId, { ...progress })
+        }
+        const capture = (append: (text: string) => void) => (text: string) => {
+          if (settled || !text) return
+          append(text)
+          if (!opts.onShellProgress) return
+          progress.outputChars += text.length
+          progress.lastOutputAt = Date.now()
+          progressTimer ??= setTimeout(reportProgress, 350)
+        }
+        const onStderr = capture(stderr.append)
 
         // Coalesce bursts in loops, but make a long-running command visible even if it is silent.
         let next = ''
@@ -689,7 +755,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         }
         const windowsProgress =
           isWin && opts.onShellCommand
-            ? createWindowsShellProgress(command, onCommand, stderr.append)
+            ? createWindowsShellProgress(command, onCommand, onStderr)
             : undefined
         const bashProgress =
           !isWin && opts.onShellCommand ? createBashProgress(command, onCommand) : undefined
@@ -715,48 +781,56 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
             : [isWin ? 'pipe' : 'ignore', 'pipe', 'pipe']
         })
 
-        const finish = (exitCode: number | null, errText?: string): void => {
+        const finish = (
+          exitCode: number | null,
+          errText?: string,
+          stopped?: 'timeout' | 'cancel'
+        ): void => {
           if (settled) return
+          clearTimeout(deadline)
           clearTimeout(pending)
-          if (!signal?.aborted) report()
-          settled = true
+          signal?.removeEventListener('abort', onAbort)
           windowsProgress?.flush()
-          if (signal) signal.removeEventListener('abort', onAbort)
+          clearTimeout(progressTimer)
+          if (!stopped) report()
+          settled = true
+          if (stopped) {
+            killProcessTree(child)
+            // Unblock even if a descendant holds an inherited pipe open after the shell exits.
+            for (const stream of child.stdio) stream?.destroy()
+          } else if (progressTimer) {
+            reportProgress()
+          }
 
           const combined = [stdout.text().trimEnd(), stderr.text().trimEnd(), errText?.trim()]
             .filter(Boolean)
             .join('\n')
           const output = truncateShellOutput(combined || '(无输出)', MAX_BASH_OUTPUT_CHARS)
-          const isError = Boolean(signal?.aborted) || (exitCode !== 0 && exitCode !== null)
-          const prefix = signal?.aborted
-            ? '[命令已被中止]\n'
-            : exitCode !== 0
-              ? `[退出码: ${exitCode}]\n`
-              : ''
+          const timedOut = stopped === 'timeout'
+          const cancelled = stopped === 'cancel'
+          const prefix = timedOut
+            ? `${formatBi(shellTimeout, timeoutSeconds)}\n`
+            : cancelled
+              ? `${formatBi(shellCancelled)}\n`
+              : exitCode !== 0
+                ? `[退出码: ${exitCode}]\n`
+                : ''
           resolve({
             content: [{ type: 'text', text: `${prefix}${output}` }],
-            details: { exitCode, timedOut: false },
-            isError
+            details: { exitCode, timedOut, ...(cancelled && { cancelled }) },
+            isError: exitCode !== 0
           })
         }
 
-        const onAbort = (): void => {
-          killProcessTree(child.pid)
-          finish(130)
-        }
-
-        if (signal?.aborted) {
-          onAbort()
-          return
-        }
-        if (signal) {
-          signal.addEventListener('abort', onAbort, { once: true })
-        }
+        // One wall-clock deadline per command, regardless of output activity.
+        const onAbort = (): void => finish(130, undefined, 'cancel')
+        const deadline = setTimeout(() => finish(124, undefined, 'timeout'), timeoutMs)
+        signal?.addEventListener('abort', onAbort, { once: true })
 
         child.stdout?.setEncoding('utf8')
         child.stderr?.setEncoding('utf8')
-        child.stdout?.on('data', stdout.append)
-        child.stderr?.on('data', windowsProgress?.onData ?? stderr.append)
+        child.stdout?.on('data', capture(stdout.append))
+        child.stderr?.on('data', windowsProgress?.onData ?? onStderr)
         const progressPipe = child.stdio[3]
         if (bashProgress && progressPipe && 'setEncoding' in progressPipe) {
           progressPipe.setEncoding('utf8')
@@ -768,6 +842,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           child.stdin.on('error', (err) => finish(1, err.message))
           child.stdin.end(command, 'utf8')
         }
+        reportProgress()
       })
     }
   }

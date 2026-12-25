@@ -14,6 +14,7 @@ import { agentDashboard, agentNames } from '../features/chat/agents'
 
 const props = defineProps<{
   plan?: AgentPlan
+  configureTeam?: boolean
   piReady: boolean
   workspace: string
   hasAttachments: boolean
@@ -28,7 +29,9 @@ const tr = (key: string) => t('studio.chat.agents.' + key)
 type Id = AgentMember['id']
 const dialog = ref<HTMLDialogElement>()
 const modes = ['single', 'multi', 'multi-rsi'] as const
-const mode = ref<AgentPlan['mode']>(props.plan?.mode ?? 'single')
+const mode = ref<AgentPlan['mode']>(
+  props.configureTeam && props.plan?.mode !== 'multi-rsi' ? 'multi' : (props.plan?.mode ?? 'single')
+)
 const selected = ref<Id[]>(props.plan?.members.map((m) => m.id) ?? ['pi'])
 const models = ref<Record<string, string>>(
   Object.fromEntries(props.plan?.members.map((m) => [m.id, m.model ?? '']) ?? [])

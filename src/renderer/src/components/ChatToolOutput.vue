@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import type { ShellProgress } from '@shared/ipc'
 import { formatMcpToolDisplayName, stripMcpToolPrefix } from '@shared/mcpToolOperationSummary'
 import { sanitizeToolCardText } from '@shared/piToolCard'
 import type { ChatMsg } from '../composables/useChatHistory'
@@ -7,8 +8,9 @@ import { useStudioI18n } from '../composables/useStudioI18n'
 import { describeToolCall } from '../features/chat/toolOutput'
 import { copyTextToClipboard } from '../utils/copyText'
 import ChatCopyIcon from './ChatCopyIcon.vue'
+import ChatShellProgress from './ChatShellProgress.vue'
 
-const props = defineProps<{ tool: Extract<ChatMsg, { kind: 'tool' }> }>()
+const props = defineProps<{ tool: Extract<ChatMsg, { kind: 'tool' }>; progress?: ShellProgress }>()
 const { t, locale } = useStudioI18n()
 const expanded = ref(false)
 const copied = ref(false)
@@ -22,15 +24,16 @@ const action = computed(() => {
   }
   return formatMcpToolDisplayName(props.tool.name, /^en/i.test(locale.value))
 })
-const stateLabel = computed(() =>
-  t(
+const stateLabel = computed(() => {
+  if (props.tool.shellTermination) return t('studio.chat.runAction.' + props.tool.shellTermination)
+  return t(
     props.tool.state === 'start'
       ? 'studio.chat.toolRunning'
       : props.tool.state === 'error'
         ? 'studio.chat.toolFailed'
         : 'studio.chat.toolDone'
   )
-)
+})
 const target = computed(() => {
   const path = info.value.target
   if (['read', 'edit', 'write', 'str_replace_editor'].includes(name.value)) {
@@ -114,6 +117,7 @@ onBeforeUnmount(() => window.clearTimeout(copiedTimer))
       </span>
       <span v-if="!expanded && preview" class="preview" dir="auto">{{ preview }}</span>
     </button>
+    <ChatShellProgress v-if="progress" :progress="progress" />
     <slot />
     <div v-if="expanded && expandable" class="tool-body">
       <div class="output-head">

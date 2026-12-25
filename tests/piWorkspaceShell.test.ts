@@ -2,20 +2,25 @@ import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPiWorkspaceTools } from '../src/main/agent/piWorkspaceTools'
+import type { ShellProgress } from '../src/shared/ipc'
 
-async function runShell(command: string, legacyArgs: { timeoutMs?: number } = {}) {
+async function runShell(command: string, timeoutSeconds?: number, progress: ShellProgress[] = []) {
   const commands: string[] = []
   const tools = createPiWorkspaceTools({
     getWorkspaceRoot: () => process.cwd(),
+    onShellProgress: (id, update) => {
+      expect(id).toBe('test-shell')
+      progress.push(update)
+    },
     onShellCommand: (callId, label) => {
       expect(callId).toBe('test-shell')
       commands.push(label)
     }
   })
   const bash = tools.find((tool) => tool.name === 'bash')!
-  const result = await bash.execute('test-shell', { command, ...legacyArgs })
+  const result = await bash.execute('test-shell', { command, timeoutSeconds })
   const output = result.content.find((block) => block.type === 'text')?.text ?? ''
-  return { ...result, output, commands }
+  return { ...result, output, commands, progress }
 }
 
 it.runIf(process.platform === 'win32')(
@@ -32,6 +37,7 @@ it.runIf(process.platform === 'win32')(
     )
     expect(result.commands).toEqual(['Start-Sleep -Milliseconds 180', 'Write-Output $privateValue'])
     expect(result.output).toBe('literal\nstderr 中文')
+    expect(result.progress.at(-1)?.outputChars).toBe('literal\r\nstderr 中文'.length)
     expect(result.isError).toBe(false)
   }
 )
@@ -50,33 +56,103 @@ it('reports a silent running command before completion and stops on cancellation
   const command = `echo before; ${sleep}; echo unreachable`
   const shell = tools.find((tool) => tool.name === 'bash')!
   const result = await shell.execute('abort', { command }, controller.signal)
-  expect(result.details).toMatchObject({ exitCode: 130, timedOut: false })
+  expect(result.details).toEqual({ exitCode: 130, timedOut: false, cancelled: true })
   expect(commands).toEqual(['echo before', sleep])
 }, 8000)
 
-it('does not advertise a command timeout to the model', () => {
+it('advertises a bounded timeout in seconds', () => {
   const tools = createPiWorkspaceTools({ getWorkspaceRoot: () => process.cwd() })
   const shell = tools.find((tool) => tool.name === 'bash')!
-  expect(shell.parameters).not.toHaveProperty('properties.timeoutMs')
+  expect(shell.parameters).toHaveProperty(
+    'properties.timeoutSeconds',
+    expect.objectContaining({
+      type: 'integer',
+      minimum: 1,
+      maximum: 3600,
+      default: 600
+    })
+  )
 })
 
-it.each([{}, { timeoutMs: 1000 }])(
-  'waits for the process to exit past the former ten-minute limit with args %j',
-  async (args) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const running = runShell('echo completed', args)
-      // Advance time before the real child process can deliver its exit event.
-      vi.advanceTimersByTime(600_001)
-      const result = await running
-      expect(result.output).toBe('completed')
-      expect(result.details).toMatchObject({ exitCode: 0, timedOut: false })
-      expect(result.isError).toBe(false)
-    } finally {
-      vi.useRealTimers()
-    }
+it.each([0, -1, 0.5, 3601, Infinity])(
+  'rejects invalid timeoutSeconds %s before spawn',
+  async (seconds) => {
+    const result = await runShell('echo unreachable', seconds)
+    expect(result.output).toContain('timeoutSeconds')
+    expect(result.isError).toBe(true)
+    expect(result.progress).toEqual([])
   }
 )
+
+const longSleep = process.platform === 'win32' ? 'Start-Sleep -Seconds 15' : 'sleep 15'
+
+it('starts the clock for silent commands and enforces a short timeout', async () => {
+  const result = await runShell(longSleep, 1)
+  expect(result.progress).toEqual([
+    { startedAt: expect.any(Number), timeoutMs: 1000, outputChars: 0 }
+  ])
+  expect(result.output).toContain('[命令执行超时：1 秒]')
+  expect(result.details).toEqual({ exitCode: 124, timedOut: true })
+  expect(result.isError).toBe(true)
+})
+
+it('reports live output counts and retains output at the default deadline', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const progress: ShellProgress[] = []
+    const running = runShell(`echo before; ${longSleep}; echo unreachable`, undefined, progress)
+    expect(progress).toEqual([
+      { startedAt: expect.any(Number), timeoutMs: 600_000, outputChars: 0 }
+    ])
+    await vi.waitFor(() => expect(progress).toHaveLength(2), { timeout: 10_000 })
+    vi.advanceTimersByTime(600_000)
+    const result = await running
+    expect(result.details).toEqual({ exitCode: 124, timedOut: true })
+    expect(result.output).toBe('[命令执行超时：600 秒]\nbefore')
+    expect(progress[1]).toEqual({
+      startedAt: progress[0].startedAt,
+      timeoutMs: 600_000,
+      outputChars: process.platform === 'win32' ? 'before\r\n'.length : 'before\n'.length,
+      lastOutputAt: expect.any(Number)
+    })
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('allows longer commands and clears pending timers on success', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const running = runShell('echo completed', 3600)
+    vi.advanceTimersByTime(600_001)
+    const result = await running
+    expect(result.output).toBe('completed')
+    expect(result.details).toEqual({ exitCode: 0, timedOut: false })
+    expect(result.progress[0].timeoutMs).toBe(3_600_000)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each([124, 130])(
+  'distinguishes a program exit code %i from cancellation or timeout',
+  async (code) => {
+    const result = await runShell(`exit ${code}`)
+    expect(result.details).toEqual({ exitCode: code, timedOut: false })
+    expect(result.isError).toBe(true)
+  }
+)
+
+it('does not launch a command if it was already cancelled', async () => {
+  const onShellProgress = vi.fn()
+  const tools = createPiWorkspaceTools({ getWorkspaceRoot: () => process.cwd(), onShellProgress })
+  const shell = tools.find((tool) => tool.name === 'bash')!
+  const result = await shell.execute('cancel', { command: 'echo unreachable' }, AbortSignal.abort())
+  expect(result.details).toEqual({ exitCode: 130, timedOut: false, cancelled: true })
+  expect(onShellProgress).not.toHaveBeenCalled()
+})
 
 it.runIf(process.platform === 'win32')('末尾悬空的连接符报语法错误，不执行前半段', async () => {
   const result = await runShell("Write-Output 'SHOULD_NOT_RUN' &&")

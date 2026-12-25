@@ -393,6 +393,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
           </svg>
         </button>
         <button
+          v-if="project.isOpen"
           type="button"
           class="icon-button"
           :title="t('studio.chat.previewPane.open')"
