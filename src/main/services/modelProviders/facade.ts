@@ -935,9 +935,9 @@ class ModelProviderFacade {
     // World Labs（Marble）的产物地址是自签名 CDN 直链（世界网格 GLB / 高斯泼溅 SPZ / PLY 都走它），
     // 且鉴权是自定义头 WLT-Api-Key 而非 Bearer：带上通用客户端的 Bearer 头会被 CDN 判 401
     // （实测报错「视频已生成但下载失败：Request failed with status code 401」）。
-    // 因此对 worldlabs 用裸客户端直连，不附加任何鉴权头 —— 直链自带签名。
+    // 因此对 worldlabs 用裸客户端直连，不附加任何鉴权头 —— 直链自带签名。loopling 的视频地址同理。
     const client =
-      provider.providerKind === 'worldlabs'
+      provider.providerKind === 'worldlabs' || provider.providerKind === 'loopling'
         ? axios.create({ timeout: 300_000 })
         : createProviderHttpClient(provider, 300_000)
     const response = await client.get(downloadUrl, {

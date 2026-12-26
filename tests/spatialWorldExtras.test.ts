@@ -139,8 +139,8 @@ describe('job recovery decision', () => {
     // 没拿到 resourceId：失败可能发生在提交 / 轮询阶段，重试没有意义
     expect(shouldRecoverJob({ ...base, resourceId: undefined })).toBe(false)
     expect(shouldRecoverJob({ ...base, resourceId: '  ' })).toBe(false)
-    // 视频任务没有 resourceId 概念，这条通路不覆盖
-    expect(shouldRecoverJob({ ...base, kind: 'video' })).toBe(false)
+    // 视频任务同理：多数供应商没有 resourceId，这条通路不覆盖
+    expect(shouldRecoverJob({ ...base, kind: 'video', resourceId: undefined })).toBe(false)
     // 没有 operation id 就重新拿不到直链
     expect(shouldRecoverJob({ ...base, providerJobId: '', pollingUrl: '' })).toBe(false)
     // 正在跑的 / 用户主动取消的不动

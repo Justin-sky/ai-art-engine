@@ -929,6 +929,7 @@ function resolveProviderModalityHintGroup(provider: ModelProviderInstance): stri
   if (provider.providerKind === 'comfyui') return 'comfyuiModalityHint'
   if (provider.providerKind === 'tela') return 'telaModalityHint'
   if (provider.providerKind === 'magicrouter') return 'magicrouterModalityHint'
+  if (provider.providerKind === 'loopling') return 'looplingModalityHint'
   if (provider.providerKind === 'typesafe') return 'typesafeModalityHint'
   if (provider.providerKind === 'worldlabs') return 'worldlabsModalityHint'
   return null

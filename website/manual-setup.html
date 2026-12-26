@@ -341,6 +341,12 @@
                   拉取，视频为异步提交 / 轮询。
                 </li>
                 <li>
+                  <strong>loopling</strong>：视频（文生视频、首帧 / 首尾帧、参考素材，以模型为准）；需
+                  <code>lpl_</code> 开头 API Key，Base URL 固定为 <code>https://loopling.ai/v1</code>，模型目录由
+                  <code>/models</code> 拉取。请求会附带 <code>metadata.client</code> =
+                  <code>ai-art-engine</code>，仅用于标明来自本软件。
+                </li>
+                <li>
                   <strong>Meshy</strong>：文生 3D / 图生 3D（含多图生 3D，API Key，默认 Base URL
                   <code>https://api.meshy.ai</code>）。
                 </li>
@@ -553,6 +559,12 @@
                     >https://www.magicrouter.ai/docs/api</a
                   >
                 </li>
+                <li>
+                  loopling API Key（<code>lpl_</code> 开头）：
+                  <a href="https://loopling.ai/developers/keys" target="_blank" rel="noopener noreferrer"
+                    >https://loopling.ai/developers/keys</a
+                  >
+                </li>
               </ul>
             </li>
             <li>填写显示名称、Base URL、密钥（可显示/隐藏）。</li>
@@ -565,7 +577,7 @@
               <code>speaker_id</code>；可灵仅图片与视频页签；MiniMax 支持文本 / 图片 / 视频 / 音色设计；
               <strong>OpenAI 支持文本 / 图片 / 声音</strong>；<strong>ElevenLabs 支持「声音」与「音乐」两个页签</strong>（语音合成 / 多说话人对话 / 音效生成走「声音」，音乐生成走「音乐」）；
               DeepSeek 仅文本；Kimi（月之暗面）仅文本；xAI（Grok）支持文本 / 图片 / 视频（视频为异步轮询）；Google（Gemini）支持文本 / Nano Banana 图片 / Veo 3.1 视频（异步轮询）；智谱支持 GLM 文本与 CogView 图片；vLLM 支持文本与视频（Wan T2V / I2V）；Ollama / LM Studio 仅文本（多模态理解可在文本节点传图）；
-              魔塔仅文本与图片，文生图为异步任务；ComfyUI 支持图片 / 视频 / 声音，无文本页签；MagicRouter 支持文本 / 图片 / 视频；Meshy / Tripo / Rodin（Hyper3D） / Luma AI / Lux3D 仅 3D 模型页签；World Labs（Marble）仅空间世界页签；自定义提供商的页签由端点类型决定 —— OpenAI 兼容 / Gemini 为文本 + 图片，Anthropic 仅文本，且图片模型必须手动填 id，见
+              魔塔仅文本与图片，文生图为异步任务；ComfyUI 支持图片 / 视频 / 声音，无文本页签；MagicRouter 支持文本 / 图片 / 视频；loopling 仅视频；Meshy / Tripo / Rodin（Hyper3D） / Luma AI / Lux3D 仅 3D 模型页签；World Labs（Marble）仅空间世界页签；自定义提供商的页签由端点类型决定 —— OpenAI 兼容 / Gemini 为文本 + 图片，Anthropic 仅文本，且图片模型必须手动填 id，见
               <a href="guide-newapi.html">NewAPI 接入教程</a>）。
             </li>
             <li>

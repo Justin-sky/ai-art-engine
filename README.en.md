@@ -224,7 +224,7 @@ Of course, what actually grants the wish is the **4-pillar runtime introspection
 
 1. **Install**: Download the installer for your OS from [GitHub Releases](https://github.com/Justin-sky/ai-art-engine/releases) (Windows `.exe` · macOS Intel/Apple Silicon `.dmg` · Linux `.AppImage`). Bundled runtime — zero external dependencies.
 2. **⚡ Zero-Key Instant Demo**: Create a workspace, open **◈ AI Chat** on the left, and click **⚡ Zero-Key Instant Demo** — inspect a 3D exploded Xianxia RPG UI and export a real layered `.psd` + Unity / Godot code with **no API key required**.
-3. **Connect Your Models**: Under **Settings → Models**, add your own API keys (OpenRouter, OpenAI, Google Gemini / Veo 3.1, DeepSeek, xAI Grok, Volcengine Seedream/Seedance, Kling, MiniMax, Qwen, ElevenLabs, Meshy, Tripo, Rodin, World Labs, NewAPI — or local **ComfyUI / Ollama / vLLM / LM Studio**), then tell the AI your wish or install domain pipelines from the **Skill Marketplace**!
+3. **Connect Your Models**: Under **Settings → Models**, add your own API keys (OpenRouter, OpenAI, Google Gemini / Veo 3.1, DeepSeek, xAI Grok, Volcengine Seedream/Seedance, Kling, MiniMax, Qwen, ElevenLabs, Meshy, Tripo, Rodin, World Labs, NewAPI, loopling — or local **ComfyUI / Ollama / vLLM / LM Studio**), then tell the AI your wish or install domain pipelines from the **Skill Marketplace**!
 
 ### 🔌 Connect Claude Code / Codex / Cursor via MCP
 

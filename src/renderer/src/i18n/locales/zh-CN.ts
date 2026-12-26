@@ -743,6 +743,7 @@ export default {
         tela: '获取节点 MCP API Key（Tela Studio → 局域网 MCP 服务）：',
         magicrouter: '获取 MagicRouter API Key（mr- 开头）：',
         newapi: 'NewAPI 面板 → 令牌 → 添加令牌，复制 sk- 开头的那串：',
+        loopling: '获取 loopling API Key（lpl_ 开头）：',
         tripo: '获取 Tripo API Key：',
         hyper3d: '获取 Rodin（Hyper3D）API Key：',
         luma: '获取 Luma AI API Key：',
@@ -935,6 +936,10 @@ export default {
           'MagicRouter 文生图 / 图生编辑，调用 /images/generations（参考图走 image / images 字段）；目录由 /models/live 拉取。',
         video:
           'MagicRouter 视频（happyhorse / wan2.7）：异步 POST /videos/generations 后轮询 GET /videos/generations/{id}；支持 t2v / i2v / r2v / videoedit。'
+      },
+      looplingModalityHint: {
+        video:
+          'loopling 视频：一个 API Key 调用多家视频模型，目录由 GET /v1/models 拉取。支持文生视频、首帧 / 首尾帧和参考素材（以模型为准）；异步 POST /v1/video/generations 后轮询结果，本地图片先传到 /v1/files。'
       },
       typesafeModalityHint: {
         decisions:
