@@ -2,6 +2,17 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。版本号以 [`package.json`](./package.json) 为准；发版时打 `vX.Y.Z` tag，由 GitHub Actions 构建并上传安装包。预发布（如 `4.0.0-alpha.0`）会标为 GitHub prerelease，**不会**作为 `latest` 推给 3.x 稳定版自动更新。
 
+## [9.2.0] — 2026-12-26
+
+现在可以在 AI 对话里创建和试玩游戏，把操作录制或画面标注发给 Agent，再对比原版和候选版，决定是否采纳改动。
+
+- 在本地 Studio 工程中切换到 Craft 模式，点击手柄图标，可创建 2D Canvas 或 3D Three.js 游戏。Agent 在独立的候选版中修改和复测，点击「采纳这版」后才写回工程。详见[游戏开发指南](./docs/GAME_WORKSPACE.md)。
+- 打开已有的 Unity、Godot 4、Cocos Creator 3.x 或 Unreal 工程，可调用[本机安装的对应编辑器](./docs/GAME_NATIVE.md)执行该引擎支持的检查、测试或构建，并把错误日志交给 Agent 排查。
+- 在 Pi 的 Craft 普通模式输入 `/swarm`，可让 Pi 按需分派任务。在协作面板查看各个 Agent 的进度和工具记录，也可以向子 Agent 追问。
+- 无需打开工程即可开始对话。切换会话时分别保留草稿和引用。打开工程后，可在对话旁浏览、筛选和预览文件。选择本机 Claude Code 单 Agent 时，还可用文字描述绘制 SVG 并导出 PNG。
+- 新增 loopling 视频服务。在「设置 → 模型」填入自己的 API Key 后，可按模型能力使用文生视频、首尾帧和参考素材。已生成的视频若下载失败，重新打开工程会尝试补取。感谢 [@samuelxiong630](https://github.com/samuelxiong630) 提交 [#12](https://github.com/Justin-sky/ai-art-engine/pull/12)。
+- 修复通义万相 Wan 2.1 至 2.6 文生视频未按所选比例和分辨率提交尺寸的问题。感谢 [@samuelxiong630](https://github.com/samuelxiong630) 提交 [#11](https://github.com/Justin-sky/ai-art-engine/pull/11)。
+
 ## [9.1.1] — 2026-12-22
 
 AI 对话现在会分阶段展示长任务进展，结束后显示用时、最终答复和文件变更。本版也修复了聊天文件预览和 Meshy 3D 生成。

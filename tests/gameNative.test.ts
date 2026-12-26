@@ -306,9 +306,11 @@ it('exports Godot only with a declared preset and never to its configured destin
 })
 
 it('checks Cocos exit code 36 and the new Web artifact', async () => {
-  projectFile('package.json', '{"creator":{"version":"3.8.5"}}')
-  projectFile('assets/world.scene')
-  const project = await nativeProject({ ...unity(), engine: 'cocos' })
+  // Keep Cocos's assets separate from Unity's Assets on case-insensitive volumes.
+  const path = 'Cocos Game'
+  write(join(root, path, 'package.json'), '{"creator":{"version":"3.8.5"}}')
+  write(join(root, path, 'assets/world.scene'), '')
+  const project = await nativeProject({ workspace: root, path, engine: 'cocos' })
   const job = report('buildWeb', 36)
   expect(nativeCommand(project, 'buildWeb', job.reportDir).at(-1)).toContain(
     'platform=web-desktop;buildPath='
