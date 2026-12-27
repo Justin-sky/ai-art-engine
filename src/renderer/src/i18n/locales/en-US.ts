@@ -758,6 +758,7 @@ export default {
         magicrouter: 'Get MagicRouter API key (starts with mr-):',
         newapi: 'NewAPI panel → Tokens → add a token, then copy the string starting with sk-:',
         loopling: 'Get loopling API key (starts with lpl_):',
+        haryai: 'Get HaryAI API key:',
         tripo: 'Get Tripo API key:',
         hyper3d: 'Get Rodin (Hyper3D) API key:',
         luma: 'Get Luma AI API key:',
@@ -958,6 +959,12 @@ export default {
       looplingModalityHint: {
         video:
           'loopling video: one API key for video models from several makers; the catalog comes from GET /v1/models. Text to video, first / first + last frame and references, depending on the model. Async POST /v1/video/generations, then polling; local images are uploaded to /v1/files first.'
+      },
+      haryaiModalityHint: {
+        image:
+          'HaryAI images (Seedream, Nano Banana, GPT-Image): a third-party gateway; the catalog comes from GET /v1/models. Text to image via /v1/images/generations, reference images via /v1/images/edits.',
+        video:
+          'HaryAI video (Seedance, Kling): a third-party gateway; the catalog comes from GET /v1/models. Text to video, first / first + last frame and references, depending on the model. Async submit in the Ark format, then polling.'
       },
       typesafeModalityHint: {
         decisions:

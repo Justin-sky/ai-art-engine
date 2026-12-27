@@ -363,6 +363,12 @@
                   app.
                 </li>
                 <li>
+                  <strong>HaryAI</strong>: a third-party gateway for images (Seedream, Nano Banana, GPT-Image)
+                  and video (Seedance, Kling; text to video, first / first + last frame, references, depending on
+                  the model); requires an API Key, fixed Base URL <code>https://api.haryai.com/v1</code>, model
+                  catalog from <code>/models</code>.
+                </li>
+                <li>
                   <strong>Meshy</strong>: text-to-3D / image-to-3D (including multi-image to 3D; API Key;
                   default Base URL <code>https://api.meshy.ai</code>).
                 </li>
@@ -579,6 +585,12 @@
                     >https://loopling.ai/developers/keys</a
                   >
                 </li>
+                <li>
+                  HaryAI API Key:
+                  <a href="https://haryai.com/en/dashboard" target="_blank" rel="noopener noreferrer"
+                    >https://haryai.com/en/dashboard</a
+                  >
+                </li>
               </ul>
             </li>
             <li>Enter a display name, Base URL and key (which can be shown or hidden).</li>
@@ -607,7 +619,7 @@
               Ollama / LM Studio are text only, though multimodal understanding can pass images into text nodes;
               ModelScope supports text and image with async text-to-image jobs; ComfyUI supports image / video /
               audio and has no text tab; MagicRouter supports text / image / video; loopling supports video
-              only; Meshy / Tripo / Rodin
+              only; HaryAI supports image / video; Meshy / Tripo / Rodin
               (Hyper3D) / Luma AI / Lux3D only expose a 3D model tab, while World Labs (Marble) only exposes
               a spatial world tab; a custom provider's tabs follow its
               endpoint type &mdash; OpenAI compatible / Gemini give text + image, Anthropic gives text only,

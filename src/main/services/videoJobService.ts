@@ -177,7 +177,7 @@ export function hasPendingExtras(job: Pick<VideoJobRecord, 'extras'>): boolean {
  * 是否值得「补取产物」：只有**上游已经生成好、积分已经花掉、只是文件没下回来**的任务才够格。
  *
  * 判据是记录里存着 `resourceId`（拿到它说明上游 operation 已经 done），而不是去猜 error 文案：
- * - 视频任务只有适配器回写了 resourceId 的（目前仅 loopling）才覆盖，其余没有这个概念；
+ * - 视频任务只有适配器回写了 resourceId 的（目前是 loopling、HaryAI）才覆盖，其余没有这个概念；
  * - 正在跑的 / 用户主动取消的不动；
  * - 重试预算用尽后不再打扰（避免每次打开工程都重下一遍）。
  */
