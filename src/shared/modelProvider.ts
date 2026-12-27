@@ -46,6 +46,8 @@ export const COMFYUI_DEFAULT_BASE_URL = 'http://127.0.0.1:8189'
 export const TELA_DEFAULT_BASE_URL = 'http://127.0.0.1:17890'
 /** MagicRouter（多供应商聚合，OpenAI 兼容；文本 / 图片 / 视频） */
 export const MAGICROUTER_DEFAULT_BASE_URL = 'https://api.magicrouter.ai/v1'
+/** Atlas Cloud（多厂商模型网关，OpenAI 兼容；文本 / 图片 / 视频） */
+export const ATLASCLOUD_DEFAULT_BASE_URL = 'https://api.atlascloud.ai/v1'
 /** loopling（多厂商视频模型，一个 API Key；仅视频） */
 export const LOOPLING_DEFAULT_BASE_URL = 'https://loopling.ai/v1'
 /** Hyper3D Rodin（3D 模型生成） */
@@ -112,6 +114,7 @@ export type ModelProviderKind =
   /** NewAPI 中转网关（自建，OpenAI 兼容；按 /api/pricing 端点元数据区分对话与出图） */
   | 'newapi'
   | 'loopling'
+  | 'atlascloud'
   | 'tripo'
   | 'meshy'
   | 'hyper3d'
@@ -320,6 +323,13 @@ export const MODEL_PROVIDER_KINDS: readonly ModelProviderKindMeta[] = [
     label: 'loopling',
     defaultBaseUrl: LOOPLING_DEFAULT_BASE_URL,
     credentialsUrl: 'https://loopling.ai/developers/keys'
+  },
+  {
+    id: 'atlascloud',
+    label: 'Atlas Cloud',
+    defaultBaseUrl: ATLASCLOUD_DEFAULT_BASE_URL,
+    credentialsUrl:
+      'https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=ai-art-engine'
   },
   {
     id: 'tripo',
