@@ -745,6 +745,7 @@ export default {
         newapi: 'NewAPI 面板 → 令牌 → 添加令牌，复制 sk- 开头的那串：',
         atlascloud: '获取 Atlas Cloud API Key：',
         loopling: '获取 loopling API Key（lpl_ 开头）：',
+        haryai: '获取 HaryAI API Key：',
         tripo: '获取 Tripo API Key：',
         hyper3d: '获取 Rodin（Hyper3D）API Key：',
         luma: '获取 Luma AI API Key：',
@@ -948,6 +949,12 @@ export default {
       looplingModalityHint: {
         video:
           'loopling 视频：一个 API Key 调用多家视频模型，目录由 GET /v1/models 拉取。支持文生视频、首帧 / 首尾帧和参考素材（以模型为准）；异步 POST /v1/video/generations 后轮询结果，本地图片先传到 /v1/files。'
+      },
+      haryaiModalityHint: {
+        image:
+          'HaryAI 图片（Seedream、Nano Banana、GPT-Image）：第三方中转网关，目录由 GET /v1/models 拉取。文生图走 /v1/images/generations，带参考图时走 /v1/images/edits。',
+        video:
+          'HaryAI 视频（Seedance、可灵）：第三方中转网关，目录由 GET /v1/models 拉取。支持文生视频、首帧 / 首尾帧和参考素材（以模型为准）；按方舟格式异步提交后轮询结果。'
       },
       typesafeModalityHint: {
         decisions:

@@ -984,7 +984,7 @@ export async function generateOpenAiCompatibleMusic(
 /**
  * data URL / http(s) URL → Blob，供 /images/edits 的 multipart 表单使用
  */
-async function referenceToBlob(ref: string): Promise<{ blob: Blob; filename: string }> {
+export async function referenceToBlob(ref: string): Promise<{ blob: Blob; filename: string }> {
   const dataUrl = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(ref.trim())
   if (dataUrl) {
     const mime = dataUrl[1] || 'image/png'
@@ -1026,7 +1026,7 @@ function supportsMultipleEditImages(modelId: string): boolean {
   return /gpt-image|chatgpt-image/i.test(modelId)
 }
 
-function parseGeneratedImages(
+export function parseGeneratedImages(
   data: { data?: Array<{ b64_json?: string; url?: string }> },
   modelId: string
 ): GenerateImageResult {

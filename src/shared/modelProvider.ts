@@ -50,6 +50,8 @@ export const MAGICROUTER_DEFAULT_BASE_URL = 'https://api.magicrouter.ai/v1'
 export const ATLASCLOUD_DEFAULT_BASE_URL = 'https://api.atlascloud.ai/v1'
 /** loopling（多厂商视频模型，一个 API Key；仅视频） */
 export const LOOPLING_DEFAULT_BASE_URL = 'https://loopling.ai/v1'
+/** HaryAI（第三方中转网关；图片与视频） */
+export const HARYAI_DEFAULT_BASE_URL = 'https://api.haryai.com/v1'
 /** Hyper3D Rodin（3D 模型生成） */
 export const HYPER3D_DEFAULT_BASE_URL = 'https://api.hyper3d.com/api/v2'
 /** Luma Genie（Dream Machine，3D 模型生成） */
@@ -115,6 +117,7 @@ export type ModelProviderKind =
   | 'newapi'
   | 'loopling'
   | 'atlascloud'
+  | 'haryai'
   | 'tripo'
   | 'meshy'
   | 'hyper3d'
@@ -330,6 +333,12 @@ export const MODEL_PROVIDER_KINDS: readonly ModelProviderKindMeta[] = [
     defaultBaseUrl: ATLASCLOUD_DEFAULT_BASE_URL,
     credentialsUrl:
       'https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=ai-art-engine'
+    },
+    {
+    id: 'haryai',
+    label: 'HaryAI',
+    defaultBaseUrl: HARYAI_DEFAULT_BASE_URL,
+    credentialsUrl: 'https://haryai.com/en/dashboard'
   },
   {
     id: 'tripo',
