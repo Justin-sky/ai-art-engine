@@ -150,7 +150,8 @@ function isImageFailoverEligibleError(err: unknown): boolean {
   if (
     isAppError(err) &&
     (err.code === 'provider.haryai.submit-unclear' ||
-      err.code === 'provider.atlascloud.submit-unclear')
+      err.code === 'provider.atlascloud.submit-unclear' ||
+      err.code === 'provider.martllm.submit-unclear')
   )
     return false
   const msg = err instanceof Error ? err.message : String(err ?? '')

@@ -19,6 +19,7 @@ import { modelScopeAdapter } from '../services/modelProviders/modelscope/adapter
 import { comfyUiAdapter } from '../services/modelProviders/comfyui/adapter'
 import { telaAdapter } from '../services/modelProviders/tela/adapter'
 import { atlasCloudAdapter } from '../services/modelProviders/atlascloud/adapter'
+import { martLlmAdapter } from '../services/modelProviders/martllm/adapter'
 import { looplingAdapter } from '../services/modelProviders/loopling/adapter'
 import { haryAiAdapter } from '../services/modelProviders/haryai/adapter'
 import { magicRouterAdapter } from '../services/modelProviders/magicrouter/adapter'
@@ -86,6 +87,7 @@ export const builtinProviderPlugins = [
   createProviderPlugin(newApiAdapter),
   createProviderPlugin(looplingAdapter),
   createProviderPlugin(atlasCloudAdapter),
+  createProviderPlugin(martLlmAdapter),
   createProviderPlugin(haryAiAdapter),
   createProviderPlugin(tripoAdapter),
   createProviderPlugin(meshyAdapter),

@@ -48,6 +48,8 @@ export const TELA_DEFAULT_BASE_URL = 'http://127.0.0.1:17890'
 export const MAGICROUTER_DEFAULT_BASE_URL = 'https://api.magicrouter.ai/v1'
 /** Atlas Cloud（多厂商模型网关，OpenAI 兼容；文本 / 图片 / 视频） */
 export const ATLASCLOUD_DEFAULT_BASE_URL = 'https://api.atlascloud.ai/v1'
+/** MartLLM（多厂商模型 API，OpenAI 兼容；文本 / 图片 / 视频） */
+export const MARTLLM_DEFAULT_BASE_URL = 'https://api.martllm.com/v1'
 /** loopling（多厂商视频模型，一个 API Key；仅视频） */
 export const LOOPLING_DEFAULT_BASE_URL = 'https://loopling.ai/v1'
 /** HaryAI（第三方中转网关；图片与视频） */
@@ -117,6 +119,7 @@ export type ModelProviderKind =
   | 'newapi'
   | 'loopling'
   | 'atlascloud'
+  | 'martllm'
   | 'haryai'
   | 'tripo'
   | 'meshy'
@@ -333,6 +336,12 @@ export const MODEL_PROVIDER_KINDS: readonly ModelProviderKindMeta[] = [
     defaultBaseUrl: ATLASCLOUD_DEFAULT_BASE_URL,
     credentialsUrl:
       'https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=ai-art-engine'
+  },
+  {
+    id: 'martllm',
+    label: 'MartLLM',
+    defaultBaseUrl: MARTLLM_DEFAULT_BASE_URL,
+    credentialsUrl: 'https://martllm.com/signup?ref=agent:ai-art-engine&next=/dashboard/keys'
   },
   {
     id: 'haryai',

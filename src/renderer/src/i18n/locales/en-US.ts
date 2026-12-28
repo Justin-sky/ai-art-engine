@@ -758,6 +758,7 @@ export default {
         magicrouter: 'Get MagicRouter API key (starts with mr-):',
         newapi: 'NewAPI panel → Tokens → add a token, then copy the string starting with sk-:',
         atlascloud: 'Get Atlas Cloud API key:',
+        martllm: 'Get MartLLM API key (starts with mart_):',
         loopling: 'Get loopling API key (starts with lpl_):',
         haryai: 'Get HaryAI API key:',
         tripo: 'Get Tripo API key:',
@@ -963,6 +964,13 @@ export default {
           'Atlas Cloud text-to-image / image editing: async POST /api/v1/model/generateImage, then poll the prediction; reference images go to the images field of edit models. The catalog comes from the public /api/v1/models.',
         video:
           'Atlas Cloud video (text-to-video / image-to-video): async POST /api/v1/model/generateVideo, poll GET /api/v1/model/prediction/{id}. Parameter names differ per model; only the options you set are sent.'
+      },
+      martllmModalityHint: {
+        text: 'MartLLM (OpenAI-compatible): /v1/chat/completions; catalog from GET /v1/models.',
+        image:
+          'MartLLM pictures: POST /v1/images/generations; reference pictures go in input_images (links or local images). The picture comes back in the answer.',
+        video:
+          'MartLLM video: async POST /v1/video/generations, then polling. A length, shape or resolution the model does not make is moved to its nearest one; a failed job costs nothing.'
       },
       looplingModalityHint: {
         video:
