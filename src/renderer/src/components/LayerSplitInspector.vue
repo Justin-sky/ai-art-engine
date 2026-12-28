@@ -174,7 +174,7 @@ const isZhLocale = computed(() =>
 )
 
 function isSeedreamSplitOption(opt: GenerateModelOption): boolean {
-  return isNativeLayerDecompositionModel(opt.model, opt.label)
+  return isNativeLayerDecompositionModel(opt.model, opt.label, opt.providerKind)
 }
 
 const node = computed(() => {

@@ -962,6 +962,8 @@ export default {
           'MartLLM 视频：异步 POST /v1/video/generations 后轮询；模型不支持的时长、画幅或分辨率会改为最接近的一档；失败的任务不计费。'
       },
       looplingModalityHint: {
+        image:
+          'loopling 图片：与视频共用一个 API Key，目录由 GET /v1/models 拉取。文生图走 POST /v1/images/generations，参考图走 POST /v1/images/edits；尺寸、比例和参考图数量以模型为准。',
         video:
           'loopling 视频：一个 API Key 调用多家视频模型，目录由 GET /v1/models 拉取。支持文生视频、首帧 / 首尾帧和参考素材（以模型为准）；异步 POST /v1/video/generations 后轮询结果，本地图片先传到 /v1/files。'
       },

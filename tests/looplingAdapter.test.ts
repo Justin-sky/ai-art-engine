@@ -5,17 +5,20 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerateVideoInput, ModelProviderInstance } from '../src/shared/modelProvider'
 import { createEmptyModalityMap } from '../src/shared/modelProvider'
+import { parseImageGenerateCapabilities } from '../src/shared/graph/imageGenerateParams'
+
+type ClientConfig = { baseURL?: string; timeout?: number; headers?: Record<string, string> }
 
 const getMock = vi.fn()
 const postMock = vi.fn()
-const createMock = vi.fn((_config?: { headers?: Record<string, string> }) => ({
+const createMock = vi.fn((_config?: ClientConfig) => ({
   get: getMock,
   post: postMock
 }))
 
 vi.mock('axios', () => ({
   default: {
-    create: (config?: { headers?: Record<string, string> }) => createMock(config),
+    create: (config?: ClientConfig) => createMock(config),
     isAxiosError: (err: unknown) =>
       Boolean(err && typeof err === 'object' && (err as { isAxiosError?: boolean }).isAxiosError)
   }
@@ -23,9 +26,13 @@ vi.mock('axios', () => ({
 
 import { modelProviderFacade } from '../src/main/services/modelProviders/facade'
 import { looplingAdapter } from '../src/main/services/modelProviders/loopling/adapter'
+import * as registry from '../src/main/services/modelProviders/registry'
+import { settingsService } from '../src/main/services/settingsService'
 
 const TASK_ID = 'vgen_0b7c6f1e-2d4a-4e8b-9c3f-5a1d7e2b8c40'
 const FILE_ID = 'file_5b0e2c9d7a4f41e8b3c6d1a9f2e7b480'
+const IMAGE_ID = 'img_3f1c9a52-7b0e-4d6a-8e21-c94d5a7f0b36'
+const IMAGE_URL = 'https://media.example.com/boat.png?signature=1'
 const PNG_DATA_URL = 'data:image/png;base64,aGVsbG8='
 
 function provider(overrides?: Partial<ModelProviderInstance>): ModelProviderInstance {
@@ -63,6 +70,13 @@ function refusal(status: number, type: string, code: string, message: string) {
 
 const lostConnection = { isAxiosError: true, code: 'ECONNRESET', message: 'socket hang up' }
 const gatewayPage = httpError(502, '<html><body>Bad Gateway</body></html>')
+const notReady = refusal(
+  504,
+  'provider_error',
+  'generation_not_ready',
+  `The picture is still being made: ${IMAGE_ID}. Send the same request again within 15 minutes to get it.`
+)
+const withKey = { headers: { 'Idempotency-Key': expect.stringMatching(/^[0-9a-f-]{36}$/) } }
 
 /** 提交并跑完重试间隔 */
 async function submit(input: Partial<GenerateVideoInput> & { prompt: string }) {
@@ -74,9 +88,19 @@ async function submit(input: Partial<GenerateVideoInput> & { prompt: string }) {
   return result
 }
 
-function submittedKeys(): string[] {
+/** 生成图片并跑完重试间隔 */
+async function generateImage(prompt: string) {
+  const result = looplingAdapter
+    .generateImage(provider(), 'seedream-5.0-flash', { prompt })
+    .then(({ images }) => ({ images, error: '' }))
+    .catch((err: Error) => ({ images: undefined, error: err.message }))
+  await vi.runAllTimersAsync()
+  return result
+}
+
+function submittedKeys(path = '/video/generations'): string[] {
   return postMock.mock.calls
-    .filter(([path]) => path === '/video/generations')
+    .filter(([called]) => called === path)
     .map(([, , config]) => config.headers['Idempotency-Key'])
 }
 
@@ -90,6 +114,7 @@ describe('looplingAdapter', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
   it('lists only the video models and resolutions on sale', async () => {
@@ -157,6 +182,46 @@ describe('looplingAdapter', () => {
     expect(await looplingAdapter.fetchCatalog(provider(), 'text')).toEqual([])
   })
 
+  it('lists the image models with the sizes, ratios and references each one takes', async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        object: 'list',
+        data: [
+          {
+            id: 'seedream-5.0-flash',
+            type: 'image',
+            label: 'Seedream 5.0 Flash',
+            available: true,
+            constraints: {
+              sizes: ['1.5K', '2K'],
+              aspect_ratios: ['1:1', '16:9'],
+              max_reference_images: 10
+            }
+          },
+          { id: 'paused', type: 'image', available: false },
+          { id: 'happywan', type: 'video', available: true }
+        ]
+      }
+    })
+
+    const models = await looplingAdapter.fetchCatalog(provider(), 'image')
+
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({
+      id: 'seedream-5.0-flash',
+      name: 'Seedream 5.0 Flash',
+      modality: 'image'
+    })
+    expect(parseImageGenerateCapabilities(models[0]!.capabilities!.supported_parameters)).toEqual({
+      aspectRatios: ['1:1', '16:9'],
+      resolutions: ['1.5K', '2K'],
+      qualities: [],
+      outputFormats: [],
+      counts: [1, 2, 4],
+      maxInputReferences: 10
+    })
+  })
+
   it('checks the key against the account, because the model list is public', async () => {
     getMock.mockRejectedValueOnce(
       refusal(401, 'authentication_error', 'invalid_api_key', 'The API key is invalid.')
@@ -171,7 +236,148 @@ describe('looplingAdapter', () => {
     await expect(
       looplingAdapter.submitVideo(other, 'happywan', { prompt: 'a paper boat' })
     ).rejects.toThrow('https://loopling.ai/v1')
+    await expect(
+      looplingAdapter.generateImage(other, 'seedream-5.0-flash', { prompt: 'a paper boat' })
+    ).rejects.toThrow('https://loopling.ai/v1')
     expect(createMock).not.toHaveBeenCalled()
+  })
+
+  it('generates an image from text', async () => {
+    postMock.mockResolvedValueOnce({ data: { data: [{ id: IMAGE_ID, url: IMAGE_URL }] } })
+
+    const result = await looplingAdapter.generateImage(provider(), 'seedream-5.0-flash', {
+      prompt: 'a paper boat',
+      resolution: '1.5K',
+      aspectRatio: '16:9',
+      quality: 'medium',
+      n: 1,
+      seed: 7
+    })
+
+    expect(result).toEqual({ images: [IMAGE_URL], model: 'seedream-5.0-flash' })
+    expect(postMock.mock.calls).toEqual([
+      [
+        '/images/generations',
+        {
+          model: 'seedream-5.0-flash',
+          prompt: 'a paper boat',
+          response_format: 'url',
+          size: '1.5K',
+          aspect_ratio: '16:9',
+          n: 1
+        },
+        withKey
+      ]
+    ])
+    // 图片最长要等 200 秒才有答复
+    expect(createMock.mock.calls[0]![0]!.timeout).toBeGreaterThan(200_000)
+  })
+
+  it('sends every reference image in order', async () => {
+    postMock.mockResolvedValueOnce({ data: { data: [{ id: IMAGE_ID, url: IMAGE_URL }] } })
+
+    await looplingAdapter.generateImage(provider(), 'nano-banana-3', {
+      prompt: 'the boat of @1 on the lake of @2',
+      inputReferences: [PNG_DATA_URL, 'https://example.com/lake.png']
+    })
+
+    expect(postMock.mock.calls).toEqual([
+      [
+        '/images/edits',
+        {
+          model: 'nano-banana-3',
+          prompt: 'the boat of 图1 on the lake of 图2',
+          response_format: 'url',
+          image: [PNG_DATA_URL, 'https://example.com/lake.png']
+        },
+        withKey
+      ]
+    ])
+  })
+
+  it.each([
+    ['a lost connection', () => Promise.reject(lostConnection)],
+    ['200 seconds without an image', () => Promise.reject(notReady)],
+    ['an answer without an image', async () => ({ data: { id: IMAGE_ID, status: 'queued' } })]
+  ])('asks for the same image under the same key after %s', async (_name, unclear) => {
+    postMock
+      .mockImplementationOnce(unclear)
+      .mockResolvedValueOnce({ data: { data: [{ id: IMAGE_ID, url: IMAGE_URL }] } })
+
+    expect((await generateImage('a paper boat')).images).toEqual([IMAGE_URL])
+    const [first, second] = postMock.mock.calls
+    expect(second).toEqual(first)
+    expect(first![2]).toEqual(withKey)
+  })
+
+  it('takes a failed image as final, also after an unclear try, and starts over with a new key', async () => {
+    postMock
+      .mockRejectedValueOnce(lostConnection)
+      .mockRejectedValue(refusal(503, 'provider_error', 'provider_failed', 'The model is busy.'))
+    const { error } = await generateImage('a paper boat')
+    expect(error).toContain('The model is busy.')
+    expect(error).not.toContain('developers/usage')
+    await generateImage('a paper boat')
+
+    const [lost, failed, next] = submittedKeys('/images/generations')
+    expect(failed).toBe(lost)
+    expect(next).not.toBe(lost)
+    expect(postMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('never orders an unclear image again at another provider', async () => {
+    const image = {
+      ...createEmptyModalityMap(),
+      image: { selectedModelIds: ['seedream-5.0-flash'], defaultModelId: 'seedream-5.0-flash' }
+    }
+    vi.spyOn(settingsService, 'get').mockReturnValue({
+      models: {
+        providers: ['loopling-1', 'loopling-2'].map((id) => provider({ id, modalities: image }))
+      }
+    } as ReturnType<typeof settingsService.get>)
+    vi.spyOn(registry, 'getProviderAdapter').mockReturnValue(looplingAdapter)
+    postMock.mockRejectedValue(lostConnection)
+
+    const outcome = expect(
+      modelProviderFacade.generateImage({ prompt: 'a paper boat', model: 'seedream-5.0-flash' })
+    ).rejects.toMatchObject({
+      code: 'provider.loopling.submit-unclear',
+      message: expect.stringContaining('socket hang up')
+    })
+    await vi.runAllTimersAsync()
+    await outcome
+
+    expect(postMock).toHaveBeenCalledTimes(3)
+    expect(new Set(submittedKeys('/images/generations')).size).toBe(1)
+  })
+
+  it('leaves layer separation to a provider that offers it', async () => {
+    const image = (model: string) => ({
+      ...createEmptyModalityMap(),
+      image: { selectedModelIds: [model], defaultModelId: model }
+    })
+    const ark = provider({
+      id: 'ark-1',
+      providerKind: 'volcengine-ark',
+      modalities: image('doubao-seedream-5-0-pro')
+    })
+    vi.spyOn(settingsService, 'get').mockReturnValue({
+      models: { providers: [provider({ modalities: image('seedream-5.0-pro') }), ark] }
+    } as ReturnType<typeof settingsService.get>)
+    const generateImage = vi.fn(async () => ({ images: [IMAGE_URL], model: '' }))
+    vi.spyOn(registry, 'getProviderAdapter').mockReturnValue({ ...looplingAdapter, generateImage })
+    const split = (providerInstanceId?: string) =>
+      modelProviderFacade.generateImage({
+        prompt: '',
+        layerDecomposition: true,
+        providerInstanceId
+      })
+
+    await split()
+    await expect(split('loopling-1')).rejects.toThrow('Seedream Pro')
+
+    expect(generateImage).toHaveBeenCalledOnce()
+    expect(generateImage).toHaveBeenCalledWith(ark, 'doubao-seedream-5-0-pro', expect.anything())
   })
 
   it('submits text to video', async () => {
@@ -253,12 +459,16 @@ describe('looplingAdapter', () => {
   })
 
   it.each([
-    ['a lost connection', lostConnection],
-    ['a gateway page', gatewayPage],
-    ['a 500', refusal(500, 'server_error', 'internal_error', 'Something went wrong.')],
-    ['a 409', refusal(409, 'invalid_request_error', 'idempotency_conflict', 'Retry in a moment.')]
-  ])('repeats the same request under the same key after %s', async (_name, failure) => {
-    postMock.mockRejectedValueOnce(failure).mockResolvedValueOnce(accepted)
+    ['a lost connection', () => Promise.reject(lostConnection)],
+    ['a gateway page', () => Promise.reject(gatewayPage)],
+    ['a 500', () => Promise.reject(refusal(500, 'server_error', 'internal_error', 'Oops.'))],
+    [
+      'a 409',
+      () => Promise.reject(refusal(409, 'invalid_request_error', 'idempotency_conflict', 'Retry.'))
+    ],
+    ['an answer without an id', async () => ({ data: '<html>Welcome</html>' })]
+  ])('repeats the same request under the same key after %s', async (_name, unclear) => {
+    postMock.mockImplementationOnce(unclear).mockResolvedValueOnce(accepted)
 
     const { job } = await submit({ prompt: 'a paper boat' })
 
@@ -298,10 +508,15 @@ describe('looplingAdapter', () => {
     expect(new Set(submittedKeys()).size).toBe(2)
   })
 
-  it('does not call a refusal final once an earlier try was unclear', async () => {
-    postMock
-      .mockRejectedValueOnce(lostConnection)
-      .mockRejectedValueOnce(refusal(429, 'rate_limit_error', 'rate_limit_exceeded', 'Slow down.'))
+  it('takes a rate limit as final, but not once an earlier try was unclear', async () => {
+    postMock.mockRejectedValue(
+      refusal(429, 'rate_limit_error', 'rate_limit_exceeded', 'Slow down.')
+    )
+    const { error: refused } = await submit({ prompt: 'a paper boat' })
+    expect(refused).toContain('Slow down.')
+    expect(refused).not.toContain('developers/usage')
+
+    postMock.mockRejectedValueOnce(lostConnection)
     const { error } = await submit({ prompt: 'a paper boat' })
     expect(error).toContain('developers/usage')
     expect(error).toContain('Slow down.')

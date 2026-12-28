@@ -50,7 +50,7 @@ export const MAGICROUTER_DEFAULT_BASE_URL = 'https://api.magicrouter.ai/v1'
 export const ATLASCLOUD_DEFAULT_BASE_URL = 'https://api.atlascloud.ai/v1'
 /** MartLLM（多厂商模型 API，OpenAI 兼容；文本 / 图片 / 视频） */
 export const MARTLLM_DEFAULT_BASE_URL = 'https://api.martllm.com/v1'
-/** loopling（多厂商视频模型，一个 API Key；仅视频） */
+/** loopling（多厂商图片 / 视频模型，一个 API Key） */
 export const LOOPLING_DEFAULT_BASE_URL = 'https://loopling.ai/v1'
 /** HaryAI（第三方中转网关；图片与视频） */
 export const HARYAI_DEFAULT_BASE_URL = 'https://api.haryai.com/v1'
