@@ -757,6 +757,7 @@ export default {
         tela: 'Get the node MCP API key (Tela Studio → LAN MCP service):',
         magicrouter: 'Get MagicRouter API key (starts with mr-):',
         newapi: 'NewAPI panel → Tokens → add a token, then copy the string starting with sk-:',
+        atlascloud: 'Get Atlas Cloud API key:',
         loopling: 'Get loopling API key (starts with lpl_):',
         tripo: 'Get Tripo API key:',
         hyper3d: 'Get Rodin (Hyper3D) API key:',
@@ -954,6 +955,13 @@ export default {
           'MagicRouter text-to-image / image editing via /images/generations (reference images use the image / images fields); the catalog is fetched from /models/live.',
         video:
           'MagicRouter video (happyhorse / wan2.7): async POST /videos/generations, poll GET /videos/generations/{id}; supports t2v / i2v / r2v / videoedit.'
+      },
+      atlascloudModalityHint: {
+        text: 'Atlas Cloud multi-vendor gateway (OpenAI-compatible): /v1/chat/completions, catalog from GET /v1/models (needs the key).',
+        image:
+          'Atlas Cloud text-to-image / image editing: async POST /api/v1/model/generateImage, then poll the prediction; reference images go to the images field of edit models. The catalog comes from the public /api/v1/models.',
+        video:
+          'Atlas Cloud video (text-to-video / image-to-video): async POST /api/v1/model/generateVideo, poll GET /api/v1/model/prediction/{id}. Parameter names differ per model; only the options you set are sent.'
       },
       looplingModalityHint: {
         video:

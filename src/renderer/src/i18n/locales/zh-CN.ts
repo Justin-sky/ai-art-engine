@@ -743,6 +743,7 @@ export default {
         tela: '获取节点 MCP API Key（Tela Studio → 局域网 MCP 服务）：',
         magicrouter: '获取 MagicRouter API Key（mr- 开头）：',
         newapi: 'NewAPI 面板 → 令牌 → 添加令牌，复制 sk- 开头的那串：',
+        atlascloud: '获取 Atlas Cloud API Key：',
         loopling: '获取 loopling API Key（lpl_ 开头）：',
         tripo: '获取 Tripo API Key：',
         hyper3d: '获取 Rodin（Hyper3D）API Key：',
@@ -936,6 +937,13 @@ export default {
           'MagicRouter 文生图 / 图生编辑，调用 /images/generations（参考图走 image / images 字段）；目录由 /models/live 拉取。',
         video:
           'MagicRouter 视频（happyhorse / wan2.7）：异步 POST /videos/generations 后轮询 GET /videos/generations/{id}；支持 t2v / i2v / r2v / videoedit。'
+      },
+      atlascloudModalityHint: {
+        text: 'Atlas Cloud 多厂商模型网关（OpenAI 兼容），对应 /v1/chat/completions；目录由 GET /v1/models 拉取（需要 Key）。',
+        image:
+          'Atlas Cloud 文生图 / 图片编辑：异步 POST /api/v1/model/generateImage 后轮询 prediction；参考图走编辑类模型的 images 字段；目录由公开的 /api/v1/models 拉取。',
+        video:
+          'Atlas Cloud 视频（文生视频 / 图生视频）：异步 POST /api/v1/model/generateVideo 后轮询 GET /api/v1/model/prediction/{id}；各模型参数名不同，只发送你设置过的选项。'
       },
       looplingModalityHint: {
         video:
