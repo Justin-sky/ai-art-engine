@@ -12,21 +12,16 @@ import {
 } from 'vue'
 import type { AssetInfo } from '@shared/domain'
 import { useComposerDrafts, vComposerDraft } from '../features/chat/composerDrafts'
+import { isClaudeDrawing, validAgentPlan, type AgentPlan } from '@shared/agents'
+import { agentRunOptions, needsPi, swarmCommand } from '../features/chat/agents'
 import {
-  isClaudeDrawing,
-  isDirectImageRequest,
-  validAgentPlan,
-  type AgentCatalog,
-  type AgentPlan
-} from '@shared/agents'
-import {
-  agentDashboard,
-  agentNames,
-  agentRunOptions,
-  needsPi,
-  swarmCommand
-} from '../features/chat/agents'
-import { teamActivity } from '../features/chat/teamActivity'
+  canStartWorkflow,
+  editWorkflowNode,
+  reopenWorkflow,
+  stopWorkflow,
+  type AgentWorkflow,
+  type WorkflowPatch
+} from '@shared/agentWorkflow'
 import type {
   ApprovalRequestView,
   AskUserQuestion,
@@ -153,24 +148,20 @@ import ChatAssetPicker from './ChatAssetPicker.vue'
 import ChatCopyIcon from './ChatCopyIcon.vue'
 import TrashIcon from './icons/TrashIcon.vue'
 import ChatModelPicker from './ChatModelPicker.vue'
-import ChatAgentDialog from './ChatAgentDialog.vue'
+import ChatWorkflowCard from './ChatWorkflowCard.vue'
+import LocalAgentHub from './LocalAgentHub.vue'
+import WorkflowTemplates from './WorkflowTemplates.vue'
+import { localAgentLabels } from '../i18n/locales/localAgents'
+import { workflowCommand, workflowStartCommand } from '../features/chat/workflowCommand'
+import { workflowLabels } from '../i18n/locales/chatWorkflowPane'
 import ChatAgentBoard from './ChatAgentBoard.vue'
 import ChatGoalBar from './ChatGoalBar.vue'
 import ChatRsiDialog from './ChatRsiDialog.vue'
 import ChatRunStatus from './ChatRunStatus.vue'
 import ChatRunStage from './ChatRunStage.vue'
-import {
-  completeWishShrineSession,
-  reconcileWishShrineRunningSessions,
-  setWishShrineFocusedSession,
-  startWishShrineSession
-} from '../features/graph/model/wishShrineBridge'
+import { createChatCanvasEffects } from '../features/chat/canvasEffects'
+import { setWishShrineFocusedSession } from '../features/graph/model/wishShrineBridge'
 import SaveAssetDialog from './SaveAssetDialog.vue'
-import {
-  notifyWeatherTaskComplete,
-  notifyWeatherTaskPulse,
-  notifyWeatherTaskStart
-} from '../graph/vfx/canvasWeatherEngine'
 
 const CHAT_MODE_KEY = 'studio.chat.mode'
 const CHAT_SANDBOX_RESTRICTED_KEY = 'studio.chat.sandboxRestricted'
@@ -247,8 +238,8 @@ const {
   activeProject: activeChatProject,
   projectTree: chatProjectTree,
   workspaceSessions,
-  allWorkspaceSessions,
   setWorkspaceScope,
+  loadWorkspaceHistory,
   load: loadHistory,
   persist: persistHistory,
   createWorkspaceSession,
@@ -365,100 +356,21 @@ const todoDoneCount = computed(
 
 /** 当前会话的自主目标状态（由 dsh goal 工具或 /goal 指令实时推送） */
 const sessionGoal = ref<HarnessGoalView | null>(null)
-const agents = computed(() => activeSession.value?.agents)
-const agentDialog = ref(false)
-const configureTeam = ref(false)
-function openTeamDialog(): void {
-  configureTeam.value = true
-  agentDialog.value = true
-}
-const pendingTeam = ref<AgentPlan>()
-const remoteServer = ref<AgentCatalog['remote']>()
-const dashboard = computed(() => agentDashboard(remoteServer.value, agents.value?.remote?.serverId))
-const agentHint = computed(() =>
-  t(
-    agents.value?.remote
-      ? 'studio.chat.agents.remoteHint'
-      : agents.value?.mode === 'multi-rsi'
-        ? 'studio.chat.agents.rsiHint'
-        : 'studio.chat.agents.taskHint'
-  )
-)
-const agentLabel = computed(
-  () => agents.value?.members.map((member) => agentNames[member.id]).join(' · ') || 'Pi'
-)
-const execution = computed(() =>
-  agents.value
-    ? agents.value.mode === 'multi-rsi'
-      ? 'rsi'
-      : 'normal'
-    : executionMode(activeSession.value)
-)
+const execution = computed(() => executionMode(activeSession.value))
 const rsiPage = ref<RsiPage | null>(null)
 watch([activeId, activeChatScope], () => {
-  agentDialog.value = false
   composing.value = false
   mentionOpen.value = false
   skillsOpen.value = false
   closeSlashMenu()
   closeRsi()
 })
-watch(agentDialog, (open) => {
-  if (!open) configureTeam.value = false
-})
-watch(
-  () => agents.value?.remote?.serverId,
-  async (id) => {
-    if (!id || remoteServer.value?.serverId === id) return
-    const result = await window.studio.agentCatalog().catch(() => null)
-    if (agents.value?.remote?.serverId === id && result?.remote?.serverId === id)
-      remoteServer.value = result.remote
-  },
-  { immediate: true }
-)
-
 function closeRsi(): void {
   rsiPage.value = null
-  pendingTeam.value = undefined
-}
-
-function saveAgents(plan?: AgentPlan, config?: RsiConfig): void {
-  if (running.value || mode.value !== 'craft' || !activeId.value) return
-  agentDialog.value = false
-  if (plan?.mode === 'multi-rsi' && !config) {
-    pendingTeam.value = plan
-    rsiPage.value = 'settings'
-    return
-  }
-  if (sessionGoal.value?.persistent && sessionGoal.value.phase === 'active')
-    void onControlGoal('pause')
-  const rt = getSessionRuntime(activeId.value)
-  rt.swarm = false
-  rt.subagents = []
-  rt.agents = false
-  updateSessionById(activeId.value, (session) => {
-    if (plan) session.agents = plan
-    else delete session.agents
-    if (config) session.agentRsi = config
-    else delete session.agentRsi
-  })
-  closeRsi()
-  closeSlashMenu()
-  mentionOpen.value = false
-  skillsOpen.value = false
-  modeOpen.value = false
-  modelOpen.value = false
-  if (plan) automationsViewOpen.value = false
-}
-
-function saveRsi(config: RsiConfig): void {
-  const team = pendingTeam.value ?? agents.value
-  if (team?.mode === 'multi-rsi') saveAgents(team, config)
-  else setExecution('rsi', config)
 }
 
 function setExecution(choice: ExecutionMode, config?: RsiConfig): void {
-  if (agents.value || running.value || mode.value !== 'craft' || !activeId.value) return
+  if (running.value || mode.value !== 'craft' || !activeId.value) return
   if (choice === 'rsi' && !config) {
     rsiPage.value = 'settings'
     return
@@ -856,12 +768,9 @@ async function onAnalyzeChatProject(
   const group = chatProjectTree.value.find((g) => g.scope === targetScope.trim())
   const activeInGroup = group?.sessions.find((s) => s.id === group.activeSessionId)
   const emptySession =
-    activeInGroup &&
-    !activeInGroup.agents &&
-    activeInGroup.messages.length === 0 &&
-    !isSessionBusy(activeInGroup.id)
+    activeInGroup && activeInGroup.messages.length === 0 && !isSessionBusy(activeInGroup.id)
       ? activeInGroup
-      : group?.sessions.find((s) => !s.agents && s.messages.length === 0 && !isSessionBusy(s.id))
+      : group?.sessions.find((s) => s.messages.length === 0 && !isSessionBusy(s.id))
   if (emptySession) {
     activateProjectSession(targetScope, emptySession.id)
   } else {
@@ -974,10 +883,15 @@ function isLocalSlashCommand(text: string): 'clear' | 'model' | 'skills' | null 
 
 /** 对话面板支持的斜杠指令（输入 `/` 时弹出） */
 type SlashCommandDef = {
-  id: 'clear' | 'model' | 'skills' | 'swam'
+  id: 'clear' | 'model' | 'skills' | 'swarm' | 'workflow'
   name: string
   /** i18n 描述键（相对 studio.chat） */
-  descKey: 'slashClearDesc' | 'slashModelDesc' | 'slashSkillsDesc' | 'slashSwamDesc'
+  descKey:
+    | 'slashClearDesc'
+    | 'slashModelDesc'
+    | 'slashSkillsDesc'
+    | 'slashSwarmDesc'
+    | 'slashAgentWorkflowDesc'
 }
 
 type SlashSkillItem = {
@@ -995,7 +909,8 @@ const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   { id: 'clear', name: '/clear', descKey: 'slashClearDesc' },
   { id: 'model', name: '/model', descKey: 'slashModelDesc' },
   { id: 'skills', name: '/skills', descKey: 'slashSkillsDesc' },
-  { id: 'swam', name: '/swam', descKey: 'slashSwamDesc' }
+  { id: 'workflow', name: '/workflow', descKey: 'slashAgentWorkflowDesc' },
+  { id: 'swarm', name: '/swarm', descKey: 'slashSwarmDesc' }
 ]
 
 const slashOpen = ref(false)
@@ -1007,7 +922,7 @@ const slashItems = computed<SlashMenuItem[]>(() => {
   const builtins = !q
     ? [...SLASH_COMMANDS]
     : SLASH_COMMANDS.filter(
-        (c) => c.name.toLowerCase().includes(q) || (c.id === 'swam' && 'swarm'.startsWith(q))
+        (c) => c.name.toLowerCase().includes(q) || (c.id === 'swarm' && q === 'swam')
       )
   const skillItems: SlashSkillItem[] = sessionSkills.value
     .filter((s) => s.userInvocable !== false)
@@ -1043,7 +958,7 @@ function matchSlashInput(before: string): { filter: string } | null {
 }
 
 function updateSlashMenuFromCursor(): void {
-  if (agents.value || composing.value || mentionOpen.value) {
+  if (composing.value || mentionOpen.value) {
     closeSlashMenu()
     return
   }
@@ -1088,7 +1003,11 @@ async function applySlashCommand(cmd: SlashMenuItem): Promise<void> {
     replaceSlashToken(`/${cmd.skillName} `)
     return
   }
-  if (cmd.id === 'swam') {
+  if (cmd.id === 'workflow') {
+    replaceSlashToken('/workflow ')
+    return
+  }
+  if (cmd.id === 'swarm') {
     if (setSwarm(true)) replaceSlashToken('')
     return
   }
@@ -1247,7 +1166,7 @@ function onComposerInput(): void {
   if (referenced.value.some((r) => !text.includes(`@${r.path}`))) {
     composer.value.references = referenced.value.filter((r) => text.includes(`@${r.path}`))
   }
-  if (composing.value || agents.value) return
+  if (composing.value) return
   const before = textBeforeCursor()
   // `/` 指令菜单优先于 @（互斥）
   if (matchSlashInput(before)) {
@@ -1480,7 +1399,7 @@ function createMentionNode(path: string): HTMLElement {
 function chatReferencePath(path: string, sessionId: string): string {
   return toChatReferencePath(path, {
     fileRoot: project.rootPath,
-    sessionRoot: getSessionWorkspace(sessionId) || workspace.value
+    sessionRoot: getSessionWorkspace(sessionId)
   })
 }
 
@@ -1608,7 +1527,6 @@ function insertPlainText(text: string): void {
  * 以内联引用节点插入光标处，并维护 referenced 列表；dsh 会直接解析文本中的内联引用。
  */
 function onMentionConfirm(paths: string[]): void {
-  if (agents.value) return
   mentionOpen.value = false
   const el = inputRef.value
   if (!el) return
@@ -1692,12 +1610,6 @@ async function onComposerPaste(event: ClipboardEvent): Promise<void> {
   if (composing.value) return
   const clipboard = event.clipboardData
   if (!clipboard) return
-  if (agents.value) {
-    event.preventDefault()
-    if (clipboard.files.length) pushStatus(t('studio.chat.agents.textOnly'), 'warn')
-    else insertPlainText(clipboard.getData('text/plain'))
-    return
-  }
   const images: File[] = []
   for (let i = 0; i < clipboard.items.length; i++) {
     const item = clipboard.items[i]
@@ -1730,7 +1642,6 @@ function isCurrentStudioAssetDrag(event: DragEvent): boolean {
 }
 
 function canAcceptCurrentChatDrop(event: DragEvent): boolean {
-  if (agents.value) return false
   return canAcceptChatDropTransfer({
     transfer: event.dataTransfer,
     draggingAsset: workspaceStore.draggingAsset,
@@ -1790,11 +1701,6 @@ function onChatDragLeave(event: DragEvent): void {
  */
 async function onChatDrop(event: DragEvent): Promise<void> {
   assetDragOver.value = false
-  if (agents.value) {
-    event.preventDefault()
-    pushStatus(t('studio.chat.agents.textOnly'), 'warn')
-    return
-  }
   if (composing.value) return
 
   // 1) 优先处理应用内资产窗口拖拽（Chromium 拖动缩略图卡片时可能同时附带 Files 类型）
@@ -2027,12 +1933,7 @@ const savedMode = localStorage.getItem(CHAT_MODE_KEY) as ChatMode | null
 const preferredMode = ref<ChatMode>(
   savedMode && CHAT_MODES.includes(savedMode) ? savedMode : 'craft'
 )
-const mode = computed<ChatMode>({
-  get: () => (agents.value ? 'craft' : preferredMode.value),
-  set: (value) => {
-    preferredMode.value = value
-  }
-})
+const mode = preferredMode
 watch(preferredMode, (value) => {
   localStorage.setItem(CHAT_MODE_KEY, value)
 })
@@ -2090,6 +1991,12 @@ function readSandboxRestricted(scope = effectiveSandboxProjectScope.value): bool
     /* ignore */
   }
   return true
+}
+
+/** An empty scope is the standalone conversation. Missing sessions cannot grant access. */
+function sessionSandboxRestricted(sessionId: string): boolean {
+  const scope = getSessionScope(sessionId)
+  return scope === null || readSandboxRestricted(scope || 'global')
 }
 
 function persistProjectSandboxRestricted(scope: string, restricted: boolean): void {
@@ -2332,10 +2239,6 @@ function onModeOutside(e: MouseEvent | KeyboardEvent): void {
     projectCtxMenu.value = null
   }
 }
-const claudeDrawing = computed(() => isClaudeDrawing(agents.value, draft.value))
-const needsImageTools = computed(
-  () => !!agents.value && !claudeDrawing.value && isDirectImageRequest(draft.value)
-)
 const inputRef = ref<HTMLElement | null>(null)
 /** 输入法组合期间：跳过 @ 触发 / 粘贴接管，避免组合文本被误处理 */
 const composing = ref(false)
@@ -2382,7 +2285,6 @@ interface SessionRuntime {
   mode: ChatMode
   rsi?: boolean
   agents?: boolean
-  workspace: string
   gitRound?: {
     workspace: string
     startedAt: number
@@ -2413,8 +2315,7 @@ function getSessionRuntime(sessionId?: string): SessionRuntime {
       unreadDone: false,
       justFinished: false,
       waitingInput: false,
-      mode: mode.value,
-      workspace: ''
+      mode: mode.value
     }
   }
   return sessionRuntimes[key]!
@@ -2506,13 +2407,6 @@ let activityTimer: number | null = null
 /** 状态在顶部保留多久后自动消失；够读完一句较长的等待/错误提示 */
 const ACTIVITY_TTL_MS = 6000
 
-const activeSessionWeatherKeys = new Set<string>()
-
-function weatherSourceForSession(sessionId?: string): string {
-  const sid = (sessionId ?? '').trim()
-  return sid ? `ai-chat:${sid}` : 'ai-chat'
-}
-
 function latestUserPromptForSession(sess?: { messages?: ReadonlyArray<ChatMsg> } | null): string {
   const list = sess?.messages
   if (!Array.isArray(list)) return ''
@@ -2523,66 +2417,36 @@ function latestUserPromptForSession(sess?: { messages?: ReadonlyArray<ChatMsg> }
   return ''
 }
 
-function findSessionMetaById(
-  sessionId?: string
-): { id: string; title: string; messages?: ReadonlyArray<ChatMsg> } | undefined {
-  const sid = (sessionId ?? '').trim()
-  if (!sid) return undefined
-  if (activeSession.value?.id === sid) return activeSession.value
-  const inCurrent = sessions.value.find((s) => s.id === sid)
-  if (inCurrent) return inCurrent
-  const inWorkspace = allWorkspaceSessions.value.find((s) => s.id === sid)
-  if (inWorkspace) return inWorkspace
-  for (const group of chatProjectTree.value) {
-    const hit = group.sessions.find((s) => s.id === sid)
-    if (hit) return hit
+const canvasEffects = createChatCanvasEffects((sid) => {
+  const sess = getSessionById(sid)
+  return {
+    sessionTitle: sess?.title ?? '',
+    promptText:
+      sid === activeId.value ? latestUserPromptText.value : latestUserPromptForSession(sess),
+    activityText: sid === activeId.value ? activity.value : ''
   }
-  return undefined
-}
-
-function beginSessionCanvasEffects(sessionId?: string, promptText?: string): void {
-  const sid = (sessionId ?? activeId.value).trim()
-  if (sessionRuntimes[sid]?.rsi || sessionRuntimes[sid]?.agents) return
-  const weatherKey = weatherSourceForSession(sid)
-  activeSessionWeatherKeys.add(weatherKey)
-  notifyWeatherTaskStart(weatherKey)
-  if (sid) {
-    const sess = findSessionMetaById(sid)
-    startWishShrineSession({
-      sessionId: sid,
-      sessionTitle: sess?.title ?? '',
-      promptText: promptText ?? latestUserPromptForSession(sess),
-      activityText: sid === activeId.value ? activity.value : ''
-    })
-  }
-}
+})
 
 function endSessionCanvasEffects(
   sessionId: string | undefined,
   outcome: 'success' | 'error' | 'aborted'
 ): void {
   const sid = (sessionId ?? activeId.value).trim()
-  if (sessionRuntimes[sid]?.rsi || sessionRuntimes[sid]?.agents) return
-  if (sid) {
+  if (sid && !sessionRuntimes[sid]?.rsi && !sessionRuntimes[sid]?.agents) {
     settleSessionMcpTasks(sid, outcome === 'aborted' ? 'GRAPH_CANCELLED' : 'SESSION_ENDED')
   }
-  const weatherKey = weatherSourceForSession(sid)
-  activeSessionWeatherKeys.delete(weatherKey)
-  notifyWeatherTaskComplete(weatherKey)
-  if (sid) {
-    const sess = findSessionMetaById(sid)
-    completeWishShrineSession(sid, outcome, sess?.title)
-  }
+  canvasEffects.finish(sid, outcome)
 }
 
 watch(
   [
-    () => activeSession.value?.id ?? '',
+    () => (canvasEffects.isActive(activeId.value) ? activeId.value : ''),
     () => activeSession.value?.title ?? '',
     latestUserPromptText,
     activity
   ],
   ([sid, stitle, prompt, act]) => {
+    if (!sid) return
     setWishShrineFocusedSession(sid, {
       sessionTitle: stitle,
       promptText: prompt,
@@ -2595,19 +2459,12 @@ watch(
 // 状态行仅影响显示，历史、上报用量和会话回退始终使用整份消息。
 const visibleRows = computed(() => chatRows(messages.value, running.value))
 const agentRuntime = computed(() => getSessionRuntime(activeId.value))
-const multiTeam = computed(() =>
-  agents.value && agents.value.mode !== 'single' ? agents.value : undefined
-)
 const swarmEnabled = computed(
-  () =>
-    !agents.value &&
-    mode.value === 'craft' &&
-    execution.value === 'normal' &&
-    !!agentRuntime.value.swarm
+  () => mode.value === 'craft' && execution.value === 'normal' && !!agentRuntime.value.swarm
 )
 const agentRun = computed(() => {
   const rt = agentRuntime.value
-  if (multiTeam.value ? !rt.agents : !rt.swarmRound && !rt.subagents.length) return
+  if (!rt.swarmRound && !rt.subagents.length) return
   const rows = visibleRows.value
   for (let i = rows.length - 1; i >= 0; i--) {
     const msg = rows[i].msg
@@ -2615,16 +2472,161 @@ const agentRun = computed(() => {
   }
   return undefined
 })
-const boardMembers = computed(() => {
-  if (multiTeam.value) {
-    const run = agentRun.value
-    return teamActivity(multiTeam.value, run?.tools ?? [], run?.state)
-  }
-  return agents.value ? [] : agentRuntime.value.subagents
-})
+const boardMembers = computed(() => agentRuntime.value.subagents)
 const waitingForInput = computed(
   () => running.value && hasUnansweredPromptOrApproval(messages.value)
 )
+const activeWorkflow = computed((): AgentWorkflow | undefined => {
+  const workflow = activeSession.value?.workflow
+  if (!workflow || !waitingForInput.value) return workflow
+  return {
+    ...workflow,
+    nodes: workflow.nodes.map((n) => (n.status === 'running' ? { ...n, status: 'waiting' } : n))
+  }
+})
+const workflowBusy = computed(
+  () => running.value && !['running', 'pausing'].includes(activeWorkflow.value?.status ?? '')
+)
+// Keep the card beside the planning reply even as tools and streaming text collapse into rows.
+const workflowRow = computed(() => {
+  if (!activeWorkflow.value) return -1
+  const start = activeSession.value?.workflowMessage ?? 0
+  const next = visibleRows.value.findIndex(
+    (row) => row.i > start && row.msg.kind === 'user' && !row.msg.steered
+  )
+  return next < 0 ? visibleRows.value.length - 1 : next - 1
+})
+
+const agentHub = ref<'clients' | 'templates'>()
+const handoffSource = ref<string>()
+const agentModels = ref<Partial<Record<import('@shared/agents').ExternalAgentId, string[]>>>({})
+const agentLabels = computed(() => localAgentLabels(locale.value))
+const handoffFlow = computed(() => {
+  const w = activeWorkflow.value
+  const n = w?.nodes.find((n) => n.id === handoffSource.value)
+  return w && n ? { ...w, nodes: [n] } : w
+})
+watch(activeId, () => {
+  agentHub.value = undefined
+  handoffSource.value = undefined
+})
+function openAgentHub(id?: string) {
+  handoffSource.value = id
+  agentHub.value = 'clients'
+}
+function onAgentDetected(row: import('@shared/agentAccountStatus').AgentAccountStatus) {
+  if (row.id !== 'gemini') agentModels.value[row.id] = row.models
+}
+function applyAgentDraft(flow: AgentWorkflow) {
+  if (running.value || preparingTask || previewPane.value?.workflowDirty) return
+  agentHub.value = undefined
+  const sid = activeId.value
+  getSessionRuntime(sid).sessionStart = messages.value.length
+  messages.value.push(
+    { kind: 'user', text: flow.title },
+    {
+      kind: 'assistant',
+      text: t('studio.chat.agentFlowCreated', { count: flow.nodes.length }),
+      final: true
+    }
+  )
+  commitMessages([...messages.value])
+  receiveWorkflow(sid, flow, true)
+}
+function showWorkflow() {
+  previewPane.value?.openWorkflow()
+  previewOpen.value = true
+}
+function openOrCreateWorkflow() {
+  if (activeWorkflow.value) return showWorkflow()
+  const input = inputRef.value
+  if (!input) return
+  if (mode.value !== 'craft') return pushStatus(t('studio.chat.agents.craftOnly'), 'warn')
+  input.focus()
+  if (!/^\/workflow(?:\s|$)/i.test(draft.value.trim())) {
+    window.getSelection()?.collapse(input, 0)
+    insertPlainText('/workflow ')
+    window.getSelection()?.collapse(input, input.childNodes.length)
+  }
+  closeSlashMenu()
+}
+function receiveWorkflow(sid: string, workflow: AgentWorkflow, plan = false) {
+  updateSessionById(sid, (session) => {
+    if (plan || workflow.id !== session.workflow?.id)
+      session.workflowMessage = getSessionRuntime(sid).sessionStart
+    session.workflow = workflow
+  })
+  if (plan && sid === activeId.value)
+    void nextTick(() => {
+      if (sid === activeId.value) {
+        showWorkflow()
+        scrollToBottom()
+      }
+    })
+}
+async function editWorkflow(id: string, patch: WorkflowPatch) {
+  const sid = activeId.value
+  const workflow = activeSession.value?.workflow
+  if (!workflow || workflowBusy.value) return
+  let changed = false
+  if (workflow.status === 'running' || workflow.status === 'pausing') {
+    changed = await window.studio
+      .controlAgentWorkflow({
+        sessionId: sid,
+        workflowId: workflow.id,
+        action: 'edit',
+        nodeId: id,
+        patch
+      })
+      .catch(() => false)
+  } else {
+    const copy: AgentWorkflow = JSON.parse(JSON.stringify(workflow))
+    changed = editWorkflowNode(copy, id, patch)
+    if (changed) receiveWorkflow(sid, copy)
+  }
+  if (!changed && sid === activeId.value) pushStatus(t('studio.chat.agentFlowInvalid'), 'warn')
+}
+async function controlWorkflow(
+  action: 'start' | 'resume' | 'pause' | 'stop' | 'retry' | 'redo',
+  nodeId?: string
+) {
+  const sid = activeId.value
+  const workflow = activeSession.value?.workflow
+  if (!workflow) return
+  if (action === 'redo') {
+    if (!nodeId || running.value || preparingTask || previewPane.value?.workflowDirty) return
+    const reopened = reopenWorkflow(workflow, nodeId)
+    if (reopened) receiveWorkflow(sid, reopened)
+    return
+  }
+  if (action === 'stop') {
+    if (workflow.status === 'paused') receiveWorkflow(sid, stopWorkflow(workflow))
+    else if (workflow.status === 'running' || workflow.status === 'pausing') await onAbort()
+    return
+  }
+  if (action === 'pause') {
+    const ok = await window.studio
+      .controlAgentWorkflow({ sessionId: sid, workflowId: workflow.id, action })
+      .catch(() => false)
+    if (!ok) await refreshStatus()
+    return
+  }
+  if (!canStartWorkflow(workflow) || running.value || preparingTask) return
+  showWorkflow()
+  const labels = workflowLabels(locale.value)
+  if (previewPane.value?.workflowDirty) return pushStatus(labels.dirty, 'warn')
+  if (mode.value !== 'craft') return pushStatus(t('studio.chat.agents.craftOnly'), 'warn')
+  if (
+    !getSessionWorkspace(sid) &&
+    workflow.nodes.some((n) => n.status !== 'completed' && n.agent !== 'pi')
+  ) {
+    pushStatus(t('studio.chat.agents.needWorkspace'), 'warn')
+    return
+  }
+  await runTask(labels[action] + ' · ' + workflow.title, {
+    workflow: JSON.parse(JSON.stringify(workflow))
+  })
+}
 
 function onCompositionEnd(): void {
   composing.value = false
@@ -2800,18 +2802,23 @@ const contextUsageText = computed(() => {
  */
 function scheduleHistoryPersist(): void {
   if (historyTimer !== null) window.clearTimeout(historyTimer)
-  historyTimer = window.setTimeout(() => {
-    historyTimer = null
-    commitMessages([...messages.value])
-    commitTodos([...sessionTodos.value])
-    commitGoal(sessionGoal.value)
-    persistHistory()
-  }, 400)
+  historyTimer = window.setTimeout(flushHistory, 400)
+}
+
+function flushHistory(): void {
+  if (historyTimer !== null) window.clearTimeout(historyTimer)
+  historyTimer = null
+  if (!activeId.value) return
+  commitMessages([...messages.value])
+  commitTodos([...sessionTodos.value])
+  commitGoal(sessionGoal.value)
+  persistHistory()
 }
 
 watch(messages, scheduleHistoryPersist, { deep: true })
 
 let stopEvent: (() => void) | null = null
+let stopWorkflowModels: (() => void) | undefined
 let stopActivity: (() => void) | null = null
 /** 订阅 ASSET_REMOVED 的清理器：用户在资产库面板 / MCP 删除资产时回退「已保存」状态 */
 let stopAssetRemoved: (() => void) | null = null
@@ -2834,14 +2841,12 @@ const ready = computed(
   () => !!status.value?.nodeOk && !!status.value?.mcpRunning && !!status.value?.hasDeepseekKey
 )
 const statusText = computed(() => {
-  if (!needsPi(agents.value))
-    return agents.value?.remote ? t('studio.chat.agents.remote') : t('studio.chat.agents.local')
   const s = status.value
   if (!s) return t('studio.chat.checking')
   if (ready.value) return t('studio.chat.ready')
   return s.message ?? t('studio.chat.unavailable')
 })
-const statusWarn = computed(() => needsPi(agents.value) && !!status.value && !ready.value)
+const statusWarn = computed(() => !!status.value && !ready.value)
 /** dsh 工作区：优先当前在 Projects 树中选中的项目根目录，其次当前打开的 Studio 工程根目录 */
 // The harness status may fall back to the application data folder. Teams need an explicit project.
 const agentWorkspace = computed(
@@ -2856,7 +2861,7 @@ const workspaceLabel = computed(() => {
   return extractProjectFolderName(w)
 })
 
-const fileWorkspace = computed(() => (agents.value?.remote ? '' : agentWorkspace.value))
+const fileWorkspace = agentWorkspace
 const previewScope = computed(() =>
   JSON.stringify([project.sessionEpoch, activeChatScope.value, activeId.value, fileWorkspace.value])
 )
@@ -2864,8 +2869,14 @@ const { panelRef, columns, previewOpen, resizeColumn, saveColumns, resetColumn }
   isChatExpanded,
   () => !!fileWorkspace.value,
   () => !!previewPane.value?.hasTabs,
-  () => !!previewPane.value?.gameActive
+  () => !!(previewPane.value?.gameActive || previewPane.value?.workflowActive)
 )
+// Returning to a live workflow reopens its graph. Progress never steals focus from another tab.
+watch(previewScope, async () => {
+  await nextTick()
+  const state = activeWorkflow.value?.status
+  if (state === 'running' || state === 'pausing') showWorkflow()
+})
 function openGameWorkspace(path?: string): void {
   previewPane.value?.openGame(path)
   previewOpen.value = true
@@ -3040,6 +3051,8 @@ async function refreshStatus(): Promise<void> {
     status.value = fresh
     const now = Date.now()
     const runningSet = new Set(fresh?.runningSessionIds ?? [])
+    for (const { sessionId, workflow } of fresh.workflows ?? [])
+      receiveWorkflow(sessionId, workflow)
     for (const sid of runningSet) {
       if (!sid) continue
       const rt = getSessionRuntime(sid)
@@ -3048,9 +3061,6 @@ async function refreshStatus(): Promise<void> {
           rt.running = true
           rt.unreadDone = false
           rt.justFinished = false
-        }
-        if (!activeSessionWeatherKeys.has(weatherSourceForSession(sid))) {
-          beginSessionCanvasEffects(sid)
         }
       }
     }
@@ -3067,18 +3077,9 @@ async function refreshStatus(): Promise<void> {
       if (preparingTask && activeId.value && !preparingIds.includes(activeId.value)) {
         preparingIds.push(activeId.value)
       }
-      reconcileWishShrineRunningSessions([...runningSet], preparingIds)
-      const keepWeatherKeys = new Set(
-        [...runningSet, ...preparingIds].map((sid) => weatherSourceForSession(sid))
-      )
-      for (const key of [...activeSessionWeatherKeys]) {
-        if (!keepWeatherKeys.has(key)) {
-          activeSessionWeatherKeys.delete(key)
-          notifyWeatherTaskComplete(key)
-        }
-      }
       // 重启/切工程/主进程空闲对账：收敛所有非运行中会话遗留的「执行中」工具卡与未决定审批卡
       const keepRunningIds = new Set<string>([...runningSet, ...preparingIds])
+      canvasEffects.reconcile(keepRunningIds)
       const activeToolKeys = getActiveMcpToolKeys()
       if (activeId.value && !keepRunningIds.has(activeId.value)) {
         if (settleActiveMessages(0, 'error')) {
@@ -3117,9 +3118,6 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
     case 'assistant': {
       if (inAbortCooldown) return
       if (!rt.running) rt.running = true
-      if (!activeSessionWeatherKeys.has(weatherSourceForSession(targetSid))) {
-        beginSessionCanvasEffects(targetSid)
-      }
       updateSessionById(targetSid, (session) => {
         appendAssistantDelta(session.messages, rt, event.text)
       })
@@ -3133,14 +3131,6 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
     case 'tool': {
       if (event.state === 'start' && inAbortCooldown) return
       if (event.state === 'start' && !rt.running) rt.running = true
-      if (event.state === 'start' && !rt.rsi && !rt.agents) {
-        if (!activeSessionWeatherKeys.has(weatherSourceForSession(targetSid))) {
-          beginSessionCanvasEffects(targetSid)
-        }
-        notifyWeatherTaskPulse({
-          preferLightning: /graph_|canvas_|node_|cook|gen|split|render/i.test(event.name)
-        })
-      }
       updateSessionById(targetSid, (session) => {
         applyChatToolEvent(session.messages, rt.sessionStart, event, rt.stageTitle)
       })
@@ -3188,8 +3178,7 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
       break
     case 'sandbox_blocked': {
       if (inAbortCooldown) return
-      const scope = getSessionScope(targetSid) || effectiveSandboxProjectScope.value
-      if (!readSandboxRestricted(scope) || rt.mode === 'ask') return
+      if (!sessionSandboxRestricted(targetSid) || rt.mode === 'ask') return
       updateSessionById(targetSid, (session) => {
         const list = session.messages
         for (let i = list.length - 1; i >= rt.sessionStart; i--) {
@@ -3312,7 +3301,12 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
 
 function onHarnessEvent(event: HarnessEvent): void {
   const targetSid = (event.sessionId ?? '').trim()
+  if (event.type === 'workflow-plan' || event.type === 'workflow-state') {
+    if (targetSid) receiveWorkflow(targetSid, event.workflow, event.type === 'workflow-plan')
+    return
+  }
   const rt = getSessionRuntime(targetSid || activeId.value)
+  if (rt.running && !rt.rsi && !rt.agents) canvasEffects.onEvent(event)
   if (event.type === 'reasoning') return
   if (rt.running || rt.liveShells.size) updateLiveShells(rt.liveShells, event)
   if (event.type === 'shell_progress') return
@@ -3362,9 +3356,6 @@ function onHarnessEvent(event: HarnessEvent): void {
     case 'assistant':
       if (inAbortCooldown) return
       if (!running.value) running.value = true
-      if (!activeSessionWeatherKeys.has(weatherSourceForSession(effectiveSid))) {
-        beginSessionCanvasEffects(effectiveSid)
-      }
       appendAssistantDelta(messages.value, rt, event.text)
       if (!showScrollToBottom.value) scrollToBottom()
       break
@@ -3376,13 +3367,7 @@ function onHarnessEvent(event: HarnessEvent): void {
       if (event.state === 'start' && inAbortCooldown) return
       if (event.state === 'start' && !running.value) running.value = true
       if (event.state === 'start' && !rt.rsi && !rt.agents) {
-        if (!activeSessionWeatherKeys.has(weatherSourceForSession(effectiveSid))) {
-          beginSessionCanvasEffects(effectiveSid)
-        }
         checkRecentAssistantSandboxBlock()
-        notifyWeatherTaskPulse({
-          preferLightning: /graph_|canvas_|node_|cook|gen|split|render/i.test(event.name)
-        })
       }
       applyChatToolEvent(messages.value, sessionStart, event, rt.stageTitle)
       if (event.state !== 'start') scheduleHistoryPersist()
@@ -3591,10 +3576,7 @@ async function restorePersistentGoals(): Promise<void> {
   if (!subscribed) return
   const scope = activeChatScope.value
   const candidates = sessions.value.filter(
-    (session) =>
-      (session.persistentMode && ready.value) ||
-      (session.agents?.mode === 'multi-rsi' && !session.agents.remote) ||
-      session.goal?.resumeOptions?.agents
+    (session) => (session.persistentMode && ready.value) || session.goal?.resumeOptions?.agents
   )
   for (const { id } of candidates) {
     if (generation !== restoreGeneration || activeChatScope.value !== scope) return
@@ -3611,7 +3593,6 @@ async function restorePersistentGoals(): Promise<void> {
       persistHistory()
       if (
         mode.value !== 'craft' ||
-        getSessionById(id)?.agents ||
         goal.resumeOptions?.agents ||
         !canAutoResume(getSessionById(id), goal)
       )
@@ -3881,7 +3862,7 @@ function onCreateAutomation(): void {
 }
 
 function onRunAutomationItemNow(item: ChatAutomationItem): void {
-  if (running.value || preparingTask || agents.value) return
+  if (running.value || preparingTask) return
   markAutomationTriggered(item.id)
   automationsViewOpen.value = false
   const targetScope = item.projectScope?.trim() || currentProjectChatScope.value
@@ -3890,10 +3871,6 @@ function onRunAutomationItemNow(item: ChatAutomationItem): void {
     persistHistory()
     loadHistory(targetScope)
     loadActiveMessages()
-  }
-  if (agents.value) {
-    pushStatus(t('studio.chat.agents.manualOnly'), 'warn')
-    return
   }
   pushStatus(t('studio.chat.automationTriggeredStatus', { title: item.title }), 'waiting')
   void runTask(item.instructions, {
@@ -3910,7 +3887,7 @@ function checkDueAutomations(): void {
   ) {
     void refreshStatus()
   }
-  if (running.value || agents.value) return
+  if (running.value) return
   const now = Date.now()
   const due = chatAutomations.value.find((item) => item.enabled && now >= item.nextRunAt)
   if (due) {
@@ -3998,10 +3975,16 @@ watch(currentProjectChatScope, (nextScope, prevScope) => {
   commitTodos([...sessionTodos.value])
   commitGoal(sessionGoal.value)
   persistHistory()
-  if (running.value) {
-    abortPendingMcpTasks()
-    void window.studio?.abortHarnessTask?.()
-    running.value = false
+  const previousId = activeId.value
+  if (previousId && running.value) {
+    const rt = getSessionRuntime(previousId)
+    // Cancel pending preflight as well as the submitted task, without stopping other sessions.
+    rt.clientAbortSeq++
+    rt.preparingTask = false
+    rt.running = false
+    rt.liveShells.clear()
+    settleSessionMcpTasks(previousId, 'GRAPH_CANCELLED')
+    void window.studio?.abortHarnessTask?.(previousId)
   }
   clearSendQueue()
   composing.value = false
@@ -4756,9 +4739,7 @@ function handleApprovalRequest(request: ApprovalRequestView): void {
   const targetSid = (request.sessionId ?? '').trim()
   if (targetSid && targetSid !== activeId.value) {
     const bgRt = getSessionRuntime(targetSid)
-    const bgScope = getSessionScope(targetSid) || effectiveSandboxProjectScope.value
-    const bgRestricted = readSandboxRestricted(bgScope)
-    if (!bgRestricted && bgRt.mode !== 'ask') {
+    if (!sessionSandboxRestricted(targetSid) && bgRt.mode !== 'ask') {
       void window.studio
         ?.answerApproval?.({ requestId: request.requestId, decision: 'allow-once' })
         .catch(() => undefined)
@@ -4872,7 +4853,6 @@ function pushSandboxBlockedPrompt(toolName?: string, reason?: string): void {
 }
 
 function checkRecentAssistantSandboxBlock(): void {
-  if (agents.value) return
   if (!sandboxRestricted.value || mode.value === 'ask') return
   for (let i = messages.value.length - 1; i >= sessionStart; i--) {
     const m = messages.value[i]
@@ -4924,16 +4904,13 @@ function expirePendingApprovals(): void {
  * 并附带当前 AI 会话所属工程作用域与「工程数据优先检索规范」。
  * 仅随 HarnessRunInput.canvasContext 下发给主进程 Agent，不污染用户的聊天输入气泡。
  */
-let resolvingCanvasContextSessionId = ''
-
-function buildActiveCanvasContext(): string | undefined {
+function buildActiveCanvasContext(sessionId: string, sessionRoot: string): string | undefined {
   const wsCtx = buildActiveWorkspaceContext()
-  const scopedTargetId = resolvingCanvasContextSessionId.trim()
-  const targetScope = scopedTargetId ? getSessionScope(scopedTargetId) : ''
+  const targetScope = getSessionScope(sessionId)
   const activeProj = targetScope
     ? (chatProjectTree.value.find((g) => g.scope === targetScope) ?? null)
-    : activeChatProject.value
-  const wsRoot = (project.rootPath ?? status.value?.workspace ?? '').replace(/[\\/]+$/, '').trim()
+    : null
+  const wsRoot = (sessionRoot || project.rootPath || '').replace(/[\\/]+$/, '').trim()
   const cacheDir = wsRoot ? `${wsRoot}${wsRoot.includes('\\') ? '\\' : '/'}Cache` : 'Cache'
   const mountedList = chatProjectTree.value
     .filter((g) => g.rootPath?.trim())
@@ -5129,6 +5106,7 @@ async function preprocessChatOnlineSkillIntent(
 async function runTask(
   text: string,
   options: {
+    workflow?: AgentWorkflow
     sourceIndex?: number
     sessionId?: string
     swarmFollowUp?: string
@@ -5149,13 +5127,16 @@ async function runTask(
   // A different conversation may become active during preflight or while queued.
   const session = getSessionById(targetSessionId)
   const runModel = options.runModel ?? modelForRun(session)
+  const workflow = options.workflow
+  const planning = !options.automation && !options.resume && /^\/workflow\s+/i.test(text.trim())
 
   if (rt.running || rt.preparingTask || (isForeground() && preparingTask)) {
+    if (workflow) return
     enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
     return
   }
   const effectiveMode = options.resume ? 'craft' : isForeground() ? mode.value : rt.mode
-  const team = options.resume ? options.resume.agents : session?.agents
+  const team = options.resume?.agents
   if (team && (options.automation || options.resume?.reason === 'auto' || !validAgentPlan(team))) {
     if (isForeground())
       pushStatus(
@@ -5164,11 +5145,14 @@ async function runTask(
       )
     return
   }
-  // Refreshing status can switch this run to the background. Pin the owning session's
-  // project before the first await, including for queued tasks and manual RSI resumes.
-  const teamWorkspace = team && !team.remote ? getSessionWorkspace(targetSessionId) : ''
-  if (team && isForeground() && !canSendAgentTask(team, text, teamWorkspace)) return
-  if (team && !team.remote && !teamWorkspace && !isClaudeDrawing(team, text)) return
+  // Pin the owning session's project before preflight. An empty path intentionally
+  // keeps standalone runs in the default chat directory, even after a tab switch.
+  const effectiveWorkspace = team?.remote ? '' : getSessionWorkspace(targetSessionId)
+  if (team?.remote) {
+    pushStatus(t('studio.chat.agents.remoteUnavailable'), 'warn')
+    return
+  }
+  if (team && !team.remote && !effectiveWorkspace && !isClaudeDrawing(team, text)) return
   const executionInput = team
     ? agentRunOptions(
         team,
@@ -5177,7 +5161,11 @@ async function runTask(
         options.automation
       )
     : executionOptions(
-        options.resume?.rsi ? { persistentMode: true, rsi: options.resume.rsi } : session,
+        workflow || planning
+          ? null
+          : options.resume?.rsi
+            ? { persistentMode: true, rsi: options.resume.rsi }
+            : session,
         effectiveMode,
         options.automation
       )
@@ -5205,8 +5193,13 @@ async function runTask(
     lastRoundOutcome.value = 'idle'
     preparingTask = true
   }
-  let taskForHarness = text
+  let taskForHarness = planning
+    ? 'Create a draft using create_agent_workflow. Do not execute any steps. Reply in the user’s language.\n' +
+      text.trim().replace(/^\/workflow\s+/i, '')
+    : text
   const continuing =
+    !workflow &&
+    !planning &&
     !options.resume &&
     !options.swarmFollowUp &&
     !options.automation &&
@@ -5221,6 +5214,8 @@ async function runTask(
       )
     : undefined
   const gameSelection =
+    !workflow &&
+    !planning &&
     isForeground() &&
     !options.swarmFollowUp &&
     !continuing &&
@@ -5241,11 +5236,17 @@ async function runTask(
     // 仅当「该会话自身」在主进程中仍有在途轮次时转入该会话专属队列；其它会话在跑时直接并行放行
     if (isSessionRunningInMain(targetSessionId)) {
       rt.running = true
+      if (workflow) return
       enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
       return
     }
     // 环境未就绪时不静默丢弃：把原因作为状态消息告知用户
-    if (!ready.value && needsPi(team)) {
+    if (
+      !ready.value &&
+      (workflow
+        ? workflow.nodes.some((n) => n.agent === 'pi' && n.status !== 'completed')
+        : needsPi(team))
+    ) {
       rt.running = false
       const unavailMsg = status.value?.message ?? t('studio.chat.unavailable')
       pushStatus(unavailMsg, 'error')
@@ -5268,19 +5269,12 @@ async function runTask(
       }
       rt.mode = 'craft'
     }
-    if (team) {
-      rt.workspace = teamWorkspace
-    } else if (options.resume || isForeground()) {
-      rt.workspace = workspace.value
-    } else if (!rt.workspace) {
-      const bgScope = getSessionScope(targetSessionId)
-      const group = bgScope && chatProjectTree.value.find((g) => g.scope === bgScope)
-      if (group && group.rootPath?.trim()) rt.workspace = group.rootPath.trim()
-    }
     rt.rsi = !!executionInput.rsi
     rt.agents = !!team
     rt.subagents = []
     rt.swarmRound =
+      !workflow &&
+      !planning &&
       !!rt.swarm &&
       !team &&
       !options.automation &&
@@ -5288,7 +5282,7 @@ async function runTask(
       !executionInput.persistentMode &&
       effectiveMode === 'craft'
     const slashSkillMatch = /^\/([a-zA-Z0-9._-]+)(?:\s|$)/.exec(task.trim())
-    if (!team && !rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
+    if (!planning && !team && !rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
     rt.stageTitle = undefined
     rt.roundStartAt = Date.now()
     if (isForeground()) {
@@ -5314,11 +5308,7 @@ async function runTask(
         beginRun(session.messages, rt.roundStartAt, options.resume ? undefined : task)
       })
     }
-    beginSessionCanvasEffects(
-      targetSessionId,
-      task || getSessionById(targetSessionId)?.goal?.objective
-    )
-    if (!options.resume && !options.swarmFollowUp && !team && !rt.rsi)
+    if (!workflow && !planning && !options.resume && !options.swarmFollowUp && !team && !rt.rsi)
       taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
   } finally {
     if (rt.clientAbortSeq === myAbortSeq) {
@@ -5332,32 +5322,22 @@ async function runTask(
     endSessionCanvasEffects(targetSessionId, 'aborted')
     return
   }
-  const fgNow = isForeground()
-  const effectiveWorkspace = team
-    ? teamWorkspace
-    : fgNow
-      ? workspace.value || rt.workspace
-      : rt.workspace || workspace.value
   rt.gitRound =
-    team?.remote || isClaudeDrawing(team, text)
+    !effectiveWorkspace || isClaudeDrawing(team, text)
       ? undefined
       : {
           workspace: effectiveWorkspace,
           startedAt: rt.roundStartAt,
           baseline: readGitBaseline(effectiveWorkspace)
         }
-  const fgSandboxPatch = {
-    sandboxMode: sandboxRestricted.value ? 'workspace-write' : 'danger-full-access'
-  } as const
-  const effectiveSandboxMode: 'workspace-write' | 'danger-full-access' = fgNow
-    ? fgSandboxPatch.sandboxMode
-    : readSandboxRestricted(getSessionScope(targetSessionId) || effectiveSandboxProjectScope.value)
-      ? 'workspace-write'
-      : 'danger-full-access'
-  resolvingCanvasContextSessionId = targetSessionId
+  const restricted = isForeground()
+    ? sandboxRestricted.value
+    : sessionSandboxRestricted(targetSessionId)
+  const effectiveSandboxMode = restricted ? 'workspace-write' : 'danger-full-access'
   const canvasContext =
-    options.resume || team || rt.rsi || continuing ? undefined : buildActiveCanvasContext()
-  resolvingCanvasContextSessionId = ''
+    options.resume || team || rt.rsi || continuing
+      ? undefined
+      : buildActiveCanvasContext(targetSessionId, effectiveWorkspace)
   let gameDevelopment: GameBinding | undefined
   if (gameSelection && gameSelection.workspace === effectiveWorkspace) {
     const selected = JSON.parse(gameSelection.data)
@@ -5398,6 +5378,7 @@ async function runTask(
     }
     result = await window.studio.runHarnessTask({
       task: taskForHarness,
+      ...(workflow ? { agentWorkflow: workflow } : {}),
       ...(continuation ? { continuation } : {}),
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
@@ -5473,53 +5454,12 @@ async function runTask(
   }
 }
 
-function switchToPiForImages(): void {
-  if (!agents.value || running.value || preparingTask || sendQueue.value.length) return
-  saveAgents()
-  setExecution('normal')
-  void nextTick(() => inputRef.value?.focus())
-}
-
-function canSendAgentTask(
-  plan: AgentPlan,
-  text: string,
-  localWorkspace = getSessionWorkspace(activeId.value)
-): boolean {
-  if (text.trimStart().startsWith('/')) {
-    pushStatus(t('studio.chat.agents.noSlash'), 'warn')
-    return false
-  }
-  if (isClaudeDrawing(plan, text)) return true
-  if (isDirectImageRequest(text)) {
-    // New drafts already have an inline switch. A history resend has no draft.
-    if (!needsImageTools.value) pushStatus(t('studio.chat.agents.imageHint'), 'warn')
-    return false
-  }
-  if (!plan.remote && !localWorkspace) {
-    pushStatus(t('studio.chat.agents.needWorkspace'), 'warn')
-    return false
-  }
-  if (
-    plan.remote &&
-    (!dashboard.value ||
-      !remoteServer.value?.projects.includes(plan.remote.project) ||
-      (remoteServer.value.allowEdits === false &&
-        (plan.allowEdits || activeSession.value?.agentRsi?.allowEdits)))
-  ) {
-    pushStatus(t('studio.chat.agents.remoteUnavailable'), 'warn')
-    if (!running.value) agentDialog.value = true
-    return false
-  }
-  return true
-}
-
 function setSwarm(enable: boolean): boolean {
   if (running.value || preparingTask || sendQueue.value.length) {
     pushStatus(t('studio.chat.swarm.busy'), 'warn')
     return false
   }
   if (!enable) {
-    if (multiTeam.value) saveAgents()
     agentRuntime.value.swarm = false
     agentRuntime.value.subagents = []
     return true
@@ -5527,10 +5467,6 @@ function setSwarm(enable: boolean): boolean {
   if (mode.value !== 'craft') {
     pushStatus(t('studio.chat.agents.craftOnly'), 'warn')
     return false
-  }
-  if (agents.value) {
-    if (!multiTeam.value) openTeamDialog()
-    return !!multiTeam.value
   }
   if (execution.value !== 'normal') {
     pushStatus(t('studio.chat.swarm.normalOnly'), 'warn')
@@ -5546,6 +5482,42 @@ async function onSend(): Promise<void> {
   if (!draft.value.trim()) syncDraftFromEditor()
   let raw = draft.value.trim()
   if (!raw) return
+  const flow = workflowCommand(raw, t('studio.chat.agentFlow'))
+  if (flow) {
+    if (mode.value !== 'craft') return pushStatus(t('studio.chat.agents.craftOnly'), 'warn')
+    if (previewPane.value?.workflowDirty)
+      return pushStatus(workflowLabels(locale.value).dirty, 'warn')
+    if (flow === 'help') return pushStatus(t('studio.chat.agentFlowHint'), 'warn')
+    if (flow !== 'plan') {
+      if (running.value || preparingTask)
+        return pushStatus(workflowLabels(locale.value).busy, 'warn')
+      if (hasAgentAttachments()) return pushStatus(t('studio.chat.agents.textOnly'), 'warn')
+      resetEditor()
+      getSessionRuntime(activeId.value).sessionStart = messages.value.length
+      messages.value.push(
+        { kind: 'user', text: raw },
+        {
+          kind: 'assistant',
+          text: t('studio.chat.agentFlowCreated', { count: flow.nodes.length }),
+          final: true
+        }
+      )
+      commitMessages([...messages.value])
+      receiveWorkflow(activeId.value, flow, true)
+      return
+    }
+  }
+  if (
+    activeWorkflow.value?.status === 'draft' &&
+    workflowRow.value === visibleRows.value.length - 1 &&
+    !hasAgentAttachments() &&
+    workflowStartCommand(raw)
+  ) {
+    if (running.value || preparingTask) return pushStatus(workflowLabels(locale.value).busy, 'warn')
+    resetEditor()
+    await controlWorkflow('start')
+    return
+  }
   const swarm = swarmCommand(raw)
   if (swarm) {
     if (!setSwarm(swarm.enable)) return
@@ -5555,14 +5527,9 @@ async function onSend(): Promise<void> {
       return
     }
   }
-  if (agents.value && !canSendAgentTask(agents.value, raw)) return
-  if (agents.value && hasAgentAttachments()) {
-    pushStatus(t('studio.chat.agents.textOnly'), 'warn')
-    return
-  }
   closePreviewOverlay()
   // 本地指令：不消耗模型、不依赖 MCP 就绪
-  const slash = agents.value || swarm ? null : isLocalSlashCommand(raw)
+  const slash = swarm ? null : isLocalSlashCommand(raw)
   if (slash) {
     resetEditor()
     if (slash === 'clear') await onClearCommand()
@@ -5717,7 +5684,7 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   try {
     await refreshStatus()
     if (rt.running || rt.preparingTask || (fg && preparingTask)) return
-    if (!ready.value && needsPi(getSessionById(sid)?.agents)) {
+    if (!ready.value) {
       pushStatus(status.value?.message ?? t('studio.chat.unavailable'), 'error')
       return
     }
@@ -5849,7 +5816,6 @@ function recordSteeredMessage(sessionId: string, text: string): void {
  * 在 Agent 运行期间，不中断当前轮次与已启动工具，将用户新指令直接通过 IPC 注入给当前会话正在运行的 Agent。
  */
 async function onSteerNow(): Promise<void> {
-  if (agents.value) return
   if (composing.value || !running.value) return
   const raw = draft.value.trim()
   if (!raw) return
@@ -5876,7 +5842,6 @@ async function onSteerNow(): Promise<void> {
  * 将发送队列中的一条消息立即提升为盘中实时转向（不中断当前轮次，直接注入）。
  */
 async function onSteerQueued(id: number): Promise<void> {
-  if (agents.value) return
   const sessionId = activeId.value
   const item = sendQueue.value.find((q) => q.id === id)
   if (!item) return
@@ -5988,15 +5953,20 @@ watch(running, (isRunning) => {
 let disposed = false
 onMounted(async () => {
   setWorkspaceScope(currentProjectChatScope.value, project.rootPath)
-  // 按当前工作空间作用域恢复历史会话（新建工作空间自动创建独立空白会话，显示在 Conversations 区），再订阅事件流
-  loadHistory(currentProjectChatScope.value)
+  loadWorkspaceHistory()
   loadActiveMessages()
+  // Closing an Electron window need not unmount Vue before the renderer disappears.
+  window.addEventListener('pagehide', flushHistory)
+  stopEvent = window.studio.onHarnessEvent(onHarnessEvent)
+  stopWorkflowModels = window.studio.onSettingsUpdated?.(() => {
+    void loadModels()
+    void refreshStatus()
+  })
   await refreshStatus()
   if (disposed) return
   window.addEventListener('dragend', clearAssetDragOver)
   void refreshSessionSkills()
   void refreshInstalledWorkflows()
-  stopEvent = window.studio.onHarnessEvent(onHarnessEvent)
   stopActivity = window.studio.onMcpActivityUpdated(onMcpActivity)
   stopAskUser = window.studio.onAskUser(handleAskUser)
   stopApproval = window.studio.onApprovalRequest(handleApprovalRequest)
@@ -6028,6 +5998,7 @@ onBeforeUnmount(() => {
   subscribed = false
   restoreGeneration++
   stopEvent?.()
+  stopWorkflowModels?.()
   stopActivity?.()
   stopAskUser?.()
   stopApproval?.()
@@ -6036,19 +6007,13 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onModeOutside)
   document.removeEventListener('contextmenu', onDocumentContextMenu)
   window.removeEventListener('dragend', clearAssetDragOver)
+  window.removeEventListener('pagehide', flushHistory)
   if (copyTimer !== null) window.clearTimeout(copyTimer)
-  if (historyTimer !== null) window.clearTimeout(historyTimer)
   if (activityTimer !== null) window.clearTimeout(activityTimer)
   if (automationTimer !== null) window.clearInterval(automationTimer)
-  for (const key of [...activeSessionWeatherKeys]) {
-    activeSessionWeatherKeys.delete(key)
-    notifyWeatherTaskComplete(key)
-  }
+  canvasEffects.dispose()
   // 卸载前把当前消息与上下文用量落盘，避免切换面板丢失最后一段对话与真实用量
-  commitMessages([...messages.value])
-  commitTodos([...sessionTodos.value])
-  commitGoal(sessionGoal.value)
-  persistHistory()
+  flushHistory()
 })
 </script>
 
@@ -6100,8 +6065,6 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="codex-nav-item"
-          :disabled="!!agents"
-          :title="agents ? t('studio.chat.agents.manualOnly') : undefined"
           :class="{ active: automationsViewOpen || totalActiveAutomationsCount > 0 }"
           @click.stop="onClickSidebarAutomations"
         >
@@ -6666,10 +6629,7 @@ onBeforeUnmount(() => {
         </span>
         <!-- 瞬时状态：正在启动 / 已提交给模型 / 仍在等待…，只在状态栏出现，不进消息流 -->
         <span
-          v-if="
-            activity &&
-            (!running || agents || activityPhase === 'error' || activityPhase === 'warn')
-          "
+          v-if="activity && (!running || activityPhase === 'error' || activityPhase === 'warn')"
           class="chat-activity"
           :class="activityPhase"
           :title="activity"
@@ -6677,12 +6637,7 @@ onBeforeUnmount(() => {
         >
           {{ activity }}
         </span>
-        <span v-if="agents?.remote" class="chat-workspace" :title="agents.remote.project">{{
-          agents.remote.project
-        }}</span>
-        <span v-else-if="workspace" class="chat-workspace" :title="workspace">{{
-          workspaceLabel
-        }}</span>
+        <span v-if="workspace" class="chat-workspace" :title="workspace">{{ workspaceLabel }}</span>
         <button
           v-if="fileWorkspace"
           type="button"
@@ -6740,7 +6695,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Codex 风格 Automations 定时任务创建与管理视图 -->
-      <div v-if="automationsViewOpen && !agents" class="codex-automations-view">
+      <div v-if="automationsViewOpen" class="codex-automations-view">
         <div class="codex-auto-header">
           <input
             ref="automationTitleInputRef"
@@ -6956,7 +6911,7 @@ onBeforeUnmount(() => {
       </div>
 
       <ChatGoalBar
-        v-if="sessionGoal && !goalDismissed && !agents?.remote"
+        v-if="sessionGoal && !goalDismissed"
         class="harness-goal-bar"
         :goal="sessionGoal"
         :running="running"
@@ -6964,36 +6919,21 @@ onBeforeUnmount(() => {
         @details="rsiPage = 'progress'"
         @dismiss="goalDismissed = true"
       />
-      <ChatAgentDialog
-        v-if="agentDialog"
-        :plan="agents"
-        :configure-team="configureTeam"
-        :workspace="agentWorkspace"
-        :pi-ready="ready"
-        :has-attachments="hasAgentAttachments()"
-        @save="saveAgents"
-        @connection="remoteServer = $event"
-        @close="agentDialog = false"
-      />
       <ChatRsiDialog
         v-if="rsiPage"
         :page="rsiPage"
-        :config="pendingTeam || agents ? activeSession?.agentRsi : activeSession?.rsi"
-        :remote="!!(pendingTeam ?? agents)?.remote"
-        :read-only="!!(pendingTeam ?? agents)?.remote && remoteServer?.allowEdits === false"
-        :goal="(pendingTeam ?? agents)?.remote ? null : sessionGoal"
+        :config="activeSession?.rsi"
+        :goal="sessionGoal"
         :workspace="workspace"
-        :can-configure="
-          mode === 'craft' && !running && (!agents || !!pendingTeam || agents.mode === 'multi-rsi')
-        "
-        @save="saveRsi"
+        :can-configure="mode === 'craft' && !running"
+        @save="setExecution('rsi', $event)"
         @extend="onControlGoal('resume', $event)"
         @end="onControlGoal('end')"
         @close="closeRsi"
       />
 
       <!-- Todo 进度看板（dsh todo_write 工具实时驱动，可折叠） -->
-      <div v-if="!agents && sessionTodos.length" class="harness-todo-board">
+      <div v-if="sessionTodos.length" class="harness-todo-board">
         <button type="button" class="todo-board-head" @click="todoBoardOpen = !todoBoardOpen">
           <span class="todo-board-title">{{ t('studio.chat.todoBoardTitle') }}</span>
           <span class="todo-board-progress">
@@ -7037,13 +6977,11 @@ onBeforeUnmount(() => {
         :key="activeId"
         class="harness-subagent-board"
         :members="boardMembers"
-        :team="multiTeam"
         :run="agentRun"
         :running="running"
         :native="swarmEnabled"
         :can-edit="!running && !sendQueue.length && mode === 'craft'"
         :live-shells="agentRuntime.liveShells"
-        @configure="openTeamDialog"
         @disable="setSwarm(false)"
         @followup="onSteerSubagent"
       />
@@ -7098,13 +7036,15 @@ onBeforeUnmount(() => {
           @scroll="onChatScroll"
         >
           <div v-if="!messages.length" class="chat-empty">
-            <div class="chat-empty-title">{{ agents ? agentLabel : t('studio.chat.empty') }}</div>
-            <div v-if="agents" class="chat-empty-hint">{{ agentHint }}</div>
+            <div class="chat-empty-title">{{ t('studio.chat.empty') }}</div>
             <div v-if="statusWarn && status?.message" class="chat-empty-hint">
               {{ status.message }}
             </div>
           </div>
-          <template v-for="{ msg, i } in visibleRows" :key="`${activeId}:${i}:${msg.kind}`">
+          <template
+            v-for="({ msg, i }, rowIndex) in visibleRows"
+            :key="`${activeId}:${i}:${msg.kind}`"
+          >
             <template v-if="msg.kind === 'user'">
               <div class="msg-row user">
                 <!-- 操作条：常显在气泡上方，动作均用图标 -->
@@ -7214,7 +7154,7 @@ onBeforeUnmount(() => {
                 msg.state === 'running' ? getSessionRuntime(activeId).replyChars : undefined
               "
               :rsi="
-                msg.state === 'running' && !agents?.remote && sessionGoal?.phase === 'active'
+                msg.state === 'running' && sessionGoal?.phase === 'active'
                   ? sessionGoal.rsi
                   : undefined
               "
@@ -7375,7 +7315,7 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
                 <!-- 上下文追击胶囊（Next-Action Pills）：一键拆 PSD / 2x 超分 / 3D 打光 / 动效延展 -->
-                <div v-if="!agents && nextActionsForAsset(msg).length" class="asset-next-pills">
+                <div v-if="nextActionsForAsset(msg).length" class="asset-next-pills">
                   <button
                     v-for="pill in nextActionsForAsset(msg)"
                     :key="pill.id"
@@ -7622,6 +7562,13 @@ onBeforeUnmount(() => {
               :relative-path="msg.relativePath"
               @preview="previewAsset"
             />
+            <ChatWorkflowCard
+              v-if="activeWorkflow && rowIndex === workflowRow"
+              :workflow="activeWorkflow"
+              :busy="running || !!previewPane?.workflowDirty"
+              @open="showWorkflow"
+              @control="controlWorkflow"
+            />
           </template>
         </div>
 
@@ -7682,7 +7629,7 @@ onBeforeUnmount(() => {
               <span class="send-queue-actions">
                 <!-- Stage 1：盘中实时转向（不中断当前轮次，直接注入） -->
                 <button
-                  v-if="running && !agents"
+                  v-if="running"
                   type="button"
                   class="queue-btn steer"
                   :disabled="item.forcing"
@@ -7738,40 +7685,9 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </div>
-        <div v-if="agents" class="agent-banner">
-          <button
-            type="button"
-            :title="agentLabel + ' · ' + agentHint"
-            :disabled="running || sendQueue.length > 0"
-            @click="agentDialog = true"
-          >
-            <strong>{{ t('studio.chat.agents.' + agents.mode) }}</strong>
-            <span>{{ agentLabel }}</span>
-          </button>
-          <div v-if="agents.remote" class="agent-server">
-            <span :title="agents.remote.project">{{ agents.remote.project }}</span>
-            <a v-if="dashboard" :href="dashboard" target="_blank" rel="noopener noreferrer"
-              >{{ t('studio.chat.agents.dashboard') }} ↗</a
-            >
-          </div>
-        </div>
-        <div v-if="claudeDrawing" class="agent-image-hint" role="status">
-          {{ t('studio.chat.agents.claudeDrawing') }}
-        </div>
-        <div v-else-if="needsImageTools" class="agent-image-hint">
-          <span role="status">{{ t('studio.chat.agents.imageHint') }}</span>
-          <button
-            type="button"
-            :disabled="running || sendQueue.length > 0"
-            @click="switchToPiForImages"
-          >
-            {{ t('studio.chat.agents.switchToPi') }}
-          </button>
-        </div>
         <div class="chat-toolbar">
           <!-- 统一技能面板：展示已安装的市场技能（含画布工作流模板）、GitHub 技能、项目技能与自定义技能 -->
           <div
-            v-if="!agents"
             ref="skillsDropdownRef"
             class="skills-dropdown workflows-dropdown"
             :class="{ open: skillsOpen }"
@@ -7907,7 +7823,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="mode-trigger"
-              :disabled="running || !!agents"
+              :disabled="running"
               @click.stop="modeOpen = !modeOpen"
             >
               <span class="mode-icon-box" :class="`mode-icon-${mode}`">
@@ -8040,7 +7956,7 @@ onBeforeUnmount(() => {
             </ul>
           </div>
           <button
-            v-if="!agents && mode !== 'ask'"
+            v-if="mode !== 'ask'"
             type="button"
             class="sandbox-mode-btn"
             :class="{ unrestricted: !sandboxRestricted, 'just-switched': sandboxJustSwitched }"
@@ -8095,7 +8011,7 @@ onBeforeUnmount(() => {
           <div class="toolbar-end">
             <!-- 会话定时提醒：当 dsh schedule 插件创建了会话内提醒时展示，支持查看与取消 -->
             <div
-              v-if="!agents && sessionSchedules.length > 0"
+              v-if="sessionSchedules.length > 0"
               ref="scheduleDropdownRef"
               class="schedule-dropdown"
             >
@@ -8142,8 +8058,32 @@ onBeforeUnmount(() => {
                 </ul>
               </div>
             </div>
+            <button
+              class="tool-btn local-agents"
+              type="button"
+              :title="agentLabels.open"
+              :aria-label="agentLabels.open"
+              @click.stop="openAgentHub()"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                aria-hidden="true"
+              >
+                <path
+                  d="M3 15a8 8 0 1 1 14 0M10 12l4-5M4 10h2M14 10h2M10 4v2"
+                  stroke-linecap="round"
+                />
+                <circle cx="10" cy="12" r="1.5" />
+              </svg>
+              <span>{{ agentLabels.title }}</span>
+            </button>
             <div
-              v-if="!agents && contextUsageText"
+              v-if="contextUsageText"
               class="context-usage"
               :class="{ warn: usageRatio >= 0.85, unknown: !currentContext?.total }"
               :title="contextUsageText"
@@ -8153,7 +8093,6 @@ onBeforeUnmount(() => {
               <div class="ctx-ring" :style="{ '--ctx-pct': ringPct }" aria-hidden="true" />
             </div>
             <button
-              v-if="!agents"
               class="tool-btn mention"
               :title="t('studio.chat.mentionTitle')"
               @click="mentionOpen = true"
@@ -8230,9 +8169,7 @@ onBeforeUnmount(() => {
             contenteditable="true"
             role="textbox"
             :aria-label="t('studio.chat.placeholder')"
-            :data-placeholder="
-              t(agents ? 'studio.chat.agents.placeholder' : 'studio.chat.composerPlaceholder')
-            "
+            :data-placeholder="t('studio.chat.composerPlaceholder')"
             @input="onComposerInput"
             @paste="onComposerPaste"
             @compositionstart="composing = true"
@@ -8355,52 +8292,35 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="agent-trigger"
-            :class="{ selected: !!agents || swarmEnabled, solo: !needsPi(agents) }"
-            aria-haspopup="dialog"
-            :aria-label="t('studio.chat.agents.title') + ' · ' + agentLabel"
-            :title="
-              mode !== 'craft'
-                ? t('studio.chat.agents.craftOnly')
-                : t('studio.chat.agents.title') + ' · ' + agentLabel
-            "
-            :disabled="running || sendQueue.length > 0 || mode !== 'craft'"
-            @click.stop="agentDialog = true"
+            :class="{ selected: !!activeWorkflow }"
+            :title="t('studio.chat.slashAgentWorkflowDesc')"
+            :aria-label="t('studio.chat.agentFlow')"
+            @click.stop="openOrCreateWorkflow"
           >
             <svg
               viewBox="0 0 20 20"
-              width="15"
-              height="15"
+              width="16"
+              height="16"
               fill="none"
               stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
+              stroke-width="1.6"
               aria-hidden="true"
             >
-              <rect x="3" y="5.5" width="14" height="11" rx="3" />
-              <path d="M10 2v3M1 10v2M19 10v2M7.5 10v2M12.5 10v2" />
+              <circle cx="5" cy="4" r="2.4" />
+              <circle cx="15" cy="6" r="2.4" />
+              <circle cx="5" cy="16" r="2.4" />
+              <path d="M5 6.4v7.2M5 13c0-4 10 0 10-4.6" />
             </svg>
-            <span>{{ swarmEnabled ? 'Pi · Swarm' : agentLabel }}</span>
-            <svg
-              class="caret"
-              viewBox="0 0 12 12"
-              width="10"
-              height="10"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.5"
-              aria-hidden="true"
-            >
-              <path d="M2 4l4 4 4-4" />
-            </svg>
+            <span>{{ t('studio.chat.agentFlow') }}</span>
           </button>
-          <div v-if="needsPi(agents)" ref="modelDropdownRef" class="model-select-wrap">
+          <div ref="modelDropdownRef" class="model-select-wrap">
             <ChatModelPicker
               v-model:open="modelOpen"
               :options="modelOptions"
               :current="currentModel"
               :level="thinkingLevel"
               :execution="execution"
-              :can-persist="mode === 'craft' && !agents"
+              :can-persist="mode === 'craft'"
               :disabled="running"
               @execution="setExecution"
               @library="rsiPage = 'library'"
@@ -8420,7 +8340,7 @@ onBeforeUnmount(() => {
             </svg>
           </button>
           <button
-            v-if="running && !agents && draft.trim()"
+            v-if="running && draft.trim()"
             type="button"
             class="btn steer-btn"
             :title="t('studio.chat.steerNowTitle')"
@@ -8431,8 +8351,8 @@ onBeforeUnmount(() => {
           <button
             v-if="!running || draft.trim()"
             class="btn icon-btn send"
-            :disabled="!draft.trim() || needsImageTools"
-            :title="t(needsImageTools ? 'studio.chat.agents.imageHint' : 'studio.chat.send')"
+            :disabled="!draft.trim()"
+            :title="t('studio.chat.send')"
             @click="onSend"
           >
             <svg
@@ -8464,6 +8384,27 @@ onBeforeUnmount(() => {
       @commit="saveColumns"
       @reset="resetColumn('preview')"
     />
+    <LocalAgentHub
+      v-if="agentHub === 'clients'"
+      :messages="messages"
+      :draft="draft"
+      :workflow="handoffFlow"
+      :initial="handoffSource ? 'pi' : undefined"
+      :workspace="getSessionWorkspace(activeId)"
+      :models="modelOptions"
+      :busy="running || !!previewPane?.workflowDirty"
+      @detected="onAgentDetected"
+      @close="agentHub = undefined"
+      @templates="agentHub = 'templates'"
+      @apply="applyAgentDraft"
+    />
+    <WorkflowTemplates
+      v-if="agentHub === 'templates'"
+      :workflow="activeWorkflow"
+      :busy="running || !!previewPane?.workflowDirty"
+      @close="agentHub = undefined"
+      @apply="applyAgentDraft"
+    />
     <ChatPreviewPane
       :key="previewScope"
       ref="previewPane"
@@ -8472,7 +8413,15 @@ onBeforeUnmount(() => {
       :workspace="fileWorkspace"
       :workspace-name="workspaceLabel"
       :session-id="activeId"
-      :agents="agents"
+      :workflow="activeWorkflow"
+      :workflow-models="modelOptions"
+      :agent-models="agentModels"
+      :workflow-busy="workflowBusy"
+      @workflow-control="controlWorkflow"
+      @workflow-handoff="openAgentHub"
+      @workflow-templates="agentHub = 'templates'"
+      @workflow-output="previewChatFile($event)"
+      @workflow-edit="editWorkflow"
       :class="{ 'column-overlay': columns.preview.overlay }"
       @prompt="appendGameDraft"
       @develop="sendGameGoal"
@@ -11448,121 +11397,36 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.agent-image-hint {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+.local-agents {
+  display: inline-flex;
+  gap: 4px;
   align-items: center;
-  color: var(--text-muted);
-  font-size: 12px;
+  white-space: nowrap;
 }
-.agent-image-hint button {
-  border: 0;
-  background: var(--accent-18);
-  color: var(--accent-fg);
-  border-radius: 6px;
-  padding: 3px 7px;
-  font: inherit;
-  cursor: pointer;
+@container chat-main (max-width:540px) {
+  .local-agents span {
+    display: none;
+  }
 }
-.agent-image-hint button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.agent-banner {
-  display: flex;
-  flex: 1 0 100%;
-  min-width: 0;
-  gap: 6px;
-  align-items: center;
-  font-size: 12px;
-}
-.agent-banner button,
 .agent-trigger {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  border: 0;
-  border-radius: 7px;
-  min-width: 0;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
   background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.agent-banner button {
-  padding: 0;
-  flex: 1;
-  overflow: hidden;
-}
-.agent-server {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 50%;
-  color: var(--text-muted);
-}
-.agent-banner button strong {
-  background: var(--accent-18);
-  color: var(--accent-fg);
-  padding: 3px 6px;
   border-radius: 6px;
-  font-size: 11px;
-  font-weight: 550;
-}
-.agent-banner a {
-  color: var(--accent-fg);
-  text-decoration: none;
   white-space: nowrap;
+  cursor: pointer;
 }
-.agent-banner a:hover {
-  text-decoration: underline;
-}
-.agent-banner button span,
-.agent-server span,
-.agent-trigger span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.agent-trigger {
-  font-size: 12px;
-  padding: 5px 6px;
-  max-width: 110px;
-}
-.agent-trigger.solo {
-  flex: 1;
-  max-width: none;
-}
-.agent-trigger svg {
-  flex: none;
-}
-.agent-trigger:disabled {
-  opacity: 0.65;
-  cursor: default;
-}
+.agent-trigger:hover,
 .agent-trigger.selected {
-  color: var(--accent-fg);
-}
-.agent-trigger:hover:not(:disabled),
-.agent-banner button:hover:not(:disabled) {
+  color: var(--accent);
   background: var(--bg-hover);
 }
 @container chat-main (max-width:420px) {
-  .agent-banner {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
-  .agent-server {
-    flex-basis: 100%;
-    max-width: none;
-    justify-content: space-between;
-  }
-  .agent-trigger:not(.solo) {
-    padding-inline: 3px;
-  }
-  .agent-trigger:not(.solo) :is(span, .caret) {
+  .agent-trigger span {
     display: none;
   }
 }

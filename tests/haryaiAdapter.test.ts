@@ -124,6 +124,31 @@ describe('haryAiAdapter', () => {
     expect(await haryAiAdapter.fetchCatalog(provider(), 'text')).toEqual([])
   })
 
+  it('does not expand untrusted duration ranges into unbounded arrays', async () => {
+    const ranges = [
+      { min: 4, max: 4 },
+      { min: 1, max: 100_000 },
+      { min: -5, max: 8 },
+      { min: 3, max: 2 },
+      { min: 2.5, max: 4 },
+      { min: 1, max: '8' }
+    ]
+    getMock.mockResolvedValueOnce({
+      data: {
+        data: ranges.map((seconds) => ({ id: SEEDANCE, model_type: 'video', api: 'ark', seconds }))
+      }
+    })
+    const rows = await haryAiAdapter.fetchCatalog(provider(), 'video')
+    expect(rows.map((row) => row.capabilities?.supported_durations)).toEqual([
+      [4],
+      [],
+      [],
+      [],
+      [],
+      []
+    ])
+  })
+
   it('sends the key to the official address only', async () => {
     const other = provider({ baseUrl: 'https://relay.example.com/v1' })
     await expect(haryAiAdapter.assertAuth(other)).rejects.toThrow('https://api.haryai.com/v1')
@@ -158,7 +183,8 @@ describe('haryAiAdapter', () => {
           ratio: '16:9',
           generate_audio: false,
           seed: 7
-        }
+        },
+        expect.objectContaining({ maxRedirects: 0 })
       ]
     ])
   })
@@ -207,7 +233,9 @@ describe('haryAiAdapter', () => {
   it.each([
     ['a lost connection', () => Promise.reject(lostConnection)],
     ['a gateway page', () => Promise.reject(httpError(502, '<html>Bad Gateway</html>'))],
-    ['a reply without a task id', () => Promise.resolve({ data: {} })]
+    ['a gateway error', () => Promise.reject(httpError(504, { message: 'upstream timeout' }))],
+    ['a reply without a task id', () => Promise.resolve({ data: {} })],
+    ['a blank task id', () => Promise.resolve({ data: { id: '  ' } })]
   ])('never submits twice after %s and says the video may be charged', async (_name, reply) => {
     postMock.mockImplementationOnce(reply)
     await expect(submit({})).rejects.toThrow('haryai.com')
@@ -267,7 +295,7 @@ describe('haryAiAdapter', () => {
     await haryAiAdapter.generateImage(provider(), NANO_BANANA, input)
     await haryAiAdapter.generateImage(provider(), GPT_IMAGE, input)
     const prompt = 'a cat'
-    expect(postMock.mock.calls).toEqual([
+    expect(postMock.mock.calls.map(([path, body]) => [path, body])).toEqual([
       [
         '/images/generations',
         { model: SEEDREAM, prompt, size: '2048x2048', n: 2, response_format: 'url' }

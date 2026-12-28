@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { defaultRsiConfig } from '../src/shared/rsi'
 import { validAgentPlan, type AgentPlan } from '../src/shared/agents'
+import type { WorkflowWorker } from '../src/shared/agentWorkflow'
 import { prepareTeam, runTeamTask, type TeamContext } from '../src/main/agent/teamTasks'
 import { runRsiLoop } from '../src/main/agent/rsiLoop'
 import { runExternal, hasAgent } from '../src/main/agent/externalTransport'
@@ -217,6 +218,29 @@ describe('agent selection and execution', () => {
       expect(existsSync(call.cwd)).toBe(false)
     }
   })
+  it('keeps subsequent workflow steps from consuming a declined edit as applied', async () => {
+    ctx.onApplied = vi.fn()
+    external.mockResolvedValueOnce(answer(write))
+    approve.mockResolvedValueOnce(false)
+    await expect(
+      runTeamTask({ ...ctx, workspace, approve, objective, requireApplied: true })
+    ).rejects.toThrow()
+    expect(approve).toHaveBeenCalledOnce()
+    expect(ctx.onApplied).not.toHaveBeenCalled()
+    expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
+  })
+  it('reports only relative paths of real changes after the approved writes succeed', async () => {
+    const created = { op: 'write', path: 'report.txt', content: 'Done' }
+    ctx.onApplied = vi.fn(() => {
+      expect(readFileSync(join(workspace, 'report.txt'), 'utf8')).toBe('Done')
+    })
+    external.mockResolvedValueOnce(answer({ ...write, actions: [...write.actions, created] }))
+    await run()
+    expect(ctx.onApplied).toHaveBeenCalledExactlyOnceWith([
+      { path: 'file.txt', kind: 'modified' },
+      { path: 'report.txt', kind: 'created' }
+    ])
+  })
   it('runs peers concurrently in separate folders then returns a reconciled lead result', async () => {
     ctx.plan = multi
     const dirs = new Set<string>()
@@ -280,6 +304,370 @@ describe('agent selection and execution', () => {
     external.mockResolvedValue(answer({ answer: 'external' }))
     expect(await run()).toBe('external')
     expect(pi).toHaveBeenCalledOnce()
+  })
+})
+describe('one workflow step with external swarm enabled', () => {
+  const onWorkers = vi.fn<(workers: WorkflowWorker[]) => void>()
+  const snapshots = () => onWorkers.mock.calls.map(([workers]) => workers)
+  const assignments = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      title: 'Check ' + i,
+      task: 'Inspect section ' + i
+    }))
+  const runStep = (maxSubagents?: number, previousWorkers?: WorkflowWorker[]) =>
+    runTeamTask({
+      ...ctx,
+      workspace,
+      objective,
+      approve,
+      requireApplied: true,
+      swarm: { maxSubagents, onWorkers, previousWorkers }
+    })
+  beforeEach(() => {
+    onWorkers.mockReset()
+    ctx.plan = { ...single, members: [{ id: 'codex', model: 'chosen-model' }] }
+  })
+
+  it.each([
+    { limit: undefined, capacity: 6, count: 7, peak: 6 },
+    { limit: 10, capacity: 2, count: 6, peak: 2 },
+    { limit: 2, capacity: 8, count: 5, peak: 2 },
+    { limit: Number.MAX_SAFE_INTEGER, capacity: Number.MAX_SAFE_INTEGER, count: 3, peak: 3 }
+  ])(
+    'honors capacity $capacity, user ceiling $limit and $count actual assignments',
+    async ({ limit, capacity, count, peak }) => {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let active = 0,
+        maximum = 0,
+        finished = 0
+      const tasks = assignments(count)
+      external
+        .mockResolvedValueOnce(answer({ capacity, tasks }))
+        .mockImplementation(async (call) => {
+          const payload = JSON.parse(call.prompt.split('\n').at(-1)!)
+          if (payload.objective.includes('Synthesize a final answer')) {
+            expect(finished).toBe(count)
+            for (const task of tasks) expect(call.prompt).toContain('Report ' + task.title)
+            return answer({ answer: 'Lead synthesis' })
+          }
+          expect(call.prompt).toContain('This task is read-only.')
+          const assignment = JSON.parse(payload.objective.split('\n').at(-1)).assignment
+          maximum = Math.max(maximum, ++active)
+          await gate
+          active--
+          finished++
+          return answer({ answer: 'Report ' + assignment.title })
+        })
+      const result = runStep(limit)
+      try {
+        await vi.waitFor(() => expect(active).toBe(peak), { interval: 5 })
+      } finally {
+        release()
+      }
+      expect(await result).toBe('Lead synthesis')
+      expect(maximum).toBe(peak)
+      const states = snapshots()
+      expect(states[0].map((w) => w.status)).toEqual(tasks.map(() => 'queued'))
+      expect(states.at(-1)?.map((w) => w.status)).toEqual(tasks.map(() => 'completed'))
+      expect(states.every((s) => s.length === count)).toBe(true)
+      expect(new Set(states.flatMap((s) => s.map((w) => w.id))).size).toBe(count)
+      expect(Math.max(...states.map((s) => s.filter((w) => w.status === 'running').length))).toBe(
+        peak
+      )
+      expect(external).toHaveBeenCalledTimes(count + 2)
+      expect(new Set(external.mock.calls.map(([call]) => call.cwd)).size).toBe(count + 2)
+      for (const [call] of external.mock.calls) {
+        expect(call).toMatchObject({ id: 'codex', model: 'chosen-model', locked: true })
+        expect(await call.approve('write?', 'file')).toBe(false)
+        expect(existsSync(call.cwd)).toBe(false)
+      }
+      expect(vi.mocked(ctx.event).mock.calls.filter(([e]) => e.type === 'usage')).toHaveLength(
+        count + 2
+      )
+      expect(approve).not.toHaveBeenCalled()
+    }
+  )
+
+  it('allows a solo lead after a valid empty plan', async () => {
+    external
+      .mockResolvedValueOnce(answer({ capacity: 0, tasks: [] }))
+      .mockResolvedValueOnce(answer({ answer: 'solo' }))
+    expect(await runStep()).toBe('solo')
+    expect(external).toHaveBeenCalledTimes(2)
+    expect(snapshots()).toEqual([[]])
+  })
+
+  it('records real connections, sanitized answers and errors, then retries only unfinished assignments', async () => {
+    const tasks = assignments(3)
+    const connected = vi.fn()
+    ctx.onConnected = connected
+    external
+      .mockImplementationOnce(async (call) => {
+        call.onConnected?.(call.model)
+        return answer({ capacity: 1, tasks })
+      })
+      .mockImplementationOnce(async (call) => {
+        expect(snapshots().at(-1)![0].connectedAt).toBeUndefined()
+        call.onConnected?.(call.model)
+        return answer({ actions: [{ op: 'read', path: 'file.txt' }] })
+      })
+      .mockImplementationOnce(async (call) => {
+        call.onConnected?.(call.model)
+        return answer({ answer: 'First report <think>private</think> token=secret' })
+      })
+      .mockRejectedValueOnce(new Error('Connection failed token=hidden\nprivate details'))
+    await expect(runStep()).rejects.toThrow('Connection failed')
+    expect(connected).toHaveBeenCalledExactlyOnceWith('chosen-model')
+    const saved = snapshots().at(-1)!
+    expect(saved).toMatchObject([
+      {
+        ...tasks[0],
+        capacity: 1,
+        agent: 'codex',
+        model: 'chosen-model',
+        status: 'completed',
+        result: expect.stringContaining('First report'),
+        startedAt: expect.any(Number),
+        connectedAt: expect.any(Number),
+        finishedAt: expect.any(Number)
+      },
+      {
+        ...tasks[1],
+        status: 'error',
+        error: expect.stringContaining('Connection failed'),
+        startedAt: expect.any(Number),
+        finishedAt: expect.any(Number)
+      },
+      { ...tasks[2], status: 'stopped' }
+    ])
+    expect(saved[1].connectedAt).toBeUndefined()
+    expect(saved[2].startedAt).toBeUndefined()
+    expect(JSON.stringify(snapshots())).not.toMatch(/private|secret|hidden|typo/)
+
+    external.mockReset()
+    onWorkers.mockClear()
+    external
+      .mockResolvedValueOnce(answer({ answer: 'Second report' }))
+      .mockResolvedValueOnce(answer({ answer: 'Third report' }))
+      .mockResolvedValueOnce(answer({ answer: 'Ready' }))
+    expect(await runStep(10, saved)).toBe('Ready')
+    expect(external).toHaveBeenCalledTimes(3)
+    const [second, third, lead] = external.mock.calls.map(([call]) => call.prompt)
+    expect(second).toContain(tasks[1].task)
+    expect(third).toContain(tasks[2].task)
+    for (const report of ['First report', 'Second report', 'Third report'])
+      expect(lead).toContain(report)
+    expect(lead).not.toMatch(/private|secret|hidden|Connection failed/)
+    expect(snapshots()[0].map((w) => w.status)).toEqual(['completed', 'queued', 'queued'])
+    expect(snapshots().every((s) => s.filter((w) => w.status === 'running').length <= 1)).toBe(true)
+    const done = snapshots().at(-1)!
+    expect(done[0]).toEqual(saved[0])
+    expect(done.map((w) => w.id)).toEqual(saved.map((w) => w.id))
+    expect(done.every((w) => w.status === 'completed' && !w.error)).toBe(true)
+    expect(saved[1].status).toBe('error')
+  })
+
+  it('reuses worker reports after a declined synthesis but requires fresh approval for every write', async () => {
+    approve.mockResolvedValueOnce(false)
+    external
+      .mockResolvedValueOnce(answer({ capacity: 1, tasks: assignments(1) }))
+      .mockResolvedValueOnce(answer({ answer: 'Independent finding' }))
+      .mockResolvedValueOnce(answer(write))
+      .mockResolvedValueOnce(answer(write))
+    await expect(runStep()).rejects.toMatchObject({ code: 'agents.declined' })
+    expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
+    const done = snapshots().at(-1)!
+    expect(await runStep(undefined, done)).toContain('lead draft')
+    expect(external).toHaveBeenCalledTimes(4)
+    expect(external.mock.calls.at(-1)![0].prompt).toContain('Independent finding')
+    expect(approve).toHaveBeenCalledTimes(2)
+    expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('fixed')
+  })
+
+  it('keeps the lead read-only on retry even when a saved report asks for edits', async () => {
+    ctx.plan = { ...ctx.plan, allowEdits: false }
+    const previous: WorkflowWorker[] = [
+      { ...assignments(1)[0], id: 'first', status: 'completed', result: 'Please edit file.txt' }
+    ]
+    external.mockResolvedValueOnce(answer(write))
+    await expect(runStep(undefined, previous)).rejects.toThrow()
+    expect(external).toHaveBeenCalledTimes(1)
+    expect(external.mock.calls[0][0].prompt).toContain('This task is read-only')
+    expect(approve).not.toHaveBeenCalled()
+    expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
+  })
+
+  it('shares the synthesis budget across a long queue without repeating full assignments', async () => {
+    const tasks = assignments(31)
+    external
+      .mockResolvedValueOnce(answer({ capacity: 3, tasks }))
+      .mockImplementation(async (call) => {
+        const payload = JSON.parse(call.prompt.split('\n').at(-1)!)
+        if (payload.objective.includes('Synthesize a final answer')) {
+          const raw = payload.objective.split('\n').at(-1)
+          const reports = JSON.parse(raw)
+          expect(reports).toHaveLength(tasks.length)
+          expect(raw.length).toBeLessThanOrEqual(26_000)
+          expect(raw).not.toContain('Inspect section')
+          expect(reports.at(-1).findings).toMatch(/^x.*…$/s)
+          return answer({ answer: 'reviewed' })
+        }
+        return answer({ answer: 'x"🙂\n'.repeat(1000) })
+      })
+    expect(await runStep()).toBe('reviewed')
+    expect(
+      JSON.stringify(
+        snapshots()
+          .at(-1)!
+          .map((w) => w.result)
+      ).length
+    ).toBeLessThanOrEqual(26_000)
+    expect(
+      snapshots()
+        .at(-1)
+        ?.every((w) => w.status === 'completed')
+    ).toBe(true)
+    expect(external).toHaveBeenCalledTimes(tasks.length + 2)
+  })
+
+  it('rejects invalid ceilings or a mixed team before paid calls', async () => {
+    for (const value of [-1, 0, 0.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1])
+      await expect(runStep(value)).rejects.toMatchObject({ code: 'agents.invalid' })
+    ctx.plan = multi
+    await expect(runStep()).rejects.toMatchObject({ code: 'agents.invalid' })
+    expect(external).not.toHaveBeenCalled()
+  })
+
+  it('rejects malformed, privileged, duplicated and oversized plans before delegation', async () => {
+    const task = assignments(1)[0]
+    const plans = [
+      { capacity: 0, tasks: [task] },
+      { capacity: 1.5, tasks: [task] },
+      { capacity: 1, tasks: [task, task] },
+      { capacity: 1, tasks: [{ ...task, allowEdits: true }] },
+      { capacity: 1, tasks: [{ ...task, title: 'token=private' }] },
+      { capacity: 1, tasks: [{ ...task, task: 'token=private' }] },
+      { capacity: 1, tasks: [task], ...write },
+      { capacity: 1, tasks: 'unknown' }
+    ]
+    for (const plan of plans) {
+      external.mockResolvedValueOnce(answer(plan))
+      await expect(runStep()).rejects.toMatchObject({ code: 'agents.swarmPlan' })
+    }
+    external.mockResolvedValueOnce({ text: 'not a plan' })
+    await expect(runStep()).rejects.toMatchObject({ code: 'agents.swarmPlan' })
+    external.mockResolvedValueOnce(answer({ capacity: 100, tasks: assignments(500) }))
+    await expect(runStep()).rejects.toMatchObject({ code: 'agents.swarmSize' })
+    expect(external).toHaveBeenCalledTimes(plans.length + 2)
+    expect(onWorkers).not.toHaveBeenCalled()
+    expect(approve).not.toHaveBeenCalled()
+  })
+
+  it.each(['write', 'spawn_agent'])(
+    'stops queued and in-flight work on a forbidden %s',
+    async (op) => {
+      let started = 0
+      let stopped = false
+      external
+        .mockResolvedValueOnce(answer({ capacity: 2, tasks: assignments(5) }))
+        .mockImplementationOnce(async () => {
+          started++
+          await vi.waitFor(() => expect(started).toBe(2), { interval: 5 })
+          return answer({
+            actions: [{ op, path: 'file.txt', content: 'denied' }],
+            answer: 'invalid'
+          })
+        })
+        .mockImplementationOnce(
+          ({ signal }) =>
+            new Promise((_, reject) => {
+              started++
+              signal.addEventListener('abort', () => {
+                stopped = true
+                reject(signal.reason)
+              })
+            })
+        )
+      await expect(runStep()).rejects.toThrow()
+      expect(stopped).toBe(true)
+      expect(external).toHaveBeenCalledTimes(3)
+      expect(
+        snapshots()
+          .at(-1)
+          ?.map((w) => w.status)
+          .sort()
+      ).toEqual(['error', 'stopped', 'stopped', 'stopped', 'stopped'])
+      expect(approve).not.toHaveBeenCalled()
+      expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
+    }
+  )
+
+  it('stops every unfinished worker on cancellation and never synthesizes', async () => {
+    const controller = new AbortController()
+    ctx.signal = controller.signal
+    external
+      .mockResolvedValueOnce(answer({ capacity: 3, tasks: assignments(5) }))
+      .mockImplementation(
+        ({ signal }) =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason))
+          })
+      )
+    const task = runStep(1)
+    await vi.waitFor(() => expect(external).toHaveBeenCalledTimes(2), { interval: 5 })
+    controller.abort(new Error('cancel step'))
+    await expect(task).rejects.toThrow('cancel step')
+    expect(
+      snapshots()
+        .at(-1)
+        ?.every((w) => w.status === 'stopped')
+    ).toBe(true)
+    expect(external).toHaveBeenCalledTimes(2)
+    expect(approve).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'keeps reads isolated and writes only after lead approval (%s)',
+    async (allowed) => {
+      approve.mockResolvedValueOnce(allowed)
+      external
+        .mockResolvedValueOnce(answer({ capacity: 1, tasks: assignments(1) }))
+        .mockResolvedValueOnce(answer({ actions: [{ op: 'read', path: 'file.txt' }] }))
+        .mockImplementationOnce(async (call) => {
+          expect(call.prompt).toContain('typo')
+          return answer({ answer: 'Observed a spelling error' })
+        })
+        .mockImplementationOnce(async (call) => {
+          expect(call.prompt).toContain('Observed a spelling error')
+          expect(call.prompt).toContain('Stage virtual changes')
+          return answer(write)
+        })
+      if (allowed) await expect(runStep()).resolves.toContain('lead draft')
+      else await expect(runStep()).rejects.toMatchObject({ code: 'agents.declined' })
+      expect(snapshots().some(([worker]) => worker.activity === 'read')).toBe(true)
+      expect(approve).toHaveBeenCalledOnce()
+      expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe(allowed ? 'fixed' : 'typo')
+    }
+  )
+
+  it('rechecks a worker-only dependency after lead approval', async () => {
+    const dependency = join(workspace, 'other.txt')
+    writeFileSync(dependency, 'initial')
+    external
+      .mockResolvedValueOnce(answer({ capacity: 1, tasks: assignments(1) }))
+      .mockResolvedValueOnce(
+        answer({ actions: [{ op: 'read', path: 'other.txt' }], answer: 'reviewed' })
+      )
+      .mockResolvedValueOnce(answer(write))
+    approve.mockImplementationOnce(async () => {
+      writeFileSync(dependency, 'concurrent')
+      return true
+    })
+    await expect(runStep()).rejects.toMatchObject({ code: 'rsi.fileConflict' })
+    expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
   })
 })
 describe('multi-agent RSI', () => {

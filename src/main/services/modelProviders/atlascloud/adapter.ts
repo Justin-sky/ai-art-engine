@@ -15,7 +15,7 @@ import type {
   ModelProviderInstance
 } from '@shared/modelProvider'
 import { ATLASCLOUD_DEFAULT_BASE_URL } from '@shared/modelProvider'
-import { defErrSimple, fail, isAppError } from '@shared/errors/appError'
+import { defErr, defErrSimple, fail, isAppError } from '@shared/errors/appError'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
 import {
   createProviderHttpClient,
@@ -28,6 +28,7 @@ import {
 import { PROVIDER_ERRORS } from '../catalog'
 import { textCatalogRows } from '../textCatalog'
 import { generateOpenAiCompatibleText } from '../openaiCompat'
+import { SINGLE_ATTEMPT_REQUEST } from '../../systemProxyTransport'
 
 type AtlasModelRow = { model?: string; type?: string; displayName?: string; profile?: string }
 
@@ -59,6 +60,13 @@ const E_IMAGE_TIMEOUT = defErrSimple(
   'provider.atlascloud.image-timeout',
   'Atlas Cloud 图片生成等待超时',
   'Timed out waiting for the Atlas Cloud image result'
+)
+
+const E_SUBMIT_UNCLEAR = defErr<{ detail: string }>(
+  'provider.atlascloud.submit-unclear',
+  ({ detail }) => `Atlas Cloud 任务可能已经计费，请先核对任务记录再重新生成：${detail}`,
+  ({ detail }) =>
+    `Atlas Cloud may already have charged for this task. Check your task history before generating again: ${detail}`
 )
 
 /** `https://api.atlascloud.ai/v1` → `https://api.atlascloud.ai`（媒体接口挂在根下） */
@@ -128,10 +136,21 @@ async function submitPrediction(
   endpoint: 'generateImage' | 'generateVideo',
   body: Record<string, unknown>
 ): Promise<AtlasPrediction & { id: string }> {
-  const { data } = await client.post(`${atlasRoot(provider)}${MEDIA_PATH}/${endpoint}`, body)
-  const prediction = unwrap(data)
-  const id = prediction.id?.trim()
-  if (!id) throw fail(PROVIDER_ERRORS.noVideoTaskId)
+  let prediction: AtlasPrediction
+  try {
+    const { data } = await client.post(
+      `${atlasRoot(provider)}${MEDIA_PATH}/${endpoint}`,
+      body,
+      SINGLE_ATTEMPT_REQUEST
+    )
+    prediction = unwrap(data)
+  } catch (err) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined
+    if (status && status >= 400 && status < 500 && status !== 408) throw err
+    throw fail(E_SUBMIT_UNCLEAR, { detail: await readHttpError(err) })
+  }
+  const id = typeof prediction.id === 'string' ? prediction.id.trim() : ''
+  if (!id) throw fail(E_SUBMIT_UNCLEAR, { detail: fail(PROVIDER_ERRORS.noVideoTaskId).message })
   return { ...prediction, id }
 }
 
@@ -220,7 +239,10 @@ export const atlasCloudAdapter: ModelProviderAdapter = {
       const deadline = Date.now() + IMAGE_POLL_TIMEOUT_MS
       while (Date.now() < deadline) {
         await sleep(IMAGE_POLL_INTERVAL_MS)
-        const prediction = await getPrediction(client, provider, id)
+        const prediction = await getPrediction(client, provider, id).catch(async (err) => {
+          // 已拿到任务 ID，查询中断不能让图片容灾逻辑再创建一个付费任务。
+          throw fail(E_SUBMIT_UNCLEAR, { detail: `${id}: ${await readHttpError(err)}` })
+        })
         const status = mapStatus(prediction.status)
         if (status === 'failed') {
           throw fail(PROVIDER_ERRORS.actionFailed, {
@@ -236,7 +258,7 @@ export const atlasCloudAdapter: ModelProviderAdapter = {
           return { images, model: modelId }
         }
       }
-      throw fail(E_IMAGE_TIMEOUT)
+      throw fail(E_SUBMIT_UNCLEAR, { detail: `${id}: ${fail(E_IMAGE_TIMEOUT).message}` })
     } catch (err) {
       if (isAppError(err)) throw err
       throw fail(PROVIDER_ERRORS.actionFailed, {

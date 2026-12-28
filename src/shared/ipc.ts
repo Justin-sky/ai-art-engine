@@ -72,6 +72,8 @@ export const IpcChannels = {
   // Project
   PROJECT_CREATE: 'project:create',
   PROJECT_OPEN: 'project:open',
+  PROJECT_RESTORE_LAST: 'project:restore-last',
+  CHAT_PROJECT_IS_DIRECTORY: 'chat-project:is-directory',
   PROJECT_SAVE: 'project:save',
   PROJECT_GET_RECENT: 'project:get-recent',
   PROJECT_REMOVE_RECENT: 'project:remove-recent',
@@ -431,6 +433,10 @@ export const IpcChannels = {
   /** Harness：查询 DeepSeek Harness (dsh) 接入状态（Node / dsh / MCP / 密钥） */
   HARNESS_STATUS: 'harness:status',
   AGENT_CATALOG: 'harness:agent-catalog',
+  AGENT_MODELS: 'harness:agent-models',
+  AGENT_ACCOUNT_STATUS: 'harness:agent-account-status',
+  AGENT_LOGIN: 'harness:agent-login',
+  WORKFLOW_CONTROL: 'harness:workflow-control',
   /** Harness：运行一次对话任务（main 进程 spawn dsh） */
   HARNESS_RUN: 'harness:run',
   /** Harness：排队并等到本轮 dsh 结束（图节点 Cook） */
@@ -1108,6 +1114,7 @@ export interface BlenderPrevizRenderResult {
 
 /** Harness：DeepSeek Harness (dsh) 接入状态（Chat 面板顶部状态条展示） */
 export interface HarnessStatus {
+  workflows?: Array<{ sessionId: string; workflow: import('./agentWorkflow').AgentWorkflow }>
   /** 执行 dsh 所用 Node 版本（应用内置 Node 优先，显示为「内置」） */
   nodeVersion: string
   /** Node 版本是否满足 dsh 建议 */
@@ -1153,6 +1160,16 @@ export interface SetHarnessSandboxModeInput {
 
 /** Harness：一次对话任务输入（渲染层 → 主进程） */
 export interface HarnessRunInput {
+  agentWorkflow?: import('./agentWorkflow').AgentWorkflow
+  /** Only assigned by the main process during execution. */
+  workflowNode?: {
+    workflowId: string
+    nodeId: string
+    attempt: number
+    maxSubagents?: number
+    permission?: import('./agentWorkflow').WorkflowPermission
+    previousWorkers?: import('./agentWorkflow').WorkflowWorker[]
+  }
   gameDevelopment?: GameBinding
   agents?: import('./agents').AgentPlan
   /** Explicit opt-in for native Pi delegation on this interactive Craft turn only. */
@@ -1752,6 +1769,8 @@ export interface SteerHarnessTurnResult {
 
 /** 子代理并发实时树中的单个子代理状态视图 */
 export interface HarnessSubagentView {
+  result?: string
+  error?: string
   sessionId: string
   parentSessionId?: string
   anchorCallId?: string
@@ -1819,6 +1838,8 @@ export type ShellTermination = 'timeout' | 'cancelled'
 
 /** Harness：任务事件流核心载荷 */
 export type HarnessEventCore =
+  | { type: 'workflow-plan'; workflow: import('./agentWorkflow').AgentWorkflow }
+  | { type: 'workflow-state'; workflow: import('./agentWorkflow').AgentWorkflow }
   | { type: 'assistant'; text: string }
   /** 已确认的公开阶段正文，替换当前未定稿增量。空字符串仅撤回未确认的临时增量。 */
   | { type: 'progress_note'; text: string }
@@ -1926,6 +1947,8 @@ export type HarnessEventCore =
       type: 'subagent'
       subagents: HarnessSubagentView[]
     }
+  /** A canvas write or execution dispatched by this chat session. */
+  | { type: 'canvas-operation'; sessionId: string }
   | {
       /** 画布 / 异步作业响应式事件通知 */
       type: 'canvas-event'
@@ -2139,6 +2162,8 @@ export interface SeparateAudioResult {
 export interface StudioApi {
   createProject: (input: CreateProjectInput) => Promise<OpenProjectResult>
   openProject: (projectJsonPath: string) => Promise<OpenProjectResult>
+  restoreLastProject: () => Promise<OpenProjectResult | null>
+  isChatProjectDirectory: (path: string) => Promise<boolean>
   saveProject: (config: ProjectConfig) => Promise<void>
   getRecentProjects: () => Promise<string[]>
   /** 仅从最近列表移除，不删除工程文件 */
@@ -2651,6 +2676,15 @@ export interface StudioApi {
 
   /** Harness：查询 DeepSeek Harness 接入状态 */
   getHarnessStatus: () => Promise<HarnessStatus>
+  listAgentModels: (id: import('./agents').ExternalAgentId) => Promise<string[]>
+  getAgentAccountStatus: (
+    id: import('./agentAccountStatus').AccountAgentId,
+    refresh?: boolean
+  ) => Promise<import('./agentAccountStatus').AgentAccountStatus>
+  loginAgent: (
+    id: import('./agentAccountStatus').AccountAgentId
+  ) => Promise<import('./agentAccountStatus').AgentLoginResult>
+  controlAgentWorkflow: (input: import('./agentWorkflow').WorkflowControl) => Promise<boolean>
   agentCatalog: (
     connection?: import('./agents').AgentConnection | null
   ) => Promise<import('./agents').AgentCatalog>

@@ -1,27 +1,18 @@
 <script setup lang="ts">
-/**
- * Machinations.io 1:1 完整复刻工作台（6 大区域组装）：
- *  ① 顶部导航栏：Logo + 可编辑标题 + Build | Scenarios 切换 + Export 下拉 + 运行节点 + 完成返回
- *  ② 左侧图标导航栏（Agent / Templates / Resources / Params / Layers / Clips / History / Docs）+ 滑出抽屉 MxDrawer
- *  ③ 中央无限白底点阵画布 MxCanvas（悬浮 13 按钮工具栏 + 缩放控制 + 动态资源球动画）
- *  ④ 右侧属性检查器 MxInspector
- *  ⑤ 底部 Results 折线图与节点自然语言趋势卡片 + Runtime Debugger
- *  ⑥ 最底部播放控制栏（Play / Step / Play again / Scrubber / Forecast）
- */
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GraphNode } from '@shared/graph'
 import {
-  createMxFromTemplate,
+  hasMxSimpleMacros,
   exportMxForecastCsv,
   exportMxGodotGd,
   exportMxRunCsv,
   exportMxToMermaid,
   exportMxUnityCs,
   normalizeMxDocument,
-  type MxDocument,
-  type MxTemplateId
+  type MxDocument
 } from '@shared/gameAssets'
+import { readMechanicsDocument } from './mechanicsSimulation'
 import { useGraphNodeRun } from '../../../composables/useGraphNodeRun'
 import { editorDiveKey } from '../../../features/graph/model/editorDive'
 import { graphEditorHosts } from '../../../features/graph/model/graphEditorHosts'
@@ -48,109 +39,74 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
-const { t, locale } = useI18n()
-const isEn = computed(() =>
-  String(locale.value || '')
-    .toLowerCase()
-    .startsWith('en')
-)
+const { t } = useI18n()
 const editorDive = inject(editorDiveKey, null)
 const workspace = useWorkspaceStore()
 const nodeRef = computed(() => props.node)
 const hostIdRef = computed(() => props.hostId ?? '')
-const { toggleRun } = useGraphNodeRun(nodeRef, hostIdRef)
+const { toggleRun, runStatus, blocked } = useGraphNodeRun(nodeRef, hostIdRef)
+const running = computed(() => runStatus.value === 'running' || runStatus.value === 'pending')
+const errorMessage = ref('')
 
-const pipelineUi = computed(() =>
-  isEn.value
-    ? {
-        pushNumericalBtn: 'Numerical Studio',
-        pushNumericalTip:
-          'Create or connect downstream Numerical System and open its Dive workbench',
-        pushNovelBtn: 'Novel Studio',
-        pushNovelTip: 'Create or connect downstream Novel Generator and open its Dive workbench',
-        pushGameSystemBtn: 'GDD Studio',
-        pushGameSystemTip:
-          'Create or connect downstream Game System Plan and open its Dive workbench',
-        complexityTip:
-          'Switch between 3-element Simple Creation Mode and full 10-element Pro Blueprint Mode (auto-converts inline macros ⇄ explicit nodes)',
-        simpleModeBtn: 'Simple Create',
-        proModeBtn: 'Pro Blueprint',
-        playableDeckBtn: 'Playable Deck',
-        playableDeckTip:
-          'Open the Interactive Playable Card & HUD Prototype to test your mechanics like a real card/RPG game',
-        downstreamMenuBtn: 'Downstream'
-      }
-    : {
-        pushNumericalBtn: '数值系统', // cjk-ok
-        pushNumericalTip: '自动创建或连接下游「数值系统」节点并进入游戏数值与战力配表工作台', // cjk-ok
-        pushNovelBtn: '创建小说', // cjk-ok
-        pushNovelTip: '自动创建或连接下游「创建小说」节点并进入连载小说工作台', // cjk-ok
-        pushGameSystemBtn: '策划案生成', // cjk-ok
-        pushGameSystemTip: '自动创建或连接下游「策划案生成」节点并进入游戏策划案工作台', // cjk-ok
-        complexityTip:
-          '在「3图元极简创造模式」与「10图元专业蓝图模式」间双向切换（自动折叠/展开底层 Source/Drain/End/Delay/保底闭环）', // cjk-ok
-        simpleModeBtn: '极简创造', // cjk-ok
-        proModeBtn: '专业蓝图', // cjk-ok
-        playableDeckBtn: '卡片试玩', // cjk-ok
-        playableDeckTip: '将画布机制实时转化为可点击的「RPG状态槽 + 技能/合成卡牌」直接上手试玩', // cjk-ok
-        downstreamMenuBtn: '下游联动' // cjk-ok
-      }
-)
-
-function persistNodeParams(patch: Record<string, unknown>): void {
-  if (!props.hostId) return
-  graphEditorHosts.updateNode(props.hostId, props.node.id, patch)
-  graphEditorHosts.bumpRevision()
-}
-
-function loadInitialDoc(): MxDocument {
-  const raw = String(props.node.params.gameEconomyDiagramJson ?? '').trim()
-  if (raw) {
-    try {
-      return normalizeMxDocument(JSON.parse(raw))
-    } catch {
-      // ignore invalid json
-    }
+function loadDocument(): MxDocument {
+  try {
+    return readMechanicsDocument(props.node.params)
+  } catch {
+    errorMessage.value = t('mx.top.invalidFile')
+    return readMechanicsDocument({ ...props.node.params, gameEconomyDiagramJson: '' })
   }
-  const preset = String(props.node.params.gameEconomyPreset ?? 'roguelike_run') as MxTemplateId
-  return createMxFromTemplate(preset)
 }
 
-const store = createMxStudioStore(loadInitialDoc())
-if (store.complexityMode.value === 'simple') {
+const store = createMxStudioStore(loadDocument())
+store.inspectorOpen.value = false
+store.resultsOpen.value = false
+store.forecastRuns.value = store.doc.value.settings.runs
+// Opening an existing diagram must never rewrite its topology.
+if (props.node.params.gameEconomyDiagramJson) {
+  store.complexityMode.value = hasMxSimpleMacros(store.doc.value) ? 'simple' : 'pro'
+} else {
   store.switchComplexityMode('simple', true)
-}
-const initialRunsParam = Number(props.node.params.gameEconomyMonteCarloRuns)
-if (initialRunsParam >= 5) {
-  store.forecastRuns.value = Math.min(500, Math.round(initialRunsParam))
+  store.clearRuns()
 }
 provideMxStudioStore(store)
 
 const canvasRef = ref<InstanceType<typeof MxCanvas> | null>(null)
-const exportOpen = ref(false)
-const downstreamOpen = ref(false)
+const activeMenu = ref<'export' | 'links' | 'more' | ''>('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
+const studioRef = ref<HTMLElement | null>(null)
 
+watch(
+  () => [store.selection.nodes, store.selection.edges] as const,
+  ([nodes, edges]) => {
+    const selected = nodes.length + edges.length > 0
+    store.inspectorOpen.value = selected
+    if (selected && (studioRef.value?.clientWidth ?? 0) < 960) store.drawer.value = ''
+  }
+)
+watch(
+  () => store.doc.value.settings.runs,
+  (runs) => {
+    store.forecastRuns.value = runs
+  }
+)
 let lastPersistedJson = JSON.stringify(store.doc.value)
-let lastSeenPreset = String(props.node.params.gameEconomyPreset ?? '')
 
 // 同步画布内部改动回 GraphNode.params（用轻量版本号替代整棵 MxDocument 深度递归监听，并在拖拽期间挂起落盘）
 let syncTimer: ReturnType<typeof setTimeout> | null = null
-function flushPersistNodeParams(): void {
+function flushPersistNodeParams(force = false): void {
   if (syncTimer) {
     clearTimeout(syncTimer)
     syncTimer = null
   }
+  if (!props.hostId) return
   const doc = store.doc.value
-  const runsCount = store.forecastRuns.value
   const serialized = JSON.stringify(doc)
-  if (serialized === lastPersistedJson) return
+  if (!force && serialized === lastPersistedJson) return
   lastPersistedJson = serialized
-  persistNodeParams({
+  graphEditorHosts.updateNode(props.hostId, props.node.id, {
     gameEconomyDiagramJson: serialized,
     gameEconomySteps: doc.settings.steps,
-    gameEconomyMonteCarloRuns: runsCount,
-    gameEconomyRuns: runsCount,
+    gameEconomyMonteCarloRuns: doc.settings.runs,
     gameEconomySeed: doc.settings.seed
   })
 }
@@ -166,48 +122,55 @@ function schedulePersistNodeParams(): void {
 }
 
 watch(
-  () => [store.docRevision.value, store.forecastRuns.value, store.isCanvasDragging.value] as const,
-  ([, , dragging]) => {
+  () => [store.docRevision.value, store.isCanvasDragging.value] as const,
+  ([, dragging]) => {
     if (!dragging) schedulePersistNodeParams()
   }
 )
 
-// 仅在切换至数值工作台模式时深度监听 workbench 子树（支持表单 v-model 直绑）；画布构建模式下返回 null 零遍历开销
-watch(
-  () => (store.mode.value === 'workbench' ? store.doc.value.workbench : null),
-  (wb) => {
-    if (wb) schedulePersistNodeParams()
-  },
-  { deep: true }
-)
+function showDiagram(doc: MxDocument): void {
+  // replaceDoc folds explicit rules in simple mode, so choose the representation first.
+  const simple = hasMxSimpleMacros(doc)
+  store.complexityMode.value = 'pro'
+  store.replaceDoc(doc)
+  if (simple) store.switchComplexityMode('simple', false)
+  if (store.resultsOpen.value) store.playAgain()
+  void nextTick(() => canvasRef.value?.fitToScreen())
+}
 
-// 监听来自右侧 AI 会话面板（mcp__studio__graph_edit）或属性检查器的外部参数热更新
+// Listen to the inspector and externally edited diagrams, including seed-only updates.
 watch(
-  () => [props.node.params.gameEconomyDiagramJson, props.node.params.gameEconomyPreset] as const,
-  ([rawJson, rawPreset]) => {
-    const jsonStr = String(rawJson ?? '').trim()
-    const presetStr = String(rawPreset ?? '').trim()
-    if (jsonStr && jsonStr !== lastPersistedJson) {
-      try {
-        const nextDoc = normalizeMxDocument(JSON.parse(jsonStr))
-        lastPersistedJson = JSON.stringify(nextDoc)
-        lastSeenPreset = presetStr
-        store.replaceDoc(nextDoc)
-        store.playAgain()
-        setTimeout(() => canvasRef.value?.fitToScreen(), 40)
-        return
-      } catch {
-        // ignore invalid json
-      }
-    }
-    if (presetStr && presetStr !== lastSeenPreset && !jsonStr) {
-      lastSeenPreset = presetStr
-      const nextDoc = createMxFromTemplate(presetStr as MxTemplateId)
-      lastPersistedJson = JSON.stringify(nextDoc)
-      store.replaceDoc(nextDoc)
-      store.playAgain()
-      setTimeout(() => canvasRef.value?.fitToScreen(), 40)
-    }
+  () => {
+    const p = props.node.params
+    return [
+      p.gameEconomyDiagramJson,
+      p.gameEconomyPreset,
+      p.gameEconomySteps,
+      p.gameEconomyMonteCarloRuns,
+      p.gameEconomySeed
+    ] as const
+  },
+  ([raw, preset, steps, runs, seed], previous) => {
+    if (
+      raw === previous[0] &&
+      preset === previous[1] &&
+      steps === previous[2] &&
+      runs === previous[3] &&
+      seed === previous[4]
+    )
+      return
+    const settings = store.doc.value.settings
+    if (
+      raw === lastPersistedJson &&
+      settings.steps === steps &&
+      settings.runs === runs &&
+      settings.seed === seed
+    )
+      return
+    const next = loadDocument()
+    if (JSON.stringify(next) === lastPersistedJson) return
+    showDiagram(next)
+    lastPersistedJson = JSON.stringify(store.doc.value)
   }
 )
 
@@ -220,42 +183,31 @@ onMounted(() => {
     undo: () => store.undo(),
     redo: () => store.redo()
   })
-  // 首次打开自动执行一次 Play again 填充底部图表与趋势卡片（与截图一致）
-  if (!store.runs.value.length) {
-    store.playAgain()
-  }
-  const initialRaw = String(props.node.params.gameEconomyDiagramJson ?? '').trim()
-  if (initialRaw && initialRaw !== lastPersistedJson) {
-    persistNodeParams({
-      gameEconomyDiagramJson: lastPersistedJson,
-      gameEconomySteps: store.doc.value.settings.steps
-    })
-  }
-  setTimeout(() => canvasRef.value?.fitToScreen(), 50)
+  void nextTick(() => canvasRef.value?.fitToScreen())
 })
 
 onBeforeUnmount(() => {
   unregisterHistory?.()
   unregisterHistory = null
   store.stopTimer()
-  if (syncTimer) {
-    flushPersistNodeParams()
-  }
+  flushPersistNodeParams()
 })
 
 const navItems: Array<{ id: Exclude<MxDrawerKind, ''>; icon: string; labelKey: string }> = [
-  { id: 'agents', icon: '🤖', labelKey: 'mx.nav.agents' },
   { id: 'templates', icon: '⊞', labelKey: 'mx.nav.templates' },
   { id: 'blocks', icon: '❖', labelKey: 'mx.nav.blocks' },
   { id: 'resources', icon: '◉', labelKey: 'mx.nav.resources' },
   { id: 'params', icon: '(x)', labelKey: 'mx.nav.params' },
   { id: 'layers', icon: '☰', labelKey: 'mx.nav.layers' },
+  { id: 'agents', icon: 'AI', labelKey: 'mx.nav.agents' },
   { id: 'clips', icon: '⧉', labelKey: 'mx.nav.clips' },
   { id: 'history', icon: '⟲', labelKey: 'mx.nav.history' },
   { id: 'docs', icon: '?', labelKey: 'mx.nav.docs' }
 ]
 
 function toggleDrawer(id: Exclude<MxDrawerKind, ''>): void {
+  activeMenu.value = ''
+  if ((studioRef.value?.clientWidth ?? 0) < 960) store.inspectorOpen.value = false
   store.drawer.value = store.drawer.value === id ? '' : id
   if (store.drawer.value === 'params') {
     store.ensureScenariosReady()
@@ -303,7 +255,7 @@ function downloadFile(filename: string, content: string, mime = 'text/plain;char
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
-  exportOpen.value = false
+  activeMenu.value = ''
 }
 
 const safeSlug = computed(
@@ -318,12 +270,11 @@ function exportFormat(
   fmt: 'svg' | 'png' | 'gd' | 'cs' | 'mmd' | 'run_csv' | 'fc_csv' | 'json'
 ): void {
   const doc = store.doc.value
+  activeMenu.value = ''
   if (fmt === 'svg') {
     canvasRef.value?.exportSvgDiagram(safeSlug.value)
-    exportOpen.value = false
   } else if (fmt === 'png') {
     canvasRef.value?.exportPngDiagram(safeSlug.value)
-    exportOpen.value = false
   } else if (fmt === 'gd') {
     downloadFile(`${safeSlug.value}_economy.gd`, exportMxGodotGd(doc))
   } else if (fmt === 'cs') {
@@ -354,46 +305,28 @@ function exportFormat(
 }
 
 function triggerImportJson(): void {
-  exportOpen.value = false
+  activeMenu.value = ''
   fileInputRef.value?.click()
 }
 
-function onImportFile(e: Event): void {
-  const file = (e.target as HTMLInputElement).files?.[0]
+async function onImportFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
   if (!file) return
-  const reader = new FileReader()
-  reader.onload = () => {
-    try {
-      const parsed = normalizeMxDocument(JSON.parse(String(reader.result ?? '')))
-      store.replaceDoc(parsed)
-      store.playAgain()
-      setTimeout(() => canvasRef.value?.fitToScreen(), 30)
-    } catch {
-      // ignore invalid file
-    }
+  input.value = ''
+  try {
+    const parsed = JSON.parse(await file.text())
+    if (!Array.isArray(parsed?.nodes) || !Array.isArray(parsed?.edges)) throw new Error()
+    showDiagram(normalizeMxDocument(parsed))
+    errorMessage.value = ''
+  } catch {
+    errorMessage.value = t('mx.top.invalidFile')
   }
-  reader.readAsText(file)
 }
 
-async function runGraphNode(): Promise<void> {
-  persistNodeParams({
-    gameEconomyDiagramJson: JSON.stringify(store.doc.value),
-    gameEconomySteps: store.doc.value.settings.steps,
-    gameEconomyMonteCarloRuns: store.forecastRuns.value,
-    gameEconomyRuns: store.forecastRuns.value,
-    gameEconomySeed: store.doc.value.settings.seed
-  })
-  await toggleRun()
-}
-
-function flushDocToNodeParams(): void {
-  persistNodeParams({
-    gameEconomyDiagramJson: JSON.stringify(store.doc.value),
-    gameEconomySteps: store.doc.value.settings.steps,
-    gameEconomyMonteCarloRuns: store.forecastRuns.value,
-    gameEconomyRuns: store.forecastRuns.value,
-    gameEconomySeed: store.doc.value.settings.seed
-  })
+function runGraphNode(): void {
+  if (!running.value) flushPersistNodeParams(true)
+  toggleRun()
 }
 
 async function switchToDownstreamDive(
@@ -417,314 +350,149 @@ async function switchToDownstreamDive(
   }
 }
 
-function pushAndOpenDownstreamNumerical(): void {
-  flushDocToNodeParams()
-  const hostId = props.hostId
-  if (!hostId) return
-  const doc = graphEditorHosts.getDocument(hostId)
-  let numNode: GraphNode | null = null
-  if (doc?.edges) {
-    for (const edge of doc.edges) {
-      if (edge.source === props.node.id) {
-        const tgt = graphEditorHosts.getNode(hostId, edge.target)
-        if (tgt?.typeId === 'game.numerical') {
-          numNode = tgt
-          break
-        }
-      }
-    }
-  }
-  if (!numNode) {
-    const newId = graphEditorHosts.addNode(hostId, {
-      typeId: 'game.numerical',
-      title: isEn.value ? 'Numerical System' : '数值系统', // cjk-ok
-      position: {
-        x: (props.node.position?.x ?? 260) + 380,
-        y: props.node.position?.y ?? 200
-      },
-      linkFrom: [{ nodeId: props.node.id, portId: 'out-text' }]
-    })
-    if (newId) {
-      numNode = graphEditorHosts.getNode(hostId, newId)
-    }
-  }
-  if (!numNode) return
-  switchToDownstreamDive(
-    'game.workbench',
-    numNode.id,
-    numNode.title?.trim() || (isEn.value ? 'Numerical System' : '数值系统') // cjk-ok
-  )
-}
+const destinations = [
+  { typeId: 'game.numerical', label: 'mx.top.numerical', view: 'game.workbench' },
+  { typeId: 'asset.gameSystem', label: 'mx.top.gdd', view: 'gameSystem.workbench' },
+  { typeId: 'asset.novel', label: 'mx.top.novel', view: 'novel.workbench' }
+] as const
+type Destination = (typeof destinations)[number]
 
-function pushAndOpenDownstreamNovel(): void {
-  flushDocToNodeParams()
+const downstream = computed(() => {
   const hostId = props.hostId
-  if (!hostId) return
-  const doc = graphEditorHosts.getDocument(hostId)
-  let novelNode: GraphNode | null = null
-  if (doc?.edges) {
-    for (const edge of doc.edges) {
-      if (edge.source === props.node.id) {
-        const tgt = graphEditorHosts.getNode(hostId, edge.target)
-        if (tgt?.typeId === 'asset.novel' || tgt?.typeId === 'novel.outline') {
-          novelNode = tgt
-          break
-        }
-      }
-    }
-  }
-  if (!novelNode) {
-    novelNode = graphEditorHosts.findNode(
-      hostId,
-      (n) => n.typeId === 'asset.novel' || n.typeId === 'novel.outline'
+  const connected = graphEditorHosts
+    .listEdges(hostId)
+    .filter((edge) => edge.source === props.node.id && edge.sourcePort === 'out-text')
+    .map((edge) => graphEditorHosts.getNode(hostId, edge.target))
+  return destinations.flatMap((dest) => {
+    const nodes = connected.filter(
+      (node): node is GraphNode =>
+        node?.typeId === dest.typeId ||
+        (dest.typeId === 'asset.novel' && node?.typeId === 'novel.outline')
     )
-  }
-  if (!novelNode) {
-    const newId = graphEditorHosts.addNode(hostId, {
-      typeId: 'asset.novel',
-      title: isEn.value ? 'Novel Studio' : '创建小说', // cjk-ok
-      position: {
-        x: (props.node.position?.x ?? 260) + 380,
-        y: (props.node.position?.y ?? 200) - 60
-      },
-      linkFrom: [{ nodeId: props.node.id, portId: 'out-text' }]
-    })
-    if (newId) {
-      novelNode = graphEditorHosts.getNode(hostId, newId)
-    }
-  } else {
-    const edges = graphEditorHosts.getDocument(hostId)?.edges ?? []
-    if (!edges.some((e) => e.source === props.node.id && e.target === novelNode!.id)) {
-      graphEditorHosts.connectNodes(hostId, props.node.id, novelNode.id, 'out-text', 'in-economy')
-    }
-  }
-  if (!novelNode) return
-  switchToDownstreamDive(
-    'novel.workbench',
-    novelNode.id,
-    novelNode.title?.trim() || (isEn.value ? 'Novel Studio' : '创建小说') // cjk-ok
-  )
-}
+    return (nodes.length ? nodes : [null]).map((node) => ({ dest, node }))
+  })
+})
 
-function pushAndOpenDownstreamGameSystem(): void {
-  flushDocToNodeParams()
+function openDestination(dest: Destination, linked: GraphNode | null): void {
+  activeMenu.value = ''
   const hostId = props.hostId
   if (!hostId) return
-  const doc = graphEditorHosts.getDocument(hostId)
-  let gsNode: GraphNode | null = null
-  if (doc?.edges) {
-    for (const edge of doc.edges) {
-      if (edge.source === props.node.id) {
-        const tgt = graphEditorHosts.getNode(hostId, edge.target)
-        if (tgt?.typeId === 'asset.gameSystem') {
-          gsNode = tgt
-          break
-        }
-      }
-    }
-  }
-  if (!gsNode) {
-    gsNode = graphEditorHosts.findNode(hostId, (n) => n.typeId === 'asset.gameSystem')
-  }
-  const existingNovel = graphEditorHosts.findNode(hostId, (n) => n.typeId === 'asset.novel')
-  if (!gsNode) {
-    const linkSources: { nodeId: string; portId?: string }[] = [
-      { nodeId: props.node.id, portId: 'out-text' }
-    ]
-    if (existingNovel) {
-      linkSources.push({ nodeId: existingNovel.id, portId: 'out-all' })
-    }
-    const newId = graphEditorHosts.addNode(hostId, {
-      typeId: 'asset.gameSystem',
-      title: isEn.value ? 'Game System Plan' : '策划案生成', // cjk-ok
+  flushPersistNodeParams(true)
+  const title = linked?.title?.trim() || t(dest.label)
+  const id =
+    linked?.id ??
+    graphEditorHosts.addNode(hostId, {
+      typeId: dest.typeId,
+      title,
       position: {
-        x: (props.node.position?.x ?? 260) + (existingNovel ? 760 : 380),
-        y: (props.node.position?.y ?? 200) + 120
+        x: props.node.position.x + (props.node.size?.w ?? 260) + 100,
+        y:
+          props.node.position.y +
+          downstream.value.filter((item) => item.node).length * ((props.node.size?.h ?? 230) + 48)
       },
-      linkFrom: linkSources
+      linkFrom: [{ nodeId: props.node.id, portId: 'out-text', targetPort: 'in-economy' }]
     })
-    if (newId) {
-      gsNode = graphEditorHosts.getNode(hostId, newId)
-    }
-  } else {
-    const edges = graphEditorHosts.getDocument(hostId)?.edges ?? []
-    if (!edges.some((e) => e.source === props.node.id && e.target === gsNode!.id)) {
-      graphEditorHosts.connectNodes(hostId, props.node.id, gsNode.id, 'out-text', 'in-economy')
-    }
-    if (
-      existingNovel &&
-      !edges.some((e) => e.source === existingNovel.id && e.target === gsNode!.id)
-    ) {
-      graphEditorHosts.connectNodes(hostId, existingNovel.id, gsNode.id, 'out-all', 'in')
-    }
+  if (!id || !downstream.value.some(({ node }) => node?.id === id)) {
+    errorMessage.value = t('mx.top.linkFailed')
+    return
   }
-  if (!gsNode) return
-  switchToDownstreamDive(
-    'gameSystem.workbench',
-    gsNode.id,
-    gsNode.title?.trim() || (isEn.value ? 'Game System Plan' : '策划案生成') // cjk-ok
-  )
+  void switchToDownstreamDive(dest.view, id, title)
+}
+
+function enterScenarios(): void {
+  store.resultsTab.value = 'results'
+  store.enterScenariosMode()
+  // The comparison strip already exposes each tunable parameter.
+  store.drawer.value = ''
+  store.inspectorOpen.value = false
+  void nextTick(() => canvasRef.value?.fitToScreen())
+}
+
+function changeComplexity(event: Event): void {
+  const mode = (event.target as HTMLSelectElement).value
+  store.switchComplexityMode(mode === 'pro' ? 'pro' : 'simple', true)
+  void nextTick(() => canvasRef.value?.fitToScreen())
 }
 </script>
 
 <template>
-  <div
-    class="mx-studio"
-    @click="
-      () => {
-        exportOpen = false
-        downstreamOpen = false
-      }
-    "
-  >
-    <!-- ═════════════ ① 顶部导航栏 ═════════════ -->
+  <div ref="studioRef" class="mx-studio" @click="activeMenu = ''" @keydown.esc="activeMenu = ''">
     <header class="mx-topbar">
       <div class="mx-topbar-left">
-        <div class="mx-brand" title="Machinations Studio">
-          <svg viewBox="0 0 24 24" width="18" height="18">
-            <polygon points="12,3 21,19 3,19" fill="none" stroke="#dc2626" stroke-width="2.2" />
-            <circle cx="12" cy="14" r="3.2" fill="#2563eb" />
+        <button
+          type="button"
+          class="mx-top-btn mx-back"
+          :title="t('mx.top.done')"
+          @click="emit('close')"
+        >
+          <svg
+            viewBox="0 0 18 18"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            aria-hidden="true"
+          >
+            <path d="M8 3 2 9l6 6M2 9h14" />
           </svg>
-        </div>
+        </button>
         <input
           type="text"
           class="mx-title-input"
+          :aria-label="t('mx.top.diagram')"
+          :title="store.doc.value.title"
           :value="store.doc.value.title"
-          @input="
+          @change="
             store.mutate((d) => {
               d.title = ($event.target as HTMLInputElement).value
             }, 'title')
           "
+          @keydown.enter="($event.target as HTMLInputElement).blur()"
         />
       </div>
-
-      <!-- 中央 Build | Scenarios 模式切换胶囊 + 极简创造 ⇄ 专业蓝图 双向编译切换 -->
       <div class="mx-topbar-center">
-        <div class="mx-mode-pill mx-complexity-pill" :title="pipelineUi.complexityTip">
-          <button
-            type="button"
-            class="mx-mode-btn"
-            :class="{ 'is-active': store.complexityMode.value === 'simple' }"
-            @click="store.switchComplexityMode('simple', true)"
-          >
-            🧩 {{ pipelineUi.simpleModeBtn }}
-          </button>
-          <button
-            type="button"
-            class="mx-mode-btn"
-            :class="{ 'is-active': store.complexityMode.value === 'pro' }"
-            @click="store.switchComplexityMode('pro', true)"
-          >
-            📐 {{ pipelineUi.proModeBtn }}
-          </button>
-        </div>
-
-        <button
-          type="button"
-          class="mx-top-btn"
-          :class="{ 'is-active': store.resultsOpen.value && store.resultsTab.value === 'playable' }"
-          :title="pipelineUi.playableDeckTip"
-          @click="
-            () => {
-              if (store.resultsOpen.value && store.resultsTab.value === 'playable') {
-                store.resultsTab.value = 'results'
-              } else {
-                store.resultsTab.value = 'playable'
-                store.resultsOpen.value = true
-              }
-            }
-          "
-        >
-          🎮 {{ pipelineUi.playableDeckBtn }}
-        </button>
-
         <div class="mx-mode-pill">
           <button
             type="button"
             class="mx-mode-btn"
-            :class="{
-              'is-active': store.mode.value === 'build'
-            }"
-            @click="store.enterBuildMode()"
+            :aria-pressed="store.mode.value === 'build'"
+            :class="{ 'is-active': store.mode.value === 'build' }"
+            @click="store.mode.value !== 'build' && store.enterBuildMode()"
           >
             {{ t('mx.top.build') }}
           </button>
           <button
             type="button"
             class="mx-mode-btn"
-            :class="{
-              'is-active': store.mode.value === 'scenarios'
-            }"
-            @click="store.enterScenariosMode()"
+            :aria-pressed="store.mode.value === 'scenarios'"
+            :class="{ 'is-active': store.mode.value === 'scenarios' }"
+            @click="enterScenarios"
           >
             {{ t('mx.top.scenarios') }}
           </button>
         </div>
-
         <select
-          v-if="store.mode.value === 'scenarios' && store.doc.value.scenarios.length"
           class="mx-scenario-select"
-          :value="store.doc.value.activeScenarioId ?? ''"
-          @change="store.selectScenario(($event.target as HTMLSelectElement).value || undefined)"
+          :value="store.complexityMode.value"
+          :title="t('mx.top.complexity')"
+          @change="changeComplexity"
         >
-          <option value="">Baseline</option>
-          <option v-for="sc in store.doc.value.scenarios" :key="sc.id" :value="sc.id">
-            {{ sc.name }}
-          </option>
+          <option value="simple">{{ t('mx.top.simple') }}</option>
+          <option value="pro">{{ t('mx.top.pro') }}</option>
         </select>
-
-        <button
-          v-if="store.mode.value === 'scenarios'"
-          type="button"
-          class="mx-top-btn"
-          :title="t('mx.results.compareAllTip')"
-          @click="store.runAllScenariosCompare()"
-        >
-          ⇄ {{ t('mx.results.compare') }}
-        </button>
       </div>
-
-      <!-- 右侧导出与执行 -->
       <div class="mx-topbar-right">
-        <button
-          type="button"
-          class="mx-top-btn mx-top-toggle"
-          :class="{ 'is-toggle-on': store.showNodeLabels.value }"
-          :aria-pressed="store.showNodeLabels.value"
-          :title="`${t('mx.canvas.showNodeLabels')} (${store.showNodeLabels.value ? 'ON' : 'OFF'})`"
-          @click="store.showNodeLabels.value = !store.showNodeLabels.value"
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <path
-              d="M2.2 12.2L5.1 3.8h1.5l2.9 8.4H8.1l-.65-2.1H4.25l-.65 2.1H2.2zm2.45-3.25h2.4L5.85 5.3l-1.2 3.65zM10.5 7.4c0-1.05.85-1.7 2.15-1.7 1.25 0 2.05.6 2.05 1.75v3.3c0 .55.05 1.05.15 1.45h-1.25l-.1-.75c-.4.55-1.05.85-1.8.85-1.05 0-1.8-.65-1.8-1.6 0-1.05.85-1.6 2.3-1.75l1.25-.12v-.38c0-.5-.35-.8-.95-.8-.55 0-.88.25-.98.65l-1.02-.2zm3 1.75l-1.05.12c-.75.08-1.12.35-1.12.82 0 .42.35.68.88.68.75 0 1.29-.52 1.29-1.25v-.37z"
-              fill="currentColor"
-            />
-            <path
-              v-if="!store.showNodeLabels.value"
-              d="M2.2 13.8L13.8 2.2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-            />
-          </svg>
-          <span>{{ t('mx.top.nodeLabels') }}</span>
-        </button>
-
         <div class="mx-export-wrap" @click.stop>
           <button
             type="button"
             class="mx-top-btn"
-            @click="
-              () => {
-                exportOpen = !exportOpen
-                downstreamOpen = false
-              }
-            "
+            :aria-expanded="activeMenu === 'export'"
+            @click="activeMenu = activeMenu === 'export' ? '' : 'export'"
           >
-            ⇣ {{ t('mx.top.export') }} ▾
+            {{ t('mx.top.export') }} ▾
           </button>
-          <div v-if="exportOpen" class="mx-export-menu">
+          <div v-if="activeMenu === 'export'" class="mx-export-menu">
             <button type="button" @click="exportFormat('png')">
               <svg class="mx-exp-svg" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <rect
@@ -786,81 +554,78 @@ function pushAndOpenDownstreamGameSystem(): void {
           <button
             type="button"
             class="mx-top-btn"
-            @click="
-              () => {
-                downstreamOpen = !downstreamOpen
-                exportOpen = false
-              }
-            "
+            :aria-expanded="activeMenu === 'links'"
+            @click="activeMenu = activeMenu === 'links' ? '' : 'links'"
           >
-            🔗 {{ pipelineUi.downstreamMenuBtn }} ▾
+            {{ t('mx.top.linked') }} ▾
           </button>
-          <div v-if="downstreamOpen" class="mx-export-menu">
+          <div v-if="activeMenu === 'links'" class="mx-export-menu">
             <button
+              v-for="{ dest, node } in downstream"
+              :key="node?.id ?? dest.typeId"
               type="button"
-              :title="pipelineUi.pushNumericalTip"
-              @click="
-                () => {
-                  downstreamOpen = false
-                  pushAndOpenDownstreamNumerical()
-                }
-              "
+              @click="openDestination(dest, node)"
             >
-              <span>⚔️ {{ pipelineUi.pushNumericalBtn }}</span>
-            </button>
-            <button
-              type="button"
-              :title="pipelineUi.pushNovelTip"
-              @click="
-                () => {
-                  downstreamOpen = false
-                  pushAndOpenDownstreamNovel()
-                }
-              "
-            >
-              <span>📚 {{ pipelineUi.pushNovelBtn }}</span>
-            </button>
-            <button
-              type="button"
-              :title="pipelineUi.pushGameSystemTip"
-              @click="
-                () => {
-                  downstreamOpen = false
-                  pushAndOpenDownstreamGameSystem()
-                }
-              "
-            >
-              <span>🕹️ {{ pipelineUi.pushGameSystemBtn }}</span>
+              <span class="mx-target">{{ node?.title || t(dest.label) }}</span>
+              <span class="mx-link-action">{{ t(node ? 'mx.top.open' : 'mx.top.create') }}</span>
             </button>
           </div>
         </div>
-
-        <button type="button" class="mx-top-btn is-run" @click="runGraphNode">
-          ⚡ {{ t('mx.top.bakeToNode') }}
-        </button>
-
-        <button type="button" class="mx-top-btn is-done" @click="emit('close')">
-          {{ t('mx.top.done') }}
+        <button
+          v-if="props.hostId"
+          type="button"
+          class="mx-top-btn is-run"
+          :disabled="blocked && !running"
+          :title="running ? t('graph.nodeRun.stop') : t('mx.top.bakeHint')"
+          @click="runGraphNode"
+        >
+          {{ running ? t('graph.nodeRun.stop') : t('mx.top.bakeToNode') }}
         </button>
       </div>
     </header>
-
-    <!-- ═════════════ 主工作区（左栏 + 抽屉 + 画布/结果 + 右侧检查器） ═════════════ -->
+    <div v-if="errorMessage" class="mx-alert" role="alert">
+      {{ errorMessage }}
+      <button type="button" class="mx-top-btn" @click="errorMessage = ''">×</button>
+    </div>
     <div class="mx-main">
-      <!-- ② 左侧图标导航栏 -->
       <nav v-show="store.mode.value !== 'workbench'" class="mx-left-rail">
         <button
-          v-for="item in navItems"
+          v-for="item in navItems.slice(0, 5)"
           :key="item.id"
           type="button"
           class="mx-rail-btn"
           :class="{ 'is-active': store.drawer.value === item.id }"
+          :aria-pressed="store.drawer.value === item.id"
           @click="toggleDrawer(item.id)"
         >
-          <span class="mx-rail-ico">{{ item.icon }}</span>
+          <span class="mx-rail-ico" aria-hidden="true">{{ item.icon }}</span>
           <span class="mx-rail-lbl">{{ t(item.labelKey) }}</span>
         </button>
+        <button
+          type="button"
+          class="mx-rail-btn"
+          :aria-expanded="activeMenu === 'more'"
+          :class="{
+            'is-active':
+              activeMenu === 'more' ||
+              navItems.slice(5).some((item) => store.drawer.value === item.id)
+          }"
+          @click.stop="activeMenu = activeMenu === 'more' ? '' : 'more'"
+        >
+          <span class="mx-rail-ico" aria-hidden="true">···</span>
+          <span class="mx-rail-lbl">{{ t('mx.nav.more') }}</span>
+        </button>
       </nav>
+      <div v-if="activeMenu === 'more'" class="mx-export-menu mx-tools-menu">
+        <button
+          v-for="item in navItems.slice(5)"
+          :key="item.id"
+          type="button"
+          @click="toggleDrawer(item.id)"
+        >
+          {{ t(item.labelKey) }}
+        </button>
+      </div>
 
       <!-- 滑出抽屉 -->
       <MxDrawer v-show="store.mode.value !== 'workbench'" @fit-view="canvasRef?.fitToScreen()" />
@@ -873,14 +638,13 @@ function pushAndOpenDownstreamGameSystem(): void {
           class="mx-scenarios-bar"
         >
           <div class="mx-sc-bar-left">
-            <span class="mx-sc-bar-tag">⇄ {{ t('mx.top.scenarios') }}</span>
             <button
               type="button"
               class="mx-sc-pill"
               :class="{ 'is-active': !store.doc.value.activeScenarioId }"
               @click="store.selectScenario(undefined)"
             >
-              Baseline
+              {{ t('mx.top.baseline') }}
             </button>
             <button
               v-for="sc in store.doc.value.scenarios"
@@ -893,7 +657,7 @@ function pushAndOpenDownstreamGameSystem(): void {
               {{ sc.name }}
             </button>
             <button type="button" class="mx-sc-pill is-add" @click="store.addScenario()">
-              + Scenario
+              + {{ t('mx.top.addScenario') }}
             </button>
           </div>
 
@@ -905,7 +669,7 @@ function pushAndOpenDownstreamGameSystem(): void {
                 step="0.1"
                 class="mx-sc-param-input"
                 :value="getScenarioParamVal(p.name, p.value)"
-                @input="updateScenarioParamVal(p.name, ($event.target as HTMLInputElement).value)"
+                @change="updateScenarioParamVal(p.name, ($event.target as HTMLInputElement).value)"
               />
               <span
                 v-if="formatScenarioDelta(p.name, p.value)"
@@ -944,19 +708,18 @@ function pushAndOpenDownstreamGameSystem(): void {
   flex-direction: column;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   overflow: hidden;
+  container: studio / inline-size;
 }
-
 .mx-topbar {
-  height: 44px;
-  padding: 0 12px;
+  padding: 7px 10px;
+  gap: 10px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  flex-shrink: 0;
   z-index: 25;
 }
 .mx-topbar-left,
@@ -964,27 +727,27 @@ function pushAndOpenDownstreamGameSystem(): void {
 .mx-topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
 }
-.mx-brand {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.mx-topbar-left {
+  flex: 1;
+  min-width: 110px;
+}
+.mx-topbar-right {
+  margin-left: auto;
 }
 .mx-title-input {
-  width: clamp(120px, 15vw, 220px);
+  width: 100%;
+  max-width: 340px;
   min-width: 0;
-  padding: 4px 8px;
+  padding: 5px 7px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text);
+  text-overflow: ellipsis;
   background: transparent;
 }
 .mx-title-input:hover {
@@ -1036,6 +799,8 @@ function pushAndOpenDownstreamGameSystem(): void {
   top: calc(100% + 4px);
   right: 0;
   min-width: 224px;
+  max-height: min(420px, 70vh);
+  overflow-y: auto;
   width: max-content;
   padding: 4px;
   background: var(--bg-elevated);
@@ -1076,54 +841,74 @@ function pushAndOpenDownstreamGameSystem(): void {
 
 .mx-top-btn {
   height: 30px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
+  padding: 0 9px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: var(--bg-elevated);
+  background: transparent;
   color: var(--text);
   font-size: 12px;
-  font-weight: 600;
   cursor: pointer;
 }
-.mx-top-btn:hover {
+.mx-top-btn:hover,
+.mx-top-btn[aria-expanded='true'] {
   background: var(--bg-hover);
 }
-.mx-top-toggle {
+.mx-back {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 9px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-.mx-top-toggle.is-toggle-on {
-  background: var(--accent-12);
-  border-color: var(--accent);
-  color: var(--accent);
+  padding: 0 6px;
 }
 .mx-top-btn.is-run {
-  background: var(--accent-12);
-  border-color: var(--accent);
+  background: var(--accent);
+  color: white;
+  font-weight: 600;
+}
+.mx-top-btn.is-run:hover {
+  filter: brightness(1.08);
+}
+.mx-top-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.mx-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 12px;
+  font-size: 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+.mx-link-action {
+  margin-left: auto;
   color: var(--accent);
 }
-.mx-top-btn.is-done {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
+.mx-target {
+  max-width: 180px;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
-.mx-top-btn.is-done:hover {
-  background: var(--accent-hover, #1d4ed8);
-}
-
 .mx-main {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   overflow: hidden;
 }
-
+.mx-main .mx-tools-menu {
+  top: min(210px, 40%);
+  bottom: auto;
+  left: 58px;
+  right: auto;
+  min-width: 120px;
+  max-height: 60%;
+  overflow-y: auto;
+}
 .mx-left-rail {
-  width: 56px;
+  width: 58px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-width: none;
   flex-shrink: 0;
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
@@ -1156,16 +941,62 @@ function pushAndOpenDownstreamGameSystem(): void {
   font-weight: 600;
 }
 .mx-rail-ico {
-  font-size: 14px;
-  line-height: 1.1;
-  font-weight: 700;
+  font-size: 17px;
+  line-height: 20px;
+  font-weight: 600;
 }
 .mx-rail-lbl {
-  font-size: 9px;
-  text-align: center;
-  line-height: 1.1;
+  font-size: 10.5px;
+  line-height: 14px;
+  overflow-wrap: anywhere;
 }
-
+.mx-main :deep(.mx-inspector.is-collapsed) {
+  position: absolute;
+  right: 0;
+  top: 110px;
+  width: 28px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-right: none;
+  border-radius: 6px 0 0 6px;
+  z-index: 14;
+}
+@container studio (max-width: 960px) {
+  .mx-main :deep(.mx-drawer) {
+    position: absolute;
+    z-index: 18;
+    left: 58px;
+    top: 0;
+    bottom: 0;
+    max-width: calc(100% - 80px);
+    box-shadow: 4px 0 20px rgba(0, 0, 0, 0.1);
+  }
+  .mx-topbar {
+    gap: 5px;
+  }
+  .mx-topbar-right {
+    gap: 0;
+  }
+  .mx-mode-btn {
+    padding: 4px 8px;
+  }
+  .mx-top-btn {
+    padding: 0 6px;
+  }
+}
+@container studio (max-width: 760px) {
+  .mx-main :deep(.mx-inspector:not(.is-collapsed)) {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 18;
+    max-width: calc(100% - 80px);
+  }
+  .mx-topbar-center {
+    order: 3;
+  }
+}
 .mx-center-col {
   flex: 1;
   min-width: 0;
@@ -1176,6 +1007,8 @@ function pushAndOpenDownstreamGameSystem(): void {
 
 .mx-scenarios-bar {
   display: flex;
+  max-height: 25%;
+  overflow-y: auto;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -1191,13 +1024,6 @@ function pushAndOpenDownstreamGameSystem(): void {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-
-.mx-sc-bar-tag {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--accent);
-  padding-right: 4px;
 }
 
 .mx-sc-pill {

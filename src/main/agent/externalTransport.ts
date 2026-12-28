@@ -13,6 +13,8 @@ export interface ExternalRequest {
   model?: string
   signal: AbortSignal
   approve: (question: string, detail: string) => Promise<boolean>
+  /** The native client started, or an ACP session was opened and configured. */
+  onConnected?: (model?: string) => void
   onText: (delta: string) => void
   /** Cumulative generated text length. Locked jobs expose only this counter. */
   onOutput?: (chars: number) => void
@@ -122,6 +124,7 @@ function acp(
   const queue: { method: string; params: Row }[] = []
   let serial = 0
   let sessionId = ''
+  let modelId = input.model
   let method = ''
   let messageId: unknown
   let pending: string | number | undefined
@@ -152,14 +155,17 @@ function acp(
         })
       else queue.push({ method: 'session/set_mode', params: { sessionId, modeId: safe } })
     }
+    const model = options.find((o) => o.category === 'model' || o.id === 'model')
     if (input.model) {
-      const model = options.find((o) => o.category === 'model' || o.id === 'model')
       if (model)
         queue.push({
           method: 'session/set_config_option',
           params: { sessionId, configId: model.id, value: input.model }
         })
       else queue.push({ method: 'session/set_model', params: { sessionId, modelId: input.model } })
+    } else {
+      const current = model?.currentValue ?? row(session.models).currentModelId
+      if (typeof current === 'string' && /^\w[\w./:@+-]{0,127}$/.test(current)) modelId = current
     }
     queue.push({
       method: 'session/prompt',
@@ -277,6 +283,7 @@ function acp(
         return
       }
       const next = queue.shift()!
+      if (next.method === 'session/prompt') input.onConnected?.(modelId)
       request(next.method, next.params)
     }
   }
@@ -461,6 +468,13 @@ export async function runExternal(input: ExternalRequest): Promise<Result> {
     else if (rpc) rpc.start()
     else {
       clearTimeout(setup)
+      // launch() is async and Node can emit 'spawn' before the caller resumes.
+      // A pid is assigned only for a successfully spawned child.
+      if (child.pid) input.onConnected?.(model)
+      else
+        child.once('spawn', () => {
+          if (!settled && !signal.aborted) input.onConnected?.(model)
+        })
       child.stdin.end(prompt)
     }
   })

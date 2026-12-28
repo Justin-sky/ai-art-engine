@@ -30,6 +30,7 @@ interface ProjectModel {
 type PreviewResult = OpenHarnessFileResult | ProjectModel
 type Content =
   | { kind: 'game' }
+  | { kind: 'workflow' }
   | { kind: 'changes'; review: ChatPreviewChanges }
   | { kind: 'loading' }
   | { kind: 'failed'; error?: string }
@@ -157,7 +158,7 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
   const active = shallowRef<PreviewTab>()
   let requestId = 0
   function isFile(tab: PreviewTab): boolean {
-    return tab.content.kind !== 'changes' && tab.content.kind !== 'game'
+    return !['changes', 'game', 'workflow'].includes(tab.content.kind)
   }
 
   // The basename may only resolve to an existing tab after the IPC response.
@@ -180,20 +181,23 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
     active.value = tab
   }
 
-  function openGame(name: string): void {
-    const tab = tabs.find((item) => item.content.kind === 'game')
+  // These tabs represent the current conversation, never a path on disk.
+  function openSessionTab(kind: 'game' | 'workflow', name: string): void {
+    const tab = tabs.find((item) => item.content.kind === kind)
     if (tab) active.value = tab
     else
       activate(
         shallowReactive<PreviewTab>({
           requestId: ++requestId,
-          key: '\0game',
+          key: '\0' + kind,
           name,
           file: { path: name },
-          content: { kind: 'game' }
+          content: { kind }
         })
       )
   }
+  const openGame = (name: string) => openSessionTab('game', name)
+  const openWorkflow = (name: string) => openSessionTab('workflow', name)
 
   // Reviews never go through file IPC. A real file named "Changes" has its own tab.
   function openChanges(review: ChatPreviewChanges, name: string): void {
@@ -255,5 +259,15 @@ export function createPreviewTabs(read: (file: ChatPreviewFile) => Promise<Previ
     active.value = undefined
   }
 
-  return { tabs, active, openFile, openGame, openChanges, chooseMatch, closeTab, clear }
+  return {
+    tabs,
+    active,
+    openFile,
+    openGame,
+    openWorkflow,
+    openChanges,
+    chooseMatch,
+    closeTab,
+    clear
+  }
 }

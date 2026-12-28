@@ -3,7 +3,7 @@
     <div class="head">
       <h2>{{ displayTitle }}</h2>
       <div class="head-actions">
-        <span class="spec-badge">{{ nodeBadge }}</span>
+        <span v-if="nodeBadge" class="spec-badge">{{ nodeBadge }}</span>
         <button type="button" class="workbench-btn" @click="openWorkbench">
           {{ t('gameNodes.workbench.openBtn') }}
         </button>
@@ -528,27 +528,27 @@
 
     <!-- 4. game.economy: Machinations 游戏经济与数值平衡模拟 -->
     <section v-else-if="node.typeId === 'game.economy'" class="panel-card">
-      <div class="grid-2">
+      <div class="grid2">
         <label class="field">
           <span>{{ t('gameNodes.economy.stepsLabel') }}</span>
           <input
             type="number"
-            min="10"
-            max="200"
-            step="5"
-            :value="node.params.gameEconomySteps ?? 50"
-            @change="onNumberParam('gameEconomySteps', $event)"
+            min="1"
+            max="500"
+            step="1"
+            :value="simulation.steps"
+            @change="onSimulationChange('steps', $event)"
           />
         </label>
         <label class="field">
           <span>{{ t('gameNodes.economy.runsLabel') }}</span>
           <input
             type="number"
-            min="5"
-            max="200"
-            step="5"
-            :value="node.params.gameEconomyMonteCarloRuns ?? 40"
-            @change="onNumberParam('gameEconomyMonteCarloRuns', $event)"
+            min="1"
+            max="500"
+            step="1"
+            :value="simulation.runs"
+            @change="onSimulationChange('runs', $event)"
           />
         </label>
       </div>
@@ -559,12 +559,12 @@
           <input
             type="number"
             step="1"
-            :value="node.params.gameEconomySeed ?? 2026"
-            @change="onNumberParam('gameEconomySeed', $event)"
+            :value="simulation.seed"
+            @change="onSimulationChange('seed', $event)"
           />
         </label>
         <button type="button" class="dice-btn" @click="randomizeEconomySeed">
-          🎲 {{ t('gameNodes.levelMap.randomSeed') }}
+          {{ t('gameNodes.levelMap.randomSeed') }}
         </button>
       </div>
 
@@ -575,14 +575,9 @@
 
     <!-- 5. game.numerical: 战斗公式、成长曲线与战力封顶模拟 -->
     <section v-else-if="node.typeId === 'game.numerical'" class="panel-card">
-      <div class="section-title">{{ isEn ? 'Numerical System' : '数值系统工作台' }}</div>
-
       <label class="field">
         <span>{{ isEn ? 'Numerical Preset' : '数值体系预设' }}</span>
-        <select
-          :value="node.params.gameNumericalPreset ?? 'short_drama_progression'"
-          @change="onStringParam('gameNumericalPreset', $event)"
-        >
+        <select :value="numericalPreset" @change="onNumericalPresetChange">
           <option v-for="preset in MX_WORKBENCH_PRESETS" :key="preset.id" :value="preset.id">
             {{ isEn ? preset.nameEn : preset.nameZh }}
           </option>
@@ -611,6 +606,16 @@ import {
   type UiStylePreset
 } from '@shared/gameAssets'
 import type { GraphNodeParams } from '@shared/graph'
+import {
+  resolveGameSimulationSettings,
+  type GameSimulationSettings
+} from '@shared/gameAssets/gameSimulationSettings'
+import {
+  normalizeSimulationInput,
+  readMechanicsDocument,
+  simulationParamPatch
+} from './dive/machinations/mechanicsSimulation'
+import { promptAlert, promptConfirm } from '../composables/useStudioPrompt'
 import GraphNodeRunControl from './GraphNodeRunControl.vue'
 import GraphNodeOutputPreview from './GraphNodeOutputPreview.vue'
 import { useStudioI18n } from '../composables/useStudioI18n'
@@ -654,6 +659,18 @@ const { runStatus, isGraphRunning, blocked, toggleRun } = useGraphNodeRun(node)
 const typeLabel = computed(() => (node.value?.typeId ? graphTypeLabel(node.value.typeId) : ''))
 const displayTitle = useNodeDisplayTitle(node, typeLabel)
 
+const simulation = computed(() => {
+  const params = node.value?.params ?? {}
+  try {
+    return readMechanicsDocument(params).settings
+  } catch {
+    return resolveGameSimulationSettings(params)
+  }
+})
+const numericalPreset = computed(
+  () => node.value?.params.gameNumericalPreset ?? 'slay_the_spire_dbg'
+)
+
 const nodeBadge = computed(() => {
   switch (node.value?.typeId) {
     case 'game.pbrTile':
@@ -669,9 +686,7 @@ const nodeBadge = computed(() => {
     case 'game.levelMap':
       return `${node.value.params.gameLevelWidth ?? 32}×${node.value.params.gameLevelHeight ?? 20}`
     case 'game.economy':
-      return `MC ${node.value.params.gameEconomyMonteCarloRuns ?? 40}×${node.value.params.gameEconomySteps ?? 50}t`
-    case 'game.numerical':
-      return String(node.value.params.gameNumericalPreset ?? 'short_drama_progression')
+      return `${simulation.value.runs} × ${simulation.value.steps}`
     default:
       return ''
   }
@@ -690,11 +705,9 @@ const nodeHint = computed(() => {
     case 'game.levelMap':
       return t('gameNodes.levelMap.hint')
     case 'game.economy':
-      return t('gameNodes.economy.hint')
+      return t('gameNodes.workbench.mechanicsHint')
     case 'game.numerical':
-      return isEn.value
-        ? 'Double-click to open Numerical System Workbench (Combat Kernel, Power Envelope, Multiplier Audit & Loot Odds)'
-        : '双击进入数值系统工作台（战斗帧推演、战力封顶曲线、伤害乘区稀释与掉落保底精算）' // cjk-ok
+      return t('gameNodes.workbench.numericalHint')
     default:
       return ''
   }
@@ -735,15 +748,48 @@ function onStringParam(key: keyof GraphNodeParams, event: Event): void {
     } as Partial<GraphNodeParams>)
     return
   }
-  if (key === 'gameNumericalPreset') {
-    const wb = createMxWorkbenchPreset(val as MxWorkbenchPresetId)
-    patchParams({
-      gameNumericalPreset: val as MxWorkbenchPresetId,
-      gameNumericalWorkbenchJson: JSON.stringify(wb)
-    })
-    return
-  }
   patchParams({ [key]: val } as Partial<GraphNodeParams>)
+}
+
+async function onNumericalPresetChange(event: Event): Promise<void> {
+  const select = event.target as HTMLSelectElement
+  const preset = select.value as MxWorkbenchPresetId
+  const previous = numericalPreset.value
+  select.value = previous
+  const id = node.value?.id
+  const host = hostId.value
+  if (!id || !host || preset === previous) return
+  const raw = node.value?.params.gameNumericalWorkbenchJson
+  const next = createMxWorkbenchPreset(preset)
+  if (raw?.trim()) {
+    const title = t('gameNodes.workbench.switchPreset')
+    try {
+      const existing = JSON.parse(raw)
+      if (!existing || typeof existing !== 'object' || Array.isArray(existing)) throw new Error()
+      next.domainTables = existing.domainTables
+    } catch {
+      await promptAlert({ title, message: t('gameNodes.workbench.invalidWorkbench') })
+      return
+    }
+    if (!(await promptConfirm({ title, message: t('gameNodes.workbench.replacePreset') }))) return
+    if (
+      host !== hostId.value ||
+      id !== node.value?.id ||
+      previous !== numericalPreset.value ||
+      raw !== node.value.params.gameNumericalWorkbenchJson
+    )
+      return
+  }
+  patchParams({ gameNumericalPreset: preset, gameNumericalWorkbenchJson: JSON.stringify(next) })
+}
+
+function onSimulationChange(key: keyof GameSimulationSettings, event: Event): void {
+  if (!node.value) return
+  const input = event.target as HTMLInputElement
+  const current = simulation.value[key]
+  const next = normalizeSimulationInput(key, input.valueAsNumber, current)
+  input.value = String(next)
+  if (next !== current) patchParams(simulationParamPatch(node.value.params, key, next))
 }
 
 function randomizeLevelSeed(): void {
@@ -751,7 +797,10 @@ function randomizeLevelSeed(): void {
 }
 
 function randomizeEconomySeed(): void {
-  patchParams({ gameEconomySeed: Math.floor(100 + Math.random() * 99000) })
+  if (node.value)
+    patchParams(
+      simulationParamPatch(node.value.params, 'seed', Math.floor(100 + Math.random() * 99000))
+    )
 }
 
 function openWorkbench(): void {
@@ -788,6 +837,7 @@ function openWorkbench(): void {
 
 .head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -851,6 +901,7 @@ function openWorkbench(): void {
 }
 
 .field {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -859,6 +910,7 @@ function openWorkbench(): void {
 
 .field input,
 .field select {
+  max-width: 100%;
   padding: 5px 8px;
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
@@ -869,7 +921,7 @@ function openWorkbench(): void {
 
 .grid2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 

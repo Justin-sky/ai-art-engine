@@ -22,6 +22,7 @@ import {
 import { PROVIDER_ERRORS } from '../catalog'
 import { parseGeneratedImages, referenceToBlob } from '../openaiCompat'
 import { buildVolcengineArkVideoContent } from '../volcengineArk/adapter'
+import { SINGLE_ATTEMPT_REQUEST } from '../../systemProxyTransport'
 
 type HaryAiModel = {
   id: string
@@ -46,6 +47,8 @@ const NAME = { zh: 'HaryAI', en: 'HaryAI' }
 /** 视频任务与图片接口同一主机、不同版本路径（方舟格式） */
 const VIDEO_TASKS_URL = 'https://api.haryai.com/api/v3/contents/generations/tasks'
 const DEFAULT_VIDEO_SECONDS = 5
+// 模型目录来自外部，过大的区间不展开为逐秒下拉选项。
+const MAX_CATALOG_SECONDS = 3600
 const IMAGE_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9']
 const VIDEO_ASPECT_RATIOS = ['adaptive', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
 /** 分辨率档位 → 总像素；Seedream 与 GPT-Image 按像素宽高指定尺寸 */
@@ -67,9 +70,9 @@ const E_BASE_URL = defErrSimple(
 const E_SUBMIT_UNCLEAR = defErr<{ detail: string }>(
   'provider.haryai.submit-unclear',
   ({ detail }) =>
-    `没有收到 HaryAI 的明确答复，视频可能已经开始生成并计费，请先到 https://haryai.com/zh/dashboard 确认再重新生成：${detail}`,
+    `没有收到 HaryAI 的明确答复，任务可能已经开始生成并计费，请先到 https://haryai.com/zh/dashboard 确认再重新生成：${detail}`,
   ({ detail }) =>
-    `No clear answer from HaryAI: the video may have started and be charged. Check https://haryai.com/en/dashboard before generating again: ${detail}`
+    `No clear answer from HaryAI: the task may have started and be charged. Check https://haryai.com/en/dashboard before generating again: ${detail}`
 )
 
 function createHaryAiHttpClient(
@@ -104,13 +107,21 @@ function toCatalogModel(model: HaryAiModel): CatalogModel {
     }
   }
   const { min = 1, max = 0 } = model.seconds ?? {}
+  const validRange =
+    Number.isSafeInteger(min) &&
+    Number.isSafeInteger(max) &&
+    min > 0 &&
+    min <= max &&
+    max <= MAX_CATALOG_SECONDS
   return {
     ...base,
     modality: 'video',
     capabilities: {
       supported_resolutions: model.resolutions ?? [],
       supported_aspect_ratios: VIDEO_ASPECT_RATIOS,
-      supported_durations: Array.from({ length: max - min + 1 }, (_, i) => min + i),
+      supported_durations: validRange
+        ? Array.from({ length: max - min + 1 }, (_, i) => min + i)
+        : [],
       supported_frame_images: ['first_frame', 'last_frame'],
       // 可灵始终带声音，不提供开关
       generate_audio: !isKling(model.id),
@@ -185,8 +196,10 @@ export function buildHaryAiVideoBody(
 
 /** 上游明确拒绝（带错误说明）即未受理；断线、超时和网关页面说明不了任务是否已创建 */
 function isRefusal(err: unknown): boolean {
-  if (!axios.isAxiosError(err)) return false
-  const data = err.response?.data as { error?: { message?: string }; message?: string } | undefined
+  if (!axios.isAxiosError(err) || !err.response) return false
+  const { status } = err.response
+  if (status < 400 || status >= 500 || status === 408) return false
+  const data = err.response.data as { error?: { message?: string }; message?: string } | undefined
   return Boolean(data?.error?.message || data?.message)
 }
 
@@ -235,9 +248,11 @@ export const haryAiAdapter: ModelProviderAdapter = {
     const client = createHaryAiHttpClient(provider, LONG_GENERATE_TIMEOUT_MS)
     const fields = buildImageFields(modelId, input)
     const refs = (input.inputReferences ?? []).map((ref) => ref.trim()).filter(Boolean)
+    let submitted = false
     try {
       if (!refs.length) {
-        const { data } = await client.post('/images/generations', fields)
+        submitted = true
+        const { data } = await client.post('/images/generations', fields, SINGLE_ATTEMPT_REQUEST)
         return parseGeneratedImages(data, modelId)
       }
       const form = new FormData()
@@ -251,11 +266,15 @@ export const haryAiAdapter: ModelProviderAdapter = {
         const { blob, filename } = await referenceToBlob(input.mask)
         form.append('mask', blob, filename.replace(/^reference-/, 'mask-'))
       }
+      submitted = true
       const { data } = await client.post('/images/edits', form, {
+        ...SINGLE_ATTEMPT_REQUEST,
         headers: { 'Content-Type': undefined }
       })
       return parseGeneratedImages(data, modelId)
     } catch (err) {
+      if (submitted && !isRefusal(err))
+        throw fail(E_SUBMIT_UNCLEAR, { detail: await readHttpError(err) })
       if (isAppError(err)) throw err
       throw fail(PROVIDER_ERRORS.actionFailed, {
         action: 'imageGenerate',
@@ -274,18 +293,20 @@ export const haryAiAdapter: ModelProviderAdapter = {
     // 只提交一次：接口没有幂等键，结果不明时重发可能多生成一条
     let task: HaryAiVideoTask
     try {
-      task = (await client.post<HaryAiVideoTask>(VIDEO_TASKS_URL, body)).data
+      task = (await client.post<HaryAiVideoTask>(VIDEO_TASKS_URL, body, SINGLE_ATTEMPT_REQUEST))
+        .data
     } catch (err) {
       const detail = await readHttpError(err)
       if (!isRefusal(err)) throw fail(E_SUBMIT_UNCLEAR, { detail })
       throw fail(PROVIDER_ERRORS.actionFailed, { action: 'videoSubmit', detail })
     }
-    if (!task?.id) {
+    const id = typeof task?.id === 'string' ? task.id.trim() : ''
+    if (!id) {
       throw fail(E_SUBMIT_UNCLEAR, { detail: fail(PROVIDER_ERRORS.noVideoTaskId).message })
     }
     return {
-      jobId: task.id,
-      pollingUrl: `${VIDEO_TASKS_URL}/${encodeURIComponent(task.id)}`,
+      jobId: id,
+      pollingUrl: `${VIDEO_TASKS_URL}/${encodeURIComponent(id)}`,
       status: task.status ?? 'queued',
       model: modelId
     }

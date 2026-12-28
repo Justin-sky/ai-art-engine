@@ -72,6 +72,7 @@ export interface BuildPiSystemPromptOptions {
   singleAgent?: boolean
   swarm?: boolean
   subagent?: boolean
+  allowWorkflowDraft?: boolean
   mode: ChatMode
   sandboxMode: HarnessSandboxMode
   workspaceRoot: string
@@ -102,6 +103,7 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
     ''
   )
 
+  const canDraftWorkflow = mode === 'craft' && opts.allowWorkflowDraft && !opts.subagent
   if (mode !== 'ask') {
     if ((opts.singleAgent && !opts.subagent) || opts.swarm) {
       lines.push(
@@ -118,6 +120,7 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
         (opts.subagent
           ? ''
           : ', `ask_user`, `todo_write`, `present_files`, `goal_manage`, `schedule_manage`') +
+        (canDraftWorkflow ? ', `create_agent_workflow`' : '') +
         (opts.singleAgent ? '' : ', `spawn_subagent`'),
       '   - Studio Core (`studio_core`): `app_status`, `project_list`, `project_memory_read`, `asset_list`, `asset_create`, `models_list`, `graph_node_types`, `graph_read`, `graph_edit`, `task_run`, `task_status`, `render_svg`',
       '2. On-Demand Domain & External MCP Toolsets (call `load_toolset({ toolsets: ["<id>"], query?: "..." })` whenever a task needs tools from an `[UNLOADED]` toolset below; they mount immediately on your next turn):'
@@ -212,6 +215,13 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
       '=== Current Turn Mode: Craft ===',
       'When you need user preference disambiguation or confirmation between design options, call `ask_user` with 2-6 self-contained options and wait for the user answer before proceeding.'
     )
+    if (canDraftWorkflow) {
+      lines.push(
+        'When the user asks for an editable agent workflow, a chain of agent tasks or a reusable sequence of steps, call `create_agent_workflow` once. Use the user’s language for the workflow title and each ordered step. Give each step a short title and a specific task with its inputs, expected output and any handoff from earlier steps. Default to Pi and omit model unless the user requests a particular agent or model.',
+        'Only when the user explicitly requests a swarm or parallel children, set swarm=true on the requested steps. Set maxSubagents only if the user specifies a positive concurrency limit. Otherwise omit it to let the selected agent choose.',
+        'The requested deliverable in this case is the draft itself. Leave execution to the user’s Start action. Do not create canvas nodes, delegate tasks or perform the steps while drafting. After the card is created, briefly confirm that it is ready to edit and has not started. For direct production requests, ordinary to-do lists, questions or Studio canvas graphs, use the existing tools instead.'
+      )
+    }
   }
 
   return lines.join('\n')

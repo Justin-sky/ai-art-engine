@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { AsyncSemaphore } from '../src/shared/asyncSemaphore'
 
 describe('AsyncSemaphore（并发闸门）', () => {
+  it('removes only the cancelled waiter without consuming a permit', async () => {
+    const gate = new AsyncSemaphore(1)
+    const controller = new AbortController()
+    expect(await gate.acquire()).toBe(true)
+    const cancelled = gate.acquire(controller.signal)
+    const next = gate.acquire()
+    controller.abort()
+    expect(await cancelled).toBe(false)
+    expect(await gate.acquire(controller.signal)).toBe(false)
+    expect(gate.waiting).toBe(1)
+    gate.release()
+    expect(await next).toBe(true)
+    gate.release()
+    expect(gate.active).toBe(0)
+  })
   it('限制同时持有的许可数', async () => {
     const gate = new AsyncSemaphore(2, 10)
     expect(await gate.acquire()).toBe(true)

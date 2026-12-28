@@ -5,6 +5,7 @@
  * 程序化 2D 关卡地图生成（Tiled .tmj + 像素预览图）全部收敛为画布上可自由连线组合的标准图节点。
  */
 import { buildGeneratedMediaFileKey, formatGeneratedMediaStamp } from '../../domain'
+import { resolveGameSimulationSettings } from '../../gameAssets/gameSimulationSettings'
 import {
   analyzeLevelConnectivityAndPacing,
   analyzeSeamlessTile,
@@ -2432,20 +2433,7 @@ export async function executeGameEconomyNode(
     doc.agents = [...(doc.agents ?? []), autoAgent]
   }
 
-  const paramSteps = Number(ctx.node.params.gameEconomySteps)
-  const effectiveRawSteps =
-    Number.isFinite(paramSteps) && paramSteps > 0 && (paramSteps !== 20 || !doc.settings.steps)
-      ? paramSteps
-      : (doc.settings.steps ?? 20)
-  const steps = Math.max(1, Math.min(500, Math.round(effectiveRawSteps)))
-  const runs = Math.max(
-    1,
-    Math.min(
-      500,
-      Math.round(Number(ctx.node.params.gameEconomyMonteCarloRuns ?? doc.settings.runs ?? 50))
-    )
-  )
-  const seed = Math.floor(Number(ctx.node.params.gameEconomySeed ?? doc.settings.seed ?? 2026))
+  const { steps, runs, seed } = resolveGameSimulationSettings(ctx.node.params, doc.settings)
   doc.settings = { ...doc.settings, steps, runs, seed }
   const presetId = doc.templateId ?? templateId
 

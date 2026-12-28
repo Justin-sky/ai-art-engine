@@ -119,8 +119,8 @@ describe('Pi Agent Core (@earendil-works/pi-agent-core) 全能力接入校验', 
     expect(SERVICE_SRC).toContain('runningSessionIds')
     expect(SERVICE_SRC).toContain('if (runner.running) {\n    runner.queue.push(item)')
     expect(CHAT_PANEL_SRC).toContain('let preparingTask = false')
-    expect(CHAT_PANEL_SRC.replace(/\r\n/g, '\n')).toContain(
-      'if (isSessionRunningInMain(targetSessionId)) {\n      rt.running = true\n      enqueueSend(text'
+    expect(CHAT_PANEL_SRC).toMatch(
+      /if \(isSessionRunningInMain\(targetSessionId\)\) \{\s+rt\.running = true\s+if \(workflow\) return\s+enqueueSend\(text/
     )
     expect(CHAT_PANEL_SRC).toContain('async function abortCurrentRun(): Promise<void>')
     expect(CHAT_PANEL_SRC).not.toContain('if (!isFirst) return')

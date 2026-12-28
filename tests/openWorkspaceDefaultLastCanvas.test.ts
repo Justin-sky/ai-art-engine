@@ -3,8 +3,11 @@ import { resolve } from 'node:path'
 import { effectScope, shallowRef, nextTick } from 'vue'
 import type { DockviewApi } from 'dockview-vue'
 import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AssetInfo, ProjectConfig } from '../src/shared/domain'
+import { restoreStartupState } from '@renderer/restoreStartupState'
+import { resolveProjectChatScope, useChatHistory } from '@renderer/composables/useChatHistory'
 import { useEditorPanelOpener } from '../src/renderer/src/editor/workbench/useEditorPanelOpener'
 import {
   getRememberedCanvasForWorkspace,
@@ -72,6 +75,104 @@ function makeCanvasAsset(
     }
   }
 }
+
+describe('restoring the main window before mount', () => {
+  const workspace = {
+    rootPath: 'F:/Projects/Demo',
+    config: makeConfig(),
+    assets: [
+      makeCanvasAsset('a', 'First', '2026-11-10T00:00:00Z'),
+      makeCanvasAsset('b', 'Latest', '2026-11-12T00:00:00Z')
+    ],
+    folders: []
+  }
+  const studio = {
+    restoreLastProject: vi.fn(),
+    isChatProjectDirectory: vi.fn(),
+    discardAutosave: vi.fn(),
+    closeProject: vi.fn()
+  }
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', createMemoryStorage())
+    vi.stubGlobal('window', { studio })
+    studio.restoreLastProject.mockResolvedValue(workspace)
+    studio.discardAutosave.mockResolvedValue(undefined)
+    studio.isChatProjectDirectory.mockResolvedValue(true)
+  })
+  afterEach(() => {
+    vi.resetAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  async function launch(path = '/') {
+    setActivePinia(createPinia())
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'home', component: {} },
+        { path: '/studio', name: 'studio', component: {} },
+        { path: '/marketplace', name: 'marketplace', component: {} }
+      ]
+    })
+    await router.push(path)
+    await restoreStartupState(router)
+    return router.currentRoute.value.name
+  }
+
+  function mountChat() {
+    const project = useProjectStore()
+    const chat = useChatHistory()
+    const scope = resolveProjectChatScope(project.config?.id, project.rootPath)
+    chat.setWorkspaceScope(scope, project.rootPath)
+    chat.loadWorkspaceHistory()
+    return chat
+  }
+
+  it('reopens the last canvas and selected session in a fresh store, including a child project', async () => {
+    setActivePinia(createPinia())
+    useProjectStore().loadFromResult(workspace)
+    useWorkspaceStore().openCanvasEditor('a')
+    const first = mountChat()
+    const session = first.activeId.value
+    first.commitMessages([{ kind: 'user', text: 'working on A' }])
+    first.persist()
+    first.create()
+    first.activate(session)
+
+    expect(await launch()).toBe('studio')
+    expect(useProjectStore().rootPath).toBe(workspace.rootPath)
+    expect(useWorkspaceStore().openCanvasEditorIds).toEqual(['a'])
+    expect(studio.discardAutosave).toHaveBeenCalledOnce()
+    const restored = mountChat()
+    expect(restored.activeId.value).toBe(session)
+    expect(restored.activeSession.value?.messages[0]).toMatchObject({ text: 'working on A' })
+
+    restored.addExternalProject('F:/Attached')
+    const child = restored.createSessionInProject(restored.scope.value)
+    expect(await launch('/studio')).toBe('studio')
+    const next = mountChat()
+    expect(next.activeProject.value?.rootPath).toBe('F:/Attached')
+    expect(next.activeId.value).toBe(child.id)
+    expect(useWorkspaceStore().openCanvasEditorIds).toEqual(['a'])
+  })
+
+  it('falls back to standalone chat without activating a folder from an unavailable workspace', async () => {
+    await launch()
+    mountChat().addExternalProject('F:/Attached')
+    studio.restoreLastProject.mockResolvedValue(null)
+    expect(await launch('/studio')).toBe('home')
+    expect(useProjectStore().isOpen).toBe(false)
+    expect(useWorkspaceStore().openCanvasEditorIds).toEqual([])
+    expect(mountChat().activeProject.value).toBeNull()
+    expect(studio.isChatProjectDirectory).not.toHaveBeenCalled()
+  })
+
+  it('does not open or change a workspace in the marketplace window', async () => {
+    expect(await launch('/marketplace')).toBe('marketplace')
+    expect(studio.restoreLastProject).not.toHaveBeenCalled()
+    expect(studio.isChatProjectDirectory).not.toHaveBeenCalled()
+  })
+})
 
 describe('打开工作空间时默认打开上一次画布', () => {
   beforeEach(() => {

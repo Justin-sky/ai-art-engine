@@ -11,6 +11,43 @@ import {
 const note = { ok: true, absPath: 'C:\\art\\note.md', kind: 'markdown', content: '# Hi' } as const
 
 describe('fullscreen chat preview tabs', () => {
+  it('keeps one workflow beside games and same-named documents without reading it as a file', async () => {
+    const read = vi.fn(async () => ({ ...note, absPath: 'Workflow' }))
+    const pane = createPreviewTabs(read)
+    pane.openWorkflow('Workflow')
+    const diagram = pane.active.value!
+    expect(diagram.content.kind).toBe('workflow')
+    pane.openGame('Game')
+    const game = pane.active.value
+    expect(read).not.toHaveBeenCalled()
+    await pane.openFile({ path: 'Workflow' })
+    const document = pane.active.value!
+    expect(document.content.kind).toBe('markdown')
+    pane.openWorkflow('Workflow')
+    expect(pane.active.value).toBe(diagram)
+    expect(pane.tabs).toEqual([diagram, game, document])
+    pane.closeTab(diagram)
+    expect(pane.active.value).toBe(game)
+    expect(pane.tabs).toEqual([game, document])
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps workflow focus during a pending file read and forgets the tab on session change', async () => {
+    const pending = Promise.withResolvers<OpenHarnessFileResult>()
+    const pane = createPreviewTabs(async () => pending.promise)
+    const opening = pane.openFile({ path: 'note.md' })
+    pane.openWorkflow('Workflow')
+    pending.resolve(note)
+    await opening
+    expect(pane.active.value?.content.kind).toBe('workflow')
+    pane.closeTab(pane.active.value!)
+    expect(pane.active.value?.content.kind).toBe('markdown')
+    pane.openWorkflow('Workflow')
+    pane.clear()
+    expect(pane.tabs).toHaveLength(0)
+    expect(pane.active.value).toBeUndefined()
+  })
+
   it('does not reopen a closed file when its read finishes after the pane returns to the tree', async () => {
     const pending = Promise.withResolvers<OpenHarnessFileResult>()
     const pane = createPreviewTabs(async () => pending.promise)

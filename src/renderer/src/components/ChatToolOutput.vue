@@ -5,7 +5,9 @@ import { formatMcpToolDisplayName, stripMcpToolPrefix } from '@shared/mcpToolOpe
 import { sanitizeToolCardText } from '@shared/piToolCard'
 import type { ChatMsg } from '../composables/useChatHistory'
 import { useStudioI18n } from '../composables/useStudioI18n'
-import { describeToolCall } from '../features/chat/toolOutput'
+import { shellCommandLabel } from '@shared/shellCommandLabel'
+import { shellFailureLabel } from '../features/chat/toolAction'
+import { describeToolCall, parseToolArgs } from '../features/chat/toolOutput'
 import { copyTextToClipboard } from '../utils/copyText'
 import ChatCopyIcon from './ChatCopyIcon.vue'
 import ChatShellProgress from './ChatShellProgress.vue'
@@ -26,6 +28,8 @@ const action = computed(() => {
 })
 const stateLabel = computed(() => {
   if (props.tool.shellTermination) return t('studio.chat.runAction.' + props.tool.shellTermination)
+  const failure = name.value === 'bash' && shellFailureLabel(props.tool, /^en/i.test(locale.value))
+  if (failure) return failure
   return t(
     props.tool.state === 'start'
       ? 'studio.chat.toolRunning'
@@ -35,6 +39,11 @@ const stateLabel = computed(() => {
   )
 })
 const target = computed(() => {
+  if (name.value === 'bash') {
+    const { command } = parseToolArgs(props.tool.args)
+    if (typeof command === 'string')
+      return shellCommandLabel(command) || t('studio.chat.runAction.shellCommand')
+  }
   const path = info.value.target
   if (['read', 'edit', 'write', 'str_replace_editor'].includes(name.value)) {
     return path.split(/[\\/]/).filter(Boolean).pop() || path
@@ -74,7 +83,9 @@ onBeforeUnmount(() => window.clearTimeout(copiedTimer))
       class="tool-summary"
       :aria-expanded="expandable ? expanded : undefined"
       :disabled="!expandable"
-      :title="[tool.name, info.target, stateLabel].filter(Boolean).join(' · ')"
+      :title="
+        [tool.name, name === 'bash' ? target : info.target, stateLabel].filter(Boolean).join(' · ')
+      "
       @click="expanded = !expanded"
     >
       <span class="tool-line">
@@ -195,7 +206,9 @@ onBeforeUnmount(() => window.clearTimeout(copiedTimer))
 }
 .state-label {
   font-size: 11px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .start .state-icon {
   animation: rotate 1s linear infinite;

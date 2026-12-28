@@ -9,6 +9,8 @@ import {
   type ApprovalRequestView
 } from '@shared/dshApproval'
 import type { AskUserAnswer, AskUserQuestion, ChatMode, HarnessSandboxMode } from '@shared/ipc'
+import { defErrSimple, formatBi } from '@shared/errors/appError'
+import { sanitizeToolCardText } from '@shared/piToolCard'
 import {
   denialReasonForTool,
   isCancelAnswer,
@@ -24,6 +26,16 @@ import {
 
 const DEFAULT_INTERACTION_TIMEOUT_MS = 10 * 60_000
 
+const workflowConfirm = defErrSimple(
+  'workflow.confirmAction',
+  '确认执行此节点的操作',
+  'Confirm this workflow action'
+)
+const workflowReadOnly = defErrSimple(
+  'workflow.readOnly',
+  '当前节点为只读模式，禁止修改文件、执行命令和生成资产。',
+  'This step is read-only. Do not change files, execute commands or generate assets.'
+)
 /** Plan 模式下未确认计划前允许暴露和调用的只读/协调类原生工具 */
 const PLAN_UNCONFIRMED_NATIVE_TOOLS = new Set<string>([
   'read',
@@ -51,6 +63,7 @@ const ALL_NATIVE_TOOL_NAMES = new Set<string>([
   'ask_user_question',
   'todo_write',
   'present_files',
+  'create_agent_workflow',
   'spawn_subagent',
   'goal_manage',
   'schedule_manage'
@@ -460,6 +473,7 @@ export class PiApprovalBroker {
 }
 
 export interface TurnGovernanceConfig {
+  workflowPermission?: import('@shared/agentWorkflow').WorkflowPermission
   sessionId?: string
   mode: ChatMode
   sandboxMode: HarnessSandboxMode
@@ -470,6 +484,8 @@ export interface TurnGovernanceConfig {
   allowedSkillTools?: string[]
   /** 是否存在前端用户交互界面（后台自动作业设为 false，受阻时发出 sandbox_blocked 而非无限挂起等点击） */
   interactive?: boolean
+  /** Only the top-level chat can offer a draft. Workflow steps and subagents cannot nest one. */
+  allowWorkflowDraft?: boolean
   askUserBroker: PiAskUserBroker
   approvalBroker: PiApprovalBroker
   onPlanConfirmed?: () => void
@@ -482,6 +498,7 @@ export interface TurnGovernanceConfig {
  * 受限沙箱越界检测与单次权限审批卡汇聚到 Pi 原生 `beforeToolCall` 与工具列表过滤器中。
  */
 export class PiTurnGovernance {
+  private readonly workflowPermission: TurnGovernanceConfig['workflowPermission']
   private mode: ChatMode
   private planConfirmed = false
   private sandboxMode: HarnessSandboxMode
@@ -490,6 +507,7 @@ export class PiTurnGovernance {
   private readonly skillsRoot?: string
   private allowedSkillTools: string[]
   private readonly interactive: boolean
+  private readonly allowWorkflowDraft: boolean
   private readonly sessionId?: string
   private readonly askUserBroker: PiAskUserBroker
   private readonly approvalBroker: PiApprovalBroker
@@ -497,6 +515,7 @@ export class PiTurnGovernance {
   private readonly onSandboxBlocked?: (toolName: string, detail?: string) => void
 
   constructor(config: TurnGovernanceConfig) {
+    this.workflowPermission = config.workflowPermission
     this.sessionId = config.sessionId
     this.mode = normalizeChatMode(config.mode) ?? 'craft'
     this.sandboxMode = normalizeSandboxMode(config.sandboxMode)
@@ -505,6 +524,9 @@ export class PiTurnGovernance {
     this.skillsRoot = config.skillsRoot
     this.allowedSkillTools = config.allowedSkillTools ?? []
     this.interactive = config.interactive !== false
+    this.allowWorkflowDraft = Boolean(
+      config.allowWorkflowDraft && this.interactive && this.sessionId?.trim()
+    )
     this.askUserBroker = config.askUserBroker
     this.approvalBroker = config.approvalBroker
     this.onPlanConfirmed = config.onPlanConfirmed
@@ -547,13 +569,29 @@ export class PiTurnGovernance {
     this.onPlanConfirmed?.()
   }
 
+  canCreateWorkflow(): boolean {
+    return this.allowWorkflowDraft && this.mode === 'craft'
+  }
+
   /** 过滤当前模式下可暴露给模型的原生工具集合 */
   filterNativeTools(tools: ReadonlyArray<RuntimeAgentTool>): RuntimeAgentTool[] {
     if (this.mode === 'ask') return []
+    if (this.workflowPermission === 'read-only')
+      return tools.filter((t) => this.readOnlyTool(t.name))
     if (this.mode === 'plan' && !this.planConfirmed) {
       return tools.filter((tool) => PLAN_UNCONFIRMED_NATIVE_TOOLS.has(tool.name))
     }
-    return [...tools]
+    return tools.filter((tool) => tool.name !== 'create_agent_workflow' || this.canCreateWorkflow())
+  }
+
+  private readOnlyTool(name: string): boolean {
+    // Child calls inherit the node policy. Unknown tools require explicit authorization.
+    return (
+      PLAN_UNCONFIRMED_NATIVE_TOOLS.has(name) ||
+      name === 'spawn_subagent' ||
+      name === 'present_files' ||
+      (!ALL_NATIVE_TOOL_NAMES.has(name) && toolAccessOf(name) === 'read')
+    )
   }
 
   private isSkillAutoApproved(toolName: string, args: Record<string, unknown>): boolean {
@@ -594,6 +632,13 @@ export class PiTurnGovernance {
       }
     }
 
+    if (toolName === 'create_agent_workflow' && !this.canCreateWorkflow()) {
+      return {
+        block: true,
+        reason: 'Workflow drafts are available only in interactive Craft chat.'
+      }
+    }
+
     // 2) Plan 模式未确认前：只放行只读工具与 ask_user / load_toolset / todo_write
     if (this.mode === 'plan' && !this.planConfirmed) {
       if (ALL_NATIVE_TOOL_NAMES.has(toolName)) {
@@ -626,23 +671,46 @@ export class PiTurnGovernance {
       return { block: true, reason: safety.hardBlockReason }
     }
 
-    if (safety.approvalReason) {
-      if (this.isSkillAutoApproved(toolName, args)) {
+    const restricted = this.workflowPermission && !this.readOnlyTool(toolName)
+    if (restricted && this.workflowPermission === 'read-only') {
+      return {
+        block: true,
+        reason: formatBi(workflowReadOnly)
+      }
+    }
+    const target = restricted
+      ? [args.path, args.file_path, args.command, args.title].find(
+          (v) => typeof v === 'string' && v.trim()
+        )
+      : undefined
+    const approvalReason =
+      safety.approvalReason ||
+      (restricted
+        ? [
+            formatBi(workflowConfirm),
+            toolName,
+            typeof target === 'string' ? sanitizeToolCardText(target).slice(0, 480) : ''
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined)
+    if (approvalReason) {
+      if (!restricted && this.isSkillAutoApproved(toolName, args)) {
         return undefined
       }
       if (!this.interactive) {
-        this.onSandboxBlocked?.(toolName, safety.approvalReason)
+        this.onSandboxBlocked?.(toolName, approvalReason)
         return {
           block: true,
-          reason: `${safety.approvalReason}（当前为非交互模式，无法弹出审批卡；如需跨目录或高权限执行，请切换至完全访问模式）`
+          reason: `${approvalReason}（当前为非交互模式，无法弹出审批卡；如需跨目录或高权限执行，请切换至完全访问模式）`
         }
       }
 
       const decision = await this.approvalBroker.requestApproval({
         toolName,
         callId: ctx.toolCall.id,
-        reason: safety.approvalReason,
-        displayReason: safety.approvalReason,
+        reason: approvalReason,
+        displayReason: approvalReason,
         sessionId: this.sessionId,
         signal
       })
@@ -652,8 +720,8 @@ export class PiTurnGovernance {
           block: true,
           reason:
             decision === 'reject'
-              ? `用户已拒绝本次权限请求（${safety.approvalReason}）。请在不越界的前提下调整方案，或询问用户意见。`
-              : `权限审批已取消或超时（${safety.approvalReason}）。`
+              ? `用户已拒绝本次权限请求（${approvalReason}）。请在不越界的前提下调整方案，或询问用户意见。`
+              : `权限审批已取消或超时（${approvalReason}）。`
         }
       }
     }

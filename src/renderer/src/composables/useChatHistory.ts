@@ -8,7 +8,7 @@
 import { computed, ref } from 'vue'
 import type { GitChangeFile } from '@shared/git'
 import type { RsiConfig } from '@shared/rsi'
-import type { AgentPlan } from '@shared/agents'
+import { isAgentWorkflow, stopWorkflow, type AgentWorkflow } from '@shared/agentWorkflow'
 import type { PiThinkingLevel } from '@shared/piThinking'
 import type { ContextSource } from '../features/chat/contextUsage'
 import type {
@@ -194,8 +194,9 @@ export interface ChatSession {
   persistentMode?: boolean
   /** RSI is an explicit per-session opt-in. Older persistent sessions remain unchanged. */
   rsi?: RsiConfig
-  /** Pi preferences remain separate when the conversation switches to a team. */
-  agents?: AgentPlan
+  workflow?: AgentWorkflow
+  workflowMessage?: number
+  /** Only used to resume an existing local RSI goal. */
   agentRsi?: RsiConfig
   /** 是否在左侧栏中置顶该会话 */
   pinned?: boolean
@@ -256,6 +257,7 @@ export interface ChatAutomationItem {
 const SESSIONS_KEY = 'studio.chat.sessions.v1'
 const ACTIVE_KEY = 'studio.chat.activeSessionId.v1'
 const PROJECTS_KEY = 'studio.chat.projects.v1'
+const ACTIVE_PROJECT_KEY = 'studio.chat.activeProject.v1'
 const AUTOMATIONS_KEY = 'studio.chat.automations.v1'
 /** 持久化上限：单会话最多保留的消息条数（超出丢弃最旧的 status / 历史轮次，避免无限膨胀） */
 const MAX_MESSAGES_PER_SESSION = 600
@@ -442,7 +444,15 @@ function readSessions(scope = ''): ChatSession[] {
         (s): s is ChatSession =>
           !!s && typeof s === 'object' && typeof (s as ChatSession).id === 'string'
       )
-      .map(withoutInvalidContextUsed)
+      .map((session) => {
+        // Historical team preferences must not redirect new messages.
+        Reflect.deleteProperty(session, 'agents')
+        if (!isAgentWorkflow(session.workflow)) {
+          delete session.workflow
+          delete session.workflowMessage
+        }
+        return withoutInvalidContextUsed(session)
+      })
   } catch {
     return []
   }
@@ -590,6 +600,41 @@ function writeChatProjects(projects: ChatProjectEntry[], workspaceScope = ''): v
   }
 }
 
+// Only the focused folder is shared across launches. Each folder already owns its
+// active session ID, and a folder is valid only inside its original workspace.
+type ChatSelection = { workspace: string; folder: string }
+let selectedProject: ChatSelection | null = null
+
+function rememberChatProject(selection: ChatSelection | null): void {
+  selectedProject = selection
+  try {
+    if (selection) localStorage.setItem(ACTIVE_PROJECT_KEY, JSON.stringify(selection))
+    else localStorage.removeItem(ACTIVE_PROJECT_KEY)
+  } catch {
+    // History may be unavailable or over quota.
+  }
+}
+
+/** Validate before mounting chat so a late filesystem check cannot switch a live session. */
+export async function restoreChatProject(workspace: string): Promise<void> {
+  selectedProject = null
+  try {
+    const raw = localStorage.getItem(ACTIVE_PROJECT_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as ChatSelection | null
+    if (saved?.workspace === workspace) {
+      const entry = readChatProjects(workspace).find((p) => p.scope === saved.folder)
+      if (entry && (await window.studio.isChatProjectDirectory(entry.rootPath))) {
+        selectedProject = { workspace, folder: entry.scope }
+        return
+      }
+    }
+  } catch {
+    // A removed folder, corrupt preference or unavailable bridge must not prevent startup.
+  }
+  rememberChatProject(null)
+}
+
 function readChatAutomations(): ChatAutomationItem[] {
   try {
     const raw = localStorage.getItem(AUTOMATIONS_KEY)
@@ -725,6 +770,13 @@ export function useChatHistory() {
     return [initial]
   }
 
+  /** Mount only after setWorkspaceScope has filtered the current project's own folder. */
+  function loadWorkspaceHistory(): void {
+    const workspace = workspaceScope.value
+    const folder = selectedProject?.workspace === workspace ? selectedProject.folder : undefined
+    load(projects.value.find((p) => p.scope === folder)?.scope ?? workspace)
+  }
+
   /** 打开面板或切换工程时加载对应工程作用域下的本地历史，恢复上次会话；无任何历史则创建一个空会话 */
   function load(projectScope?: string): void {
     if (projectScope !== undefined) {
@@ -755,6 +807,13 @@ export function useChatHistory() {
       ]
     }
     localStorage.setItem(activeKey, activeId.value)
+    const workspace = workspaceScope.value
+    const folder = scope.value
+    rememberChatProject(
+      folder !== workspace && projects.value.some((p) => p.scope === folder)
+        ? { workspace, folder }
+        : null
+    )
     bumpTree()
   }
 
@@ -846,7 +905,7 @@ export function useChatHistory() {
     projects.value = projects.value.filter((p) => p.scope !== norm)
     writeChatProjects(projects.value, workspaceScope.value)
     if (scope.value === norm) {
-      const nextScope = fallbackScope?.trim() || projects.value[0]?.scope || ''
+      const nextScope = fallbackScope?.trim() ?? workspaceScope.value
       load(nextScope)
     } else {
       bumpTree()
@@ -1195,7 +1254,8 @@ export function useChatHistory() {
   /** 激活任意项目文件夹下的指定会话 */
   function activateProjectSession(targetScope: string, sessionId: string): void {
     const norm = targetScope.trim()
-    if (norm && norm !== scope.value) {
+    // The empty scope is a real destination (standalone conversations).
+    if (norm !== scope.value) {
       persist()
       load(norm)
     }
@@ -1510,13 +1570,21 @@ export function useChatHistory() {
 
     let activeChanged = false
     let currentScopeChanged = false
+    function reconcile(session: ChatSession) {
+      const res = reconcileStaleSessionMessages(session.messages, opts)
+      const workflow = session.workflow
+      if (workflow && (workflow.status === 'running' || workflow.status === 'pausing')) {
+        return { ...session, messages: res.messages, workflow: stopWorkflow(workflow) }
+      }
+      return res.changed ? { ...session, messages: res.messages } : session
+    }
     const nextCurrent = sessions.value.map((session) => {
       if (runningIds.has(session.id)) return session
-      const res = reconcileStaleSessionMessages(session.messages, opts)
-      if (!res.changed) return session
+      const next = reconcile(session)
+      if (next === session) return session
       currentScopeChanged = true
       if (session.id === activeId.value) activeChanged = true
-      return { ...session, messages: res.messages }
+      return next
     })
     if (currentScopeChanged) {
       sessions.value = nextCurrent
@@ -1536,10 +1604,10 @@ export function useChatHistory() {
       let scopeChanged = false
       const nextList = list.map((session) => {
         if (runningIds.has(session.id)) return session
-        const res = reconcileStaleSessionMessages(session.messages, opts)
-        if (!res.changed) return session
+        const next = reconcile(session)
+        if (next === session) return session
         scopeChanged = true
-        return { ...session, messages: res.messages }
+        return next
       })
       if (scopeChanged) {
         writeSessions(nextList, candScope)
@@ -1566,6 +1634,7 @@ export function useChatHistory() {
     workspaceSessions,
     allWorkspaceSessions,
     setWorkspaceScope,
+    loadWorkspaceHistory,
     load,
     persist,
     create,

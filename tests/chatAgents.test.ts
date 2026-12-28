@@ -20,14 +20,14 @@ const remote: AgentPlan = {
 }
 
 describe('swarm command', () => {
-  it.each(['/swam', ' /SWARM ', '/swam on', '/swarm ON'])('activates on %s', (text) => {
+  it.each(['/swarm', ' /SWARM ', '/swarm on', '/swam', '/swam ON'])('activates on %s', (text) => {
     expect(swarmCommand(text)).toEqual({ enable: true, task: '' })
   })
-  it.each(['/swam off', '/swarm OFF'])('deactivates on %s', (text) => {
+  it.each(['/swarm off', '/swam OFF'])('deactivates on %s', (text) => {
     expect(swarmCommand(text)).toEqual({ enable: false, task: '' })
   })
-  it('keeps the full inline task', () => {
-    expect(swarmCommand('/swam check paths\nreview changes')).toEqual({
+  it.each(['/swarm', '/swam'])('keeps the full inline task for %s', (command) => {
+    expect(swarmCommand(`${command} check paths\nreview changes`)).toEqual({
       enable: true,
       task: 'check paths\nreview changes'
     })

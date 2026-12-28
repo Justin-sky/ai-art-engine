@@ -661,6 +661,16 @@ export interface ResilientAdapterOptions extends ResolveProxyOptions {
   fallbackFetchAdapter?: AxiosAdapter | null
 }
 
+/** 非幂等提交：禁用 307/308 重放。Axios 会把 fetchOptions 传给下层 fetch，标记不进入 HTTP 头。 */
+export const SINGLE_ATTEMPT_REQUEST = {
+  maxRedirects: 0,
+  fetchOptions: { redirect: 'error', singleAttempt: true }
+} as const
+
+function isSingleAttempt(options?: object): boolean {
+  return !!options && 'singleAttempt' in options && options.singleAttempt === true
+}
+
 /**
  * 为 `axios` 构建具备「系统代理隧道 + 死代理自动直连回退 + 握手重置重试」的弹性适配器。
  */
@@ -678,6 +688,7 @@ export function createResilientAxiosAdapter(
 
     const fullUrl = resolveFullAxiosUrl(config)
     const candidates = await resolveProxyCandidatesForUrl(fullUrl, options)
+    const singleAttempt = isSingleAttempt(config.fetchOptions)
     let lastError: unknown
 
     for (const candidate of candidates) {
@@ -697,6 +708,7 @@ export function createResilientAxiosAdapter(
           try {
             return await fetchAdapter({ ...config, proxy: false })
           } catch (err) {
+            if (singleAttempt) throw err
             lastError = err
             continue
           }
@@ -723,6 +735,8 @@ export function createResilientAxiosAdapter(
             httpsAgent: agents.httpsAgent
           })
         } catch (err) {
+          // 未收到响应不等于请求未送达，不能换连接、切代理或回退至 fetch 再发一次。
+          if (singleAttempt) throw err
           lastError = err
           // 本地代理端口根本没开（如 Clash 已退出）：立即标记冷却并切到下一个候选（通常是 direct）
           if (proxyUrl && isLocalProxyConnectFailure(err)) {
@@ -797,6 +811,8 @@ export function installMainProcessNetworkResilience(): void {
       if (typeof electronFetch !== 'function') {
         return origFetch(input, init)
       }
+      // SOCKS 分支走 Chromium。绕开下面会在失败后再向另一个网络栈提交的回退逻辑。
+      if (isSingleAttempt(init)) return electronFetch(input as never, init as never)
 
       const rawUrl =
         typeof input === 'string'

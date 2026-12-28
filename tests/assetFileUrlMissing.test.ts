@@ -46,7 +46,8 @@ vi.mock('../src/main/services/assetWatchService', () => ({
 vi.mock('../src/main/services/settingsService', () => ({
   settingsService: {
     get: () => ({ language: 'zh-CN' }),
-    addRecent: () => undefined
+    addRecent: () => undefined,
+    setLastStudioProject: () => undefined
   }
 }))
 

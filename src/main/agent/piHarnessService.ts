@@ -162,7 +162,10 @@ import { RsiLearning } from './rsiLearning'
 import { clearRsiRun, runRsiLoop } from './rsiLoop'
 import { rsiInference } from './rsiModel'
 import { PROJECT_ROOT_REF } from './rsiQuery'
-import { isClaudeDrawing, isDirectImageRequest, validAgentPlan } from '@shared/agents'
+import { externalIds, isClaudeDrawing, isDirectImageRequest, validAgentPlan } from '@shared/agents'
+import { canStartWorkflow, createAgentWorkflow, type WorkflowControl } from '@shared/agentWorkflow'
+import { AsyncSemaphore } from '@shared/asyncSemaphore'
+import { AgentWorkflowRunner } from './agentWorkflowRunner'
 import { drawWithClaude, drawingPreviewRoot } from './claudeDrawing'
 import { badTeam, prepareTeam, runTeamTask, type TeamEvent } from './teamTasks'
 import { runRemote } from './teamRemote'
@@ -202,6 +205,7 @@ const DSH_SKILLS_TEMPLATE_FILE = 'my-skill.example'
 
 interface QueuedRunItem {
   input: HarnessRunInput
+  trigger?: 'schedule' | 'canvas'
   waiter?: {
     resolve: (res: HarnessJobWaitResult) => void
     timeoutTimer?: ReturnType<typeof setTimeout>
@@ -215,6 +219,7 @@ interface ActiveSubagentRuntime {
 }
 
 interface SessionRunnerState {
+  workflow?: AgentWorkflowRunner
   sessionId: string
   slotId: string
   running: boolean
@@ -266,6 +271,11 @@ const staleSubagent = defErrSimple(
   'pi.swarm.stale',
   '无法继续该子任务，请在原会话和目录中重新分配任务。',
   'This subagent is unavailable. Start a new assignment in the original chat and directory.'
+)
+const workflowDraftReady = defErrSimple(
+  'pi.workflow.draftReady',
+  '已生成可编辑的工作流草稿。任务尚未启动，等待用户点击开始。',
+  'The editable workflow draft is ready. No steps have run. The user can start it from the card.'
 )
 function clearSwarmHistory(sessionId: string): void {
   for (const [key, history] of swarmHistory) {
@@ -354,6 +364,11 @@ function emitHarnessEvent(
   runId: string | undefined,
   event: HarnessEventCore
 ): void {
+  const runner = sessionId && runId ? sessionRunners.get(sessionId) : undefined
+  if (runner?.workflow && runner.runId === runId) {
+    if (runner.workflow.observe(event)) return
+    runId = runner.workflow.runId
+  }
   const payload: HarnessEvent = {
     ...event,
     ...(sessionId ? { sessionId } : {}),
@@ -944,17 +959,103 @@ function goalArguments(raw: unknown): Record<string, unknown> {
 }
 
 function buildNativeCoordinationTools(opts: {
+  workflowPermission?: import('@shared/agentWorkflow').WorkflowPermission
   runner: SessionRunnerState
   publicSessionId?: string
   resolvedModel: NonNullable<ReturnType<typeof resolvePiModelFromProviders>>
   projectMemory: string | null
   interactive: boolean
   swarm: boolean
+  maxSubagents?: number
   swarmFollowUp?: SwarmHistory
   onTodosUpdated?: () => void
 }): RuntimeAgentTool[] {
   const { runner, publicSessionId, resolvedModel, projectMemory, interactive, onTodosUpdated } =
     opts
+
+  // Kept for the whole user request, including retries and model tool-use turns.
+  const initialRunId = runner.runId
+  let workflowCreated = false
+  const workflowTool: RuntimeAgentTool = {
+    name: 'create_agent_workflow',
+    label: 'Draft agent workflow',
+    description:
+      'Show one editable workflow draft in chat. Use only when the user asks to create an agent workflow. Steps run in order only after the user starts it.',
+    executionMode: 'sequential',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        title: { type: 'string', minLength: 1, maxLength: 100 },
+        nodes: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 24,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              title: { type: 'string', minLength: 1, maxLength: 100 },
+              task: {
+                type: 'string',
+                minLength: 1,
+                maxLength: 4000,
+                description:
+                  'Instructions for this step, including expected inputs and deliverables.'
+              },
+              agent: { type: 'string', enum: ['pi', ...externalIds] },
+              swarm: {
+                type: 'boolean',
+                description:
+                  'Enable parallel subagents only if the user asks for swarm mode on this step.'
+              },
+              maxSubagents: {
+                type: 'integer',
+                minimum: 1,
+                description:
+                  'Optional concurrency ceiling for swarm workers. Omit to let the agent decide. Never invent a limit.'
+              },
+              model: {
+                type: 'string',
+                maxLength: 128,
+                description: 'Specific model ID if requested.'
+              }
+            },
+            required: ['title', 'task']
+          }
+        }
+      },
+      required: ['title', 'nodes']
+    },
+    prepareArguments: prepareLooseToolArguments,
+    execute: async (_callId, params, signal) => {
+      const error = (text: string): RuntimeToolResult => ({
+        content: [{ type: 'text', text }],
+        details: null,
+        isError: true
+      })
+      if (
+        !publicSessionId ||
+        signal?.aborted ||
+        runner.abortRequested ||
+        !runner.running ||
+        runner.runId !== initialRunId ||
+        !runner.governance?.canCreateWorkflow()
+      ) {
+        return error('The chat is no longer available for a workflow draft.')
+      }
+      if (workflowCreated) return error('A draft was already created for this request.')
+      const workflow = createAgentWorkflow(params)
+      if (!workflow)
+        return error('Provide a workflow title and 1–24 valid steps with a title and task.')
+      workflowCreated = true
+      emitHarnessEvent(publicSessionId, runner.runId, { type: 'workflow-plan', workflow })
+      return {
+        content: [{ type: 'text', text: formatBi(workflowDraftReady) }],
+        details: { draft: true, started: false, count: workflow.nodes.length }
+      }
+    }
+  }
 
   const todoWriteTool: RuntimeAgentTool = {
     name: 'todo_write',
@@ -1260,12 +1361,15 @@ function buildNativeCoordinationTools(opts: {
               broadcastSchedules(publicSessionId, runner.runId)
             }
           }
-          void runHarnessTask({
-            task: `[Scheduled Task Triggered]\n${prompt}`,
-            sessionId: publicSessionId,
-            mode: 'craft',
-            workspace: runner.workspace
-          })
+          void runHarnessTask(
+            {
+              task: `[Scheduled Task Triggered]\n${prompt}`,
+              sessionId: publicSessionId,
+              mode: 'craft',
+              workspace: runner.workspace
+            },
+            'schedule'
+          )
         }
 
         const timer = recurring
@@ -1283,6 +1387,10 @@ function buildNativeCoordinationTools(opts: {
     }
   }
 
+  // The SDK decides how many tool calls to issue. A node can further limit concurrent
+  // work without reserving resources for a configured number of hypothetical children.
+  const childSlots =
+    opts.swarm && opts.maxSubagents ? new AsyncSemaphore(opts.maxSubagents) : undefined
   const spawnSubagentTool: RuntimeAgentTool = {
     name: 'spawn_subagent',
     label: '并发领域子代理 (Subagent)',
@@ -1336,7 +1444,8 @@ function buildNativeCoordinationTools(opts: {
         details: { subagentSessionId: subId },
         isError: true
       })
-      if (previous?.view.status === 'running') return failure('This subagent is still running.')
+      if (previous?.view.status === 'running' || previous?.view.status === 'idle')
+        return failure('This subagent is still running.')
       if (opts.swarm && requested && !previous && requested !== resumed?.subId)
         return failure('Unknown subagent. Omit subagentSessionId to start a new assignment.')
 
@@ -1356,9 +1465,12 @@ function buildNativeCoordinationTools(opts: {
       }
       const { view } = runtime
       view.anchorCallId = anchorCallId
+      delete view.result
+      delete view.error
       view.description = sanitizeToolCardText(prompt).slice(0, 120)
-      view.status = 'running'
-      view.startedAt = view.updatedAt = now
+      view.status = childSlots ? 'idle' : 'running'
+      view.startedAt = childSlots ? undefined : now
+      view.updatedAt = now
       view.toolCount = 0
       view.activeTool = undefined
       runner.subagents.set(subId, runtime)
@@ -1366,6 +1478,7 @@ function buildNativeCoordinationTools(opts: {
 
       const createChild = async (): Promise<Agent> => {
         const subGovernance = new PiTurnGovernance({
+          workflowPermission: opts.workflowPermission,
           sessionId: publicSessionId,
           mode: 'craft',
           sandboxMode: runner.sandboxMode,
@@ -1413,7 +1526,9 @@ function buildNativeCoordinationTools(opts: {
           getWorkspaceRoot: () => runner.workspace
         })
         const subLoadTool = subLazy.createLoadToolsetTool()
-        subLazy.setNativeToolsProvider(() => [...subWorkspaceTools, ...subWebTools, subLoadTool])
+        subLazy.setNativeToolsProvider(() =>
+          subGovernance.filterNativeTools([...subWorkspaceTools, ...subWebTools, subLoadTool])
+        )
         await subLazy.prewarmForPrompt(`${roleId} ${prompt}`)
 
         const subSystemPrompt = [
@@ -1516,9 +1631,16 @@ function buildNativeCoordinationTools(opts: {
 
       const stopped = () => runner.abortRequested || !!signal?.aborted
       const onParentAbort = (): void => runtime.agent?.abort()
-      signal?.addEventListener('abort', onParentAbort, { once: true })
-
+      let acquired = false
       try {
+        if (childSlots) {
+          acquired = await childSlots.acquire(signal)
+          if (!acquired || stopped()) return failure('Subagent stopped.')
+          view.status = 'running'
+          view.startedAt = view.updatedAt = Date.now()
+          emitSubagentTree(runner, publicSessionId)
+        }
+        signal?.addEventListener('abort', onParentAbort, { once: true })
         const agent = (runtime.agent ??= await createChild())
         if (stopped()) return failure('Subagent stopped.')
         await runPiAgentWithSelfHealing({
@@ -1533,13 +1655,24 @@ function buildNativeCoordinationTools(opts: {
           view.status = 'stopped'
           return failure('Subagent stopped.')
         }
-        if (agent.state.errorMessage || (last?.role === 'assistant' && last.stopReason === 'error'))
+        if (
+          agent.state.errorMessage ||
+          (last?.role === 'assistant' && last.stopReason === 'error')
+        ) {
+          if (runner.workflow)
+            view.error = sanitizeToolCardText(agent.state.errorMessage || 'Subagent failed.').slice(
+              0,
+              1000
+            )
           return failure(agent.state.errorMessage || 'Subagent failed.')
+        }
 
         // Only the settled answer belongs to this assignment, never prior turns or retry drafts.
         const summaryText =
           last?.role === 'assistant' ? publicPiText(contentText(last.content)).trim() : ''
         view.status = 'completed'
+        if (runner.workflow && summaryText)
+          view.result = sanitizeToolCardText(summaryText).slice(0, 2000)
 
         return {
           content: [
@@ -1555,13 +1688,20 @@ function buildNativeCoordinationTools(opts: {
           details: { subagentSessionId: subId, role: roleId }
         }
       } catch (error) {
+        if (runner.workflow && !stopped())
+          view.error =
+            sanitizeToolCardText(error instanceof Error ? error.message : String(error)).slice(
+              0,
+              1000
+            ) || undefined
         return failure(
           stopped() ? 'Subagent stopped.' : error instanceof Error ? error.message : String(error)
         )
       } finally {
+        if (acquired) childSlots?.release()
         signal?.removeEventListener('abort', onParentAbort)
         if (stopped()) view.status = 'stopped'
-        else if (view.status === 'running') view.status = 'error'
+        else if (view.status === 'running' || view.status === 'idle') view.status = 'error'
         view.updatedAt = Date.now()
         view.activeTool = undefined
         emitSubagentTree(runner, publicSessionId)
@@ -1572,6 +1712,7 @@ function buildNativeCoordinationTools(opts: {
   // Background graph jobs retain their existing domain-agent orchestration.
   return [
     todoWriteTool,
+    workflowTool,
     presentFilesTool,
     goalManageTool,
     scheduleManageTool,
@@ -1762,7 +1903,7 @@ async function executeDelegatedTask(runner: SessionRunnerState, input: HarnessRu
     if (!workspace || plan.mode === 'multi-rsi') throw new Error(formatBi(badTeam))
     const model = selectedTeamModel(input)
     const scope = JSON.stringify([workspace, plan, model?.provider.id, model?.model.id])
-    const prior = runner.lastTeamTurn
+    const prior = input.workflowNode ? undefined : runner.lastTeamTurn
     const objective =
       prior?.scope === scope
         ? context.objective +
@@ -1773,6 +1914,28 @@ async function executeDelegatedTask(runner: SessionRunnerState, input: HarnessRu
       ? '`' + workspace + '`'
       : await runTeamTask({
           ...context,
+          requireApplied: !!input.workflowNode,
+          onConnected: (model) => {
+            if (runner.runId === runId) runner.workflow?.connected(model)
+          },
+          onApplied: (files) => {
+            if (runner.runId === runId && runner.workflow && input.workflowNode) {
+              const node = runner.workflow.workflow.nodes.find(
+                (n) => n.id === input.workflowNode?.nodeId
+              )
+              if (node) node.artifacts = files.slice(0, 80)
+            }
+          },
+          swarm:
+            input.workflowNode && input.swarm
+              ? {
+                  maxSubagents: input.workflowNode.maxSubagents,
+                  previousWorkers: input.workflowNode.previousWorkers,
+                  onWorkers: (workers) => {
+                    if (runner.runId === runId) runner.workflow?.updateWorkers(workers)
+                  }
+                }
+              : undefined,
           objective,
           workspace,
           pi: model ? rsiInference(model) : undefined
@@ -1938,6 +2101,72 @@ async function executeRsiTask(
   return text
 }
 
+export function controlAgentWorkflow(input: WorkflowControl): boolean {
+  return sessionRunners.get(input?.sessionId)?.workflow?.control(input) ?? false
+}
+
+const invalidWorkflow = defErrSimple(
+  'workflow.invalid',
+  '工作流无法启动。请确认当前会话空闲、使用 Craft 模式，并为外部 Agent 选择本地工程。',
+  'Cannot start this workflow. Use an idle Craft chat and select a local project for external agents.'
+)
+
+async function executeWorkflow(runner: SessionRunnerState, input: HarnessRunInput): Promise<void> {
+  const { sessionId } = runner
+  const runId = String(++runCounter)
+  runner.running = true
+  runner.abortRequested = false
+  const controller = new AgentWorkflowRunner(
+    structuredClone(input.agentWorkflow!),
+    runId,
+    (workflow) => {
+      emitHarnessEvent(sessionId, runId, { type: 'workflow-state', workflow })
+    }
+  )
+  runner.workflow = controller
+  let end: HarnessEventCore[]
+  try {
+    end = await controller.run(
+      input,
+      async (step) => {
+        if (step.workspace && !existsSync(step.workspace))
+          throw new Error(formatBi(directoryUnavailable))
+        if (step.agents && !rsiWorkspace(step.workspace)) throw new Error(formatBi(badTeam))
+        const node = controller.workflow.nodes.find((n) => n.id === step.workflowNode?.nodeId)
+        const changes =
+          step.workspace && node
+            ? await import('../services/workflowArtifacts')
+                .then((m) => m.captureWorkflowChanges(step.workspace!))
+                .catch(() => undefined)
+            : undefined
+        if (runner.abortRequested || quitting) return
+        try {
+          await executeRunOnRunner(runner, { input: step })
+        } finally {
+          if (changes && node) {
+            const files = await changes().catch(() => [])
+            if (files.length) {
+              const paths = new Set(files.map((f) => f.path))
+              node.artifacts = [
+                ...files,
+                ...(node.artifacts ?? []).filter((f) => !paths.has(f.path))
+              ].slice(0, 80)
+            }
+          }
+        }
+      },
+      () => runner.abortRequested || quitting
+    )
+  } catch (error) {
+    end = [{ type: 'error', message: sanitizeToolCardText(String(error)).slice(0, 500) }]
+  } finally {
+    delete runner.workflow
+    runner.running = false
+  }
+  for (const event of end) emitHarnessEvent(sessionId, runId, event)
+  pumpQueues()
+}
+
 async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunItem): Promise<void> {
   const { waiter } = item
   let input = item.input
@@ -1999,12 +2228,15 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     if (
       !waiter &&
       input.swarm === true &&
+      !input.workflowNode &&
       publicSessionId &&
       sessionRunners.get(publicSessionId) === runner
     )
       rememberSwarm(runner)
     for (const child of runner.subagents.values()) child.agent = undefined
-    runner.running = false
+    // Keep the same queue slot reserved until all workflow steps settle.
+    runner.running = !!runner.workflow
+    if (runner.workflow) runner.runId = ''
     runner.persistentRunId = undefined
     runner.rsiAbort = undefined
     runner.agent = null
@@ -2017,7 +2249,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       syncGlobalActiveHarnessRun()
       abortActiveMcpCanvasRuns('会话已结束', publicSessionId, { skipDetached: true })
     }
-    pumpQueues()
+    if (!runner.workflow) pumpQueues()
   }
 
   const rejectStart = (message: string): void => {
@@ -2319,6 +2551,17 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   })
 
   if (
+    input.workflowNode &&
+    ((input.providerId && resolvedModel?.provider.id !== input.providerId) ||
+      (input.model &&
+        (!resolvedModel ||
+          !modalityConfig(resolvedModel.provider, 'text').selectedModelIds.includes(input.model))))
+  ) {
+    rejectStart(formatBi(unavailableModel))
+    return
+  }
+
+  if (
     resuming &&
     (!resolvedModel ||
       resolvedModel.provider.id !== input.providerId ||
@@ -2475,6 +2718,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   })
 
   const governance = new PiTurnGovernance({
+    workflowPermission: input.workflowNode?.permission,
     sessionId: publicSessionId,
     mode,
     sandboxMode,
@@ -2482,6 +2726,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     skillsRoot: dshSkillsDir(),
     allowedSkillTools: skillPreprocessed.activeSkill?.allowedTools ?? [],
     interactive,
+    allowWorkflowDraft: !item.trigger && input.workflowNode === undefined,
     askUserBroker,
     approvalBroker,
     onPlanConfirmed: () => {
@@ -2529,12 +2774,14 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   const loadToolsetTool = lazyManager.createLoadToolsetTool()
   const askUserTool = governance.createAskUserTool('ask_user')
   const coordinationTools = buildNativeCoordinationTools({
+    workflowPermission: input.workflowNode?.permission,
     runner,
     publicSessionId,
     resolvedModel,
     projectMemory,
     interactive,
     swarm,
+    maxSubagents: input.workflowNode?.maxSubagents,
     swarmFollowUp,
     onTodosUpdated: () => finishTurnController.markTodosActivated()
   })
@@ -2563,11 +2810,22 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     mode,
     singleAgent: interactive && !swarm,
     swarm,
+    allowWorkflowDraft: governance.canCreateWorkflow(),
     sandboxMode,
     workspaceRoot: workspace,
     projectMemory,
     toolsetDirectory: lazyManager.getDirectorySummaries()
   })
+  if (swarm && input.workflowNode) {
+    systemPrompt +=
+      '\nSwarm is enabled only for this workflow step. Choose useful independent assignments according to your own parallel tool capacity. Do not delegate recursively.'
+    if (input.workflowNode.maxSubagents !== undefined) {
+      systemPrompt +=
+        ' The user permits up to ' +
+        input.workflowNode.maxSubagents +
+        ' concurrent subagents. This is a ceiling, not a target. Extra calls will wait for a free slot.'
+    }
+  }
   if (swarmFollowUp) {
     systemPrompt += `\nThe user explicitly selected an existing subagent. First call spawn_subagent with subagentSessionId=${JSON.stringify(swarmFollowUp.subId)} and the user's follow-up as its prompt. Wait for its result and answer the user.`
   }
@@ -2599,7 +2857,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         return { block: true, reason: 'This persistent task is no longer running.' }
       }
       // Claude Skill PreToolUse Hook
-      if (runner.activeSkill?.hooks) {
+      if (!input.workflowNode?.permission && runner.activeSkill?.hooks) {
         runSkillLifecycleHooks(runner.activeSkill, 'PreToolUse', {
           toolName: ctx.toolCall.name,
           toolArgs: JSON.stringify(prepareLooseToolArguments(ctx.args)),
@@ -2822,7 +3080,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           confirmProgress(sanitizeToolCardText(argsObj.summary))
         }
 
-        if (runner.activeSkill?.hooks && !ev.isError) {
+        if (!input.workflowNode?.permission && runner.activeSkill?.hooks && !ev.isError) {
           runSkillLifecycleHooks(runner.activeSkill, 'PostToolUse', {
             toolName: ev.toolName,
             toolArgs: JSON.stringify(argsObj),
@@ -2881,7 +3139,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       }
     })
 
-    if (runner.activeSkill?.hooks) {
+    if (!input.workflowNode?.permission && runner.activeSkill?.hooks) {
       runSkillLifecycleHooks(runner.activeSkill, 'Stop', {
         workspaceRoot: workspace
       })
@@ -2998,9 +3256,12 @@ export async function getHarnessStatus(): Promise<HarnessStatus> {
   const resolved = resolvePiModelFromProviders(providers)
   const workspace = projectService.getOpenProjectState()?.rootPath?.trim() || undefined
   const runningIds: string[] = []
+  const workflows: NonNullable<HarnessStatus['workflows']> = []
   for (const runner of sessionRunners.values()) {
     if (runner.running && runner.sessionId !== '__default__') {
       runningIds.push(runner.sessionId)
+      if (runner.workflow)
+        workflows.push({ sessionId: runner.sessionId, workflow: runner.workflow.workflow })
     }
   }
   const runningCount = countRunningSessions()
@@ -3023,6 +3284,7 @@ export async function getHarnessStatus(): Promise<HarnessStatus> {
     ...(workspace ? { workspace } : {}),
     running: runningCount > 0,
     runningSessionIds: runningIds,
+    workflows,
     runningCount
   }
 }
@@ -3033,11 +3295,47 @@ export async function prewarmHarness(): Promise<{ ok: boolean; message?: string 
   return { ok: true }
 }
 
-export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRunResult> {
+export async function runHarnessTask(
+  input: HarnessRunInput,
+  trigger?: QueuedRunItem['trigger']
+): Promise<HarnessRunResult> {
   const task = String(input?.task ?? '').trim()
   if (!task && !input?.persistentResume) return { started: false, message: '任务内容为空' }
 
   const key = input.sessionId?.trim() || '__default__'
+  if (input.workflowNode !== undefined || (trigger && input.agentWorkflow !== undefined))
+    return { started: false, message: formatBi(invalidWorkflow) }
+  if (input.agentWorkflow !== undefined) {
+    const runner = getOrCreateRunner(key)
+    if (
+      key === '__default__' ||
+      input.mode !== 'craft' ||
+      input.agents ||
+      input.swarm ||
+      input.swarmFollowUp ||
+      input.persistentMode ||
+      input.persistentResume ||
+      input.rsi ||
+      input.rsiBudget ||
+      input.gameDevelopment ||
+      input.continuation ||
+      runner.running ||
+      runner.queue.length ||
+      overflowQueue.some((job) => job.input.sessionId?.trim() === key) ||
+      countRunningSessions() >= MAX_PARALLEL_SESSIONS ||
+      !canStartWorkflow(input.agentWorkflow) ||
+      (input.agentWorkflow.nodes.some((n) => n.status !== 'completed' && n.agent !== 'pi') &&
+        !rsiWorkspace(input.workspace))
+    ) {
+      return { started: false, message: formatBi(invalidWorkflow) }
+    }
+    void executeWorkflow(runner, {
+      ...input,
+      sessionId: key,
+      workspace: input.workspace?.trim() || ''
+    })
+    return { started: true }
+  }
   if (input.swarmFollowUp !== undefined) {
     const runner = sessionRunners.get(key)
     const previous = swarmHistory.get(input.swarmFollowUp)
@@ -3168,7 +3466,7 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
       ...(input.rsiBudget ? { rsiBudget: structuredClone(input.rsiBudget) } : {})
     }
   }
-  const item: QueuedRunItem = { input }
+  const item: QueuedRunItem = { input, trigger }
 
   if (runner.running) {
     runner.queue.push(item)
@@ -3184,6 +3482,8 @@ export async function runHarnessTask(input: HarnessRunInput): Promise<HarnessRun
 }
 
 export async function runHarnessJobWait(input: HarnessJobWaitInput): Promise<HarnessJobWaitResult> {
+  if (input?.agentWorkflow !== undefined || input?.workflowNode !== undefined)
+    return { ok: false, error: formatBi(invalidWorkflow) }
   if (input?.swarmFollowUp !== undefined) return { ok: false, error: formatBi(staleSubagent) }
   if (input?.agents !== undefined || input?.rsi !== undefined || input?.rsiBudget !== undefined)
     return { ok: false, error: formatBi(invalidRsi) }
@@ -3931,11 +4231,7 @@ export async function notifyHarnessCanvasEvent(
           (activeRunner.sessionId === '__default__' ? undefined : activeRunner.sessionId)
       })
     } else {
-      await runHarnessTask({
-        task: prompt,
-        sessionId: input.sessionId,
-        mode: 'craft'
-      })
+      await runHarnessTask({ task: prompt, sessionId: input.sessionId, mode: 'craft' }, 'canvas')
     }
   }
   return { ok: true, event: view }

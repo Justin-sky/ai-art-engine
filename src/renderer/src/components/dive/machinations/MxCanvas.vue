@@ -1223,90 +1223,168 @@
     <div class="mx-viewbar">
       <button
         type="button"
-        :class="{ 'is-on': store.snapToGrid.value }"
-        :aria-pressed="store.snapToGrid.value"
-        :title="`${t('mx.canvas.snapGrid')} (${store.snapToGrid.value ? 'ON' : 'OFF'})`"
-        @click="store.snapToGrid.value = !store.snapToGrid.value"
+        :title="t('mx.view.options')"
+        :aria-expanded="viewToolsOpen"
+        :class="{ 'is-on': viewToolsOpen }"
+        @click.stop="viewToolsOpen = !viewToolsOpen"
       >
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-          <path
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-            :opacity="store.snapToGrid.value ? 1 : 0.55"
-            d="M2.5 2.5h11v11h-11zM2.5 6.2h11M2.5 9.8h11M6.2 2.5v11M9.8 2.5v11"
-          />
-          <circle v-if="store.snapToGrid.value" cx="9.8" cy="9.8" r="2.1" fill="currentColor" />
-          <path
-            v-else
+        <svg
+          viewBox="0 0 16 16"
+          width="16"
+          height="16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          aria-hidden="true"
+        >
+          <path d="M1 5h3m4 0h7M1 11h7m4 0h3" />
+          <circle cx="6" cy="5" r="2" />
+          <circle cx="10" cy="11" r="2" />
+        </svg>
+      </button>
+      <div v-if="viewToolsOpen" class="mx-view-options" @click.stop>
+        <button
+          type="button"
+          :class="{ 'is-on': store.snapToGrid.value }"
+          :aria-pressed="store.snapToGrid.value"
+          :title="`${t('mx.canvas.snapGrid')} (${store.snapToGrid.value ? 'ON' : 'OFF'})`"
+          @click="store.snapToGrid.value = !store.snapToGrid.value"
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <path
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+              :opacity="store.snapToGrid.value ? 1 : 0.55"
+              d="M2.5 2.5h11v11h-11zM2.5 6.2h11M2.5 9.8h11M6.2 2.5v11M9.8 2.5v11"
+            />
+            <circle v-if="store.snapToGrid.value" cx="9.8" cy="9.8" r="2.1" fill="currentColor" />
+            <path
+              v-else
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              d="M2 14L14 2"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          :class="{ 'is-on': store.showNodeLabels.value }"
+          :aria-pressed="store.showNodeLabels.value"
+          :title="`${t('mx.canvas.showNodeLabels')} (${store.showNodeLabels.value ? 'ON' : 'OFF'})`"
+          @click="store.showNodeLabels.value = !store.showNodeLabels.value"
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <path
+              d="M2.2 12.2L5.1 3.8h1.5l2.9 8.4H8.1l-.65-2.1H4.25l-.65 2.1H2.2zm2.45-3.25h2.4L5.85 5.3l-1.2 3.65zM10.5 7.4c0-1.05.85-1.7 2.15-1.7 1.25 0 2.05.6 2.05 1.75v3.3c0 .55.05 1.05.15 1.45h-1.25l-.1-.75c-.4.55-1.05.85-1.8.85-1.05 0-1.8-.65-1.8-1.6 0-1.05.85-1.6 2.3-1.75l1.25-.12v-.38c0-.5-.35-.8-.95-.8-.55 0-.88.25-.98.65l-1.02-.2zm3 1.75l-1.05.12c-.75.08-1.12.35-1.12.82 0 .42.35.68.88.68.75 0 1.29-.52 1.29-1.25v-.37z"
+              fill="currentColor"
+              :opacity="store.showNodeLabels.value ? 1 : 0.55"
+            />
+            <path
+              v-if="!store.showNodeLabels.value"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              d="M2 14L14 2"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          :class="{ 'is-on': store.compactEdgeFormulas.value }"
+          :aria-pressed="store.compactEdgeFormulas.value"
+          :title="`${t('mx.canvas.compactEdgeFormulas')} (${store.compactEdgeFormulas.value ? t('mx.canvas.modeCompact') : t('mx.canvas.modeFull')})`"
+          @click="store.compactEdgeFormulas.value = !store.compactEdgeFormulas.value"
+        >
+          <span class="mx-fx-toggle-glyph" aria-hidden="true">ƒx</span>
+        </button>
+        <button
+          type="button"
+          :class="{ 'is-on': store.flowHeatmap.value }"
+          :title="t('mx.canvas.flowHeatmap')"
+          @click="store.flowHeatmap.value = !store.flowHeatmap.value"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
             fill="none"
             stroke="currentColor"
             stroke-width="1.5"
-            stroke-linecap="round"
-            d="M2 14L14 2"
-          />
-        </svg>
-      </button>
-      <button
-        type="button"
-        :class="{ 'is-on': store.showNodeLabels.value }"
-        :aria-pressed="store.showNodeLabels.value"
-        :title="`${t('mx.canvas.showNodeLabels')} (${store.showNodeLabels.value ? 'ON' : 'OFF'})`"
-        @click="store.showNodeLabels.value = !store.showNodeLabels.value"
-      >
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-          <path
-            d="M2.2 12.2L5.1 3.8h1.5l2.9 8.4H8.1l-.65-2.1H4.25l-.65 2.1H2.2zm2.45-3.25h2.4L5.85 5.3l-1.2 3.65zM10.5 7.4c0-1.05.85-1.7 2.15-1.7 1.25 0 2.05.6 2.05 1.75v3.3c0 .55.05 1.05.15 1.45h-1.25l-.1-.75c-.4.55-1.05.85-1.8.85-1.05 0-1.8-.65-1.8-1.6 0-1.05.85-1.6 2.3-1.75l1.25-.12v-.38c0-.5-.35-.8-.95-.8-.55 0-.88.25-.98.65l-1.02-.2zm3 1.75l-1.05.12c-.75.08-1.12.35-1.12.82 0 .42.35.68.88.68.75 0 1.29-.52 1.29-1.25v-.37z"
-            fill="currentColor"
-            :opacity="store.showNodeLabels.value ? 1 : 0.55"
-          />
-          <path
-            v-if="!store.showNodeLabels.value"
+            aria-hidden="true"
+          >
+            <path d="M2 13V9m4 4V5m4 8V2m4 11V7" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          :title="t('mx.canvas.createGroup')"
+          @click="store.createGroupFromSelection()"
+        >
+          ▣
+        </button>
+        <button type="button" :title="t('mx.canvas.cycleTheme')" @click="cycleCanvasTheme">
+          {{
+            store.canvasTheme.value === 'light'
+              ? '☀'
+              : store.canvasTheme.value === 'dark'
+                ? '☾'
+                : '◐'
+          }}
+        </button>
+        <button
+          type="button"
+          :title="t('mx.canvas.minimapToggle')"
+          :class="{ 'is-on': minimapOpen }"
+          @click="minimapOpen = !minimapOpen"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
             fill="none"
             stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            d="M2 14L14 2"
-          />
-        </svg>
-      </button>
-      <button
-        type="button"
-        :class="{ 'is-on': store.compactEdgeFormulas.value }"
-        :aria-pressed="store.compactEdgeFormulas.value"
-        :title="`${t('mx.canvas.compactEdgeFormulas')} (${store.compactEdgeFormulas.value ? t('mx.canvas.modeCompact') : t('mx.canvas.modeFull')})`"
-        @click="store.compactEdgeFormulas.value = !store.compactEdgeFormulas.value"
-      >
-        <span class="mx-fx-toggle-glyph" aria-hidden="true">ƒx</span>
-      </button>
-      <button
-        type="button"
-        :class="{ 'is-on': store.flowHeatmap.value }"
-        :title="t('mx.canvas.flowHeatmap')"
-        @click="store.flowHeatmap.value = !store.flowHeatmap.value"
-      >
-        🔥
-      </button>
-      <button
-        type="button"
-        :title="t('mx.canvas.createGroup')"
-        @click="store.createGroupFromSelection()"
-      >
-        ▣
-      </button>
+            stroke-width="1.2"
+            aria-hidden="true"
+          >
+            <path d="M1 3l5-1 4 1 5-1v11l-5 1-4-1-5 1zM6 2v11m4-10v11" />
+          </svg>
+        </button>
+      </div>
       <button
         type="button"
         :class="{ 'is-on': searchOpen }"
         :title="t('mx.canvas.searchNodes')"
         @click="toggleSearch"
       >
-        🔍
+        <svg
+          viewBox="0 0 16 16"
+          width="16"
+          height="16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <circle cx="7" cy="7" r="4.6" />
+          <path d="m10.5 10.5 4 4" />
+        </svg>
       </button>
-      <button type="button" :title="t('mx.canvas.autoLayout')" @click="onAutoLayout">✨</button>
-      <button type="button" :title="t('mx.canvas.cycleTheme')" @click="cycleCanvasTheme">
-        {{
-          store.canvasTheme.value === 'light' ? '☀' : store.canvasTheme.value === 'dark' ? '☾' : '◐'
-        }}
+      <button type="button" :title="t('mx.canvas.autoLayout')" @click="onAutoLayout">
+        <svg
+          viewBox="0 0 16 16"
+          width="16"
+          height="16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.3"
+          aria-hidden="true"
+        >
+          <path d="M6 1h4v4H6zM1 11h4v4H1zm10 0h4v4h-4zM8 5v3m-5 3V8h10v3" />
+        </svg>
       </button>
       <span class="sep" />
       <button type="button" :title="t('mx.view.fit')" @click="fitView">⤢</button>
@@ -1824,14 +1902,14 @@
     </div>
 
     <!-- ══════════ 右下可折叠鸟瞰小地图 (Interactive Minimap) ══════════ -->
-    <div class="mx-minimap-dock" :class="{ 'is-collapsed': !minimapOpen }" @pointerdown.stop>
+    <div v-if="minimapOpen" class="mx-minimap-dock" @pointerdown.stop>
       <button
         type="button"
         class="mx-minimap-toggle"
         :title="t('mx.canvas.minimapToggle')"
         @click="minimapOpen = !minimapOpen"
       >
-        🗺 {{ minimapOpen ? '▾' : '▴' }}
+        {{ t('mx.canvas.minimapToggle') }} ×
       </button>
       <svg
         v-if="minimapOpen"
@@ -1974,7 +2052,8 @@ const hoveredNodeId = ref('')
 const hoveredEdgeId = ref('')
 const searchOpen = ref(false)
 const searchQuery = ref('')
-const minimapOpen = ref(true)
+const minimapOpen = ref(false)
+const viewToolsOpen = ref(false)
 const mxCanvasFocusActive = ref(false)
 let savedMxChromeBeforeFocus: {
   drawer: MxDrawer
@@ -4119,6 +4198,7 @@ function startEdgeEndpointDrag(geo: EdgeGeo, end: 'from' | 'to', ev: PointerEven
 }
 
 function closeMenus(): void {
+  viewToolsOpen.value = false
   quickConnectMenu.value = null
   contextMenu.value = null
 }
@@ -4933,6 +5013,16 @@ function resetZoom(): void {
   zoomBy(1 / store.view.zoom)
 }
 
+let fittedView: { x: number; y: number; zoom: number } | null = null
+
+// Keep an auto-fitted model in view when the results open, without resetting a custom camera.
+watch(store.resultsOpen, () => {
+  const { x, y, zoom } = store.view
+  if (fittedView && fittedView.x === x && fittedView.y === y && fittedView.zoom === zoom) {
+    void nextTick(() => fitView())
+  }
+})
+
 function fitView(): void {
   const rect = svgRef.value?.getBoundingClientRect()
   if (!rect || (!visibleNodes.value.length && !visibleGroups.value.length)) return
@@ -4951,10 +5041,14 @@ function fitView(): void {
   const spanH = b.contentHeight + 96
   const cx = (b.contentMinX + b.contentMaxX) / 2
   const cy = (b.contentMinY + b.contentMaxY) / 2
-  const z = Math.max(0.18, Math.min(1.5, Math.min(rect.width / spanW, rect.height / spanH)))
+  const z = Math.max(
+    0.18,
+    Math.min(1.5, Math.min(rect.width / spanW, Math.max(80, rect.height - 72) / spanH))
+  )
   store.view.zoom = z
   store.view.x = rect.width / 2 - cx * z
   store.view.y = rect.height / 2 - cy * z
+  fittedView = { ...store.view }
 }
 
 // ───────── 连线公式 & 节点名称 & 分组标题编辑 ─────────
@@ -5385,6 +5479,7 @@ function onKeyDown(ev: KeyboardEvent): void {
       isActiveGeometryDrag.value ||
       Boolean(connectDrag.value) ||
       Boolean(reconnectDrag.value) ||
+      viewToolsOpen.value ||
       searchOpen.value
     cancelActiveTransientDrag()
     store.tool.value = 'select'
@@ -5502,6 +5597,7 @@ defineExpose({
 
 <style scoped>
 .mx-canvas {
+  container: diagram / inline-size;
   /* 默认跟随解析后的画布主题（theme-light / theme-dark） */
   --mx-canvas-bg: var(--graph-viewport-bg);
   --mx-grid-color: var(--wash-16);
@@ -5916,10 +6012,12 @@ defineExpose({
   fill: #ffffff;
 }
 .mx-tool-divider {
-  width: 22px;
-  height: 1px;
+  width: 1px;
+  height: 18px;
+  flex-shrink: 0;
+  align-self: center;
   background: var(--border);
-  margin: 2px auto;
+  margin: 0 2px;
 }
 .mx-node-label.sel {
   fill: #ffffff;
@@ -6073,27 +6171,30 @@ defineExpose({
   top: 10px;
   left: 10px;
   display: flex;
-  gap: 4px;
-  padding: 5px 6px;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 2px;
+  padding: 4px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 4px 14px var(--shadow, rgba(0, 0, 0, 0.35));
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 .mx-tool {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
+  color: var(--text);
   cursor: pointer;
-  transition:
-    background 0.12s,
-    border-color 0.12s;
 }
 .mx-tool-svg {
   width: 22px;
@@ -6111,20 +6212,26 @@ defineExpose({
   box-shadow: inset 0 0 0 1px var(--accent, #3d8bfd);
 }
 
-.mx-viewbar {
+.mx-viewbar,
+.mx-view-options {
   position: absolute;
   top: 10px;
   right: 10px;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 6px;
+  gap: 1px;
+  padding: 4px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 9px;
-  box-shadow: 0 4px 14px var(--shadow, rgba(0, 0, 0, 0.35));
-  color: var(--text, #e8eaed);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  color: var(--text);
   font-size: 12px;
+}
+.mx-view-options {
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 18;
 }
 .mx-viewbar button {
   min-width: 28px;
@@ -6625,9 +6732,6 @@ defineExpose({
   overflow: hidden;
   z-index: 15;
 }
-.mx-minimap-dock.is-collapsed {
-  width: auto;
-}
 .mx-minimap-toggle {
   width: 100%;
   height: 22px;
@@ -6652,7 +6756,7 @@ defineExpose({
 /* 多选对齐与等距排版工具栏 */
 .mx-multiselect-bar {
   position: absolute;
-  top: 12px;
+  top: 58px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -6691,5 +6795,31 @@ defineExpose({
 }
 .mx-svg.is-dragging .mx-formula-ref-line {
   animation: none !important;
+}
+@container diagram (max-width: 850px) {
+  .mx-viewbar {
+    top: auto;
+    bottom: 8px;
+    right: 8px;
+  }
+  .mx-view-options {
+    top: auto;
+    bottom: calc(100% + 5px);
+  }
+  .mx-minimap-dock {
+    bottom: 54px;
+  }
+  .mx-hint {
+    bottom: 54px;
+  }
+}
+@container diagram (max-width: 404px) {
+  .mx-viewbar button {
+    min-width: 22px;
+    padding: 0 2px;
+  }
+  .mx-viewbar .sep {
+    display: none;
+  }
 }
 </style>

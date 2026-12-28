@@ -1,9 +1,10 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import type { AgentInfo, ExternalAgentId } from '../../shared/agents'
+import { accountAgentIds, type AccountAgentId } from '../../shared/agentAccountStatus'
 
 const windows = process.platform === 'win32'
 const agents = [
@@ -34,6 +35,7 @@ const npmEntries: Record<string, string[]> = {
     '@zed-industries/claude-agent-acp/dist/index.js'
   ],
   codex: ['@openai/codex/bin/codex.js'],
+  gemini: ['@google/gemini-cli/dist/index.js'],
   claude: ['@anthropic-ai/claude-code/bin/claude.exe', '@anthropic-ai/claude-code/cli.js'],
   opencode: ['opencode-ai/bin/opencode']
 }
@@ -73,21 +75,87 @@ async function findProgram(name: string, dirs: string[]) {
   return undefined
 }
 
-async function locate(id: ExternalAgentId) {
+// Codex Desktop adds its bundled CLI to its own terminals' PATH only. WindowsApps
+// cannot normally be enumerated, but the current user's registered package names can.
+async function findDesktopCodex(): Promise<string | undefined> {
+  const root = process.env.SystemRoot
+  const programs = process.env.ProgramW6432 || process.env.ProgramFiles
+  if (!root || !programs || !/^[a-z]:[\\/]/i.test(root) || !/^[a-z]:[\\/]/i.test(programs)) return
+  const reg = join(root, 'System32', 'reg.exe')
+  if (!(await executable(reg))) return
+  const key =
+    'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages'
+  const packages = await new Promise<string>((resolve) => {
+    execFile(
+      reg,
+      ['query', key, '/f', 'OpenAI.Codex_*', '/k'],
+      {
+        windowsHide: true,
+        shell: false,
+        timeout: 1500,
+        maxBuffer: 64 * 1024,
+        encoding: 'utf8'
+      },
+      (error, stdout) => resolve(error ? '' : stdout)
+    )
+  })
+  // Accept only a versioned package identity with the expected publisher. Never
+  // execute an arbitrary path from the per-user registry or the desktop GUI binary.
+  const names = packages.split(/\r?\n/).flatMap((line) => {
+    const name = line.trim().split('\\').pop()
+    return name && /^OpenAI\.Codex_\d+\.\d+\.\d+\.\d+_(?:x64|arm64)__2p2nqsd0c76g0$/i.test(name)
+      ? [name]
+      : []
+  })
+  for (const name of names.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))) {
+    const file = join(programs, 'WindowsApps', name, 'app', 'resources', 'codex.exe')
+    if (await executable(file)) return file
+  }
+  return undefined
+}
+
+let desktopProbe: Promise<string | undefined> | undefined
+async function desktopCodex() {
+  // Swarm workers launched together can share a lookup. Recheck on later
+  // calls so an update to the desktop app cannot leave a stale version path.
+  desktopProbe ??= findDesktopCodex()
+    .catch(() => undefined)
+    .finally(() => {
+      desktopProbe = undefined
+    })
+  return desktopProbe
+}
+
+async function locate(id: ExternalAgentId, nativeOnly = false) {
   const agent = agents.find((a) => a.id === id)
   if (!agent) throw new Error('Unknown external agent')
   const dirs = directories()
-  const adapter = await findProgram(agent.acp, dirs)
+  // A launcher opened before the Windows CLI installer ran can retain an old PATH.
+  const local = process.env.LOCALAPPDATA
+  if (windows && id === 'antigravity' && local && /^[a-z]:[\\/]/i.test(local)) {
+    const bin = join(local, 'agy', 'bin')
+    if (!dirs.includes(bin)) dirs.push(bin)
+  }
+  const adapter = nativeOnly ? undefined : await findProgram(agent.acp, dirs)
   if (adapter) return { ...adapter, transport: 'acp' as const }
   if ('cli' in agent) {
     const fallback = await findProgram(agent.cli, dirs)
     if (fallback) return { ...fallback, transport: 'cli' as const }
   }
+  if (windows && id === 'codex') {
+    const file = await desktopCodex()
+    if (file) return { file, args: [] as string[], transport: 'cli' as const }
+  }
   return undefined
 }
 
 // In particular, don't hand worker credentials, runtime injection flags or app secrets to a child.
-function environment(id: ExternalAgentId, locked: boolean, maxTokens?: number): NodeJS.ProcessEnv {
+function environment(
+  id: AccountAgentId,
+  locked: boolean,
+  maxTokens?: number,
+  login = false
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { NO_COLOR: '1' }
   const credentials = {
     codex: ['CODEX_HOME', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'],
@@ -103,6 +171,7 @@ function environment(id: ExternalAgentId, locked: boolean, maxTokens?: number): 
       'GOOGLE_CLOUD_PROJECT',
       'GOOGLE_CLOUD_LOCATION'
     ],
+    gemini: ['GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     opencode: ['OPENCODE_HOME']
   }
   for (const key of [
@@ -144,7 +213,20 @@ function environment(id: ExternalAgentId, locked: boolean, maxTokens?: number): 
     'no_proxy',
     'SSL_CERT_FILE',
     'NODE_EXTRA_CA_CERTS',
-    ...credentials[id]
+    ...(login
+      ? [
+          'DISPLAY',
+          'WAYLAND_DISPLAY',
+          'XAUTHORITY',
+          'TERM',
+          ...credentials[id].filter(
+            (key) =>
+              key.endsWith('_HOME') ||
+              key.endsWith('_CONFIG_DIR') ||
+              key.startsWith('GOOGLE_CLOUD_')
+          )
+        ]
+      : credentials[id])
   ]) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
   }
@@ -156,6 +238,26 @@ function environment(id: ExternalAgentId, locked: boolean, maxTokens?: number): 
   if (id === 'claude' && maxTokens && Number.isSafeInteger(maxTokens) && maxTokens > 0)
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxTokens)
   return env
+}
+
+/** Login is explicit and interactive, and must always target the vendor CLI, never an ACP shim. */
+export async function prepareAccountLogin(id: AccountAgentId) {
+  if (!accountAgentIds.includes(id)) return
+  const native =
+    id === 'gemini'
+      ? await findProgram('gemini', directories())
+      : await locate(id, id === 'claude' || id === 'codex')
+  if (!native) return
+  const commands: Record<AccountAgentId, string[]> = {
+    codex: ['login'],
+    claude: ['auth', 'login'],
+    antigravity: ['login'],
+    gemini: [],
+    opencode: ['auth', 'login']
+  }
+  const env = environment(id, true, undefined, true)
+  delete env.NO_COLOR
+  return { file: native.file, args: [...native.args, ...commands[id]], env }
 }
 
 export function terminate(child: ChildProcessWithoutNullStreams): void {
@@ -223,6 +325,99 @@ export async function detectAgents(): Promise<AgentInfo[]> {
   )
 }
 
+function claudeArgs(locked: boolean): string[] {
+  return [
+    '--print',
+    '--verbose',
+    '--output-format',
+    'stream-json',
+    '--include-partial-messages',
+    '--no-session-persistence',
+    '--safe-mode',
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+    '--permission-mode',
+    'dontAsk',
+    '--tools',
+    locked ? '' : 'Read,Glob,Grep'
+  ]
+}
+
+function startClient(
+  program: { file: string; args: string[]; transport: 'acp' | 'cli' },
+  id: AccountAgentId,
+  cwd: string,
+  locked: boolean,
+  maxTokens?: number
+) {
+  const { file, args, transport } = program
+  const subcommand = transport === 'acp' && (id === 'antigravity' || id === 'opencode')
+  return spawn(file, subcommand ? [...args, 'acp'] : args, {
+    cwd,
+    windowsHide: true,
+    detached: !windows,
+    shell: false,
+    env: environment(id, locked, maxTokens)
+  })
+}
+
+// A probe can only open an ACP session or Claude's structured control channel.
+// In particular, never send discovery messages to a text-prompt CLI.
+export async function prepareModelProbe(id: ExternalAgentId) {
+  const program = await locate(id)
+  if (!program) return
+  if (program.transport === 'cli') {
+    if (id === 'codex') return { transport: 'cache' as const }
+    if (id !== 'claude') return
+    program.args.push(...claudeArgs(true), '--input-format', 'stream-json')
+  }
+  return {
+    transport: program.transport,
+    start: (cwd: string) => startClient(program, id, cwd, true)
+  }
+}
+
+/** Fixed, non-interactive commands only. Account access belongs to the native CLI,
+ * even when an ACP adapter takes precedence for delegated tasks. */
+export async function prepareAccountProbe(id: AccountAgentId) {
+  const selected = id === 'gemini' ? await findProgram('gemini', directories()) : await locate(id)
+  if (!selected) return
+  const transport: 'cli' | 'acp' =
+    'transport' in selected && selected.transport === 'acp' ? 'acp' : 'cli'
+  const native =
+    transport === 'acp' && (id === 'codex' || id === 'claude') ? await locate(id, true) : selected
+  const commands: Record<AccountAgentId, string[] | undefined> = {
+    codex: ['app-server', '--listen', 'stdio://'],
+    claude: ['auth', 'status', '--json'],
+    antigravity: ['usage', '--json'],
+    gemini: ['--list-models', '--output-format', 'json'],
+    opencode: undefined
+  }
+  const command = commands[id]
+  function start(cwd: string, program: { file: string; args: string[] }, args: string[]) {
+    return startClient(
+      { file: program.file, args: [...program.args, ...args], transport: 'cli' },
+      id,
+      cwd,
+      true
+    )
+  }
+  return {
+    transport,
+    version: (cwd: string) => start(cwd, selected, ['--version']),
+    account: native && command ? (cwd: string) => start(cwd, native, command) : undefined,
+    agyStatus:
+      id === 'antigravity'
+        ? (cwd: string) => start(cwd, selected, ['login', '--status'])
+        : undefined,
+    claudeUsage:
+      id === 'claude' && native
+        ? (cwd: string) =>
+            start(cwd, native, [...claudeArgs(true), '--input-format', 'stream-json'])
+        : undefined
+  }
+}
+
 export async function launch(input: {
   id: ExternalAgentId
   cwd: string
@@ -235,10 +430,8 @@ export async function launch(input: {
   const found = await locate(id)
   if (!found) throw new Error(id + ' is not installed. See docs/AGENT_CLIENTS.md')
   signal.throwIfAborted()
-  const { file, args, transport } = found
-  if (transport === 'acp') {
-    if (id === 'antigravity' || id === 'opencode') args.push('acp')
-  } else if (id === 'codex') {
+  const { args, transport } = found
+  if (transport === 'cli' && id === 'codex') {
     args.push(
       'exec',
       '--json',
@@ -254,30 +447,10 @@ export async function launch(input: {
     if (locked) args.push('--disable', 'shell_tool')
     if (model) args.push('--model', model)
     args.push('-')
-  } else {
-    args.push(
-      '--print',
-      '--verbose',
-      '--output-format',
-      'stream-json',
-      '--include-partial-messages',
-      '--no-session-persistence',
-      '--safe-mode',
-      '--strict-mcp-config',
-      '--disable-slash-commands',
-      '--permission-mode',
-      'dontAsk',
-      '--tools',
-      locked ? '' : 'Read,Glob,Grep'
-    )
+  } else if (transport === 'cli') {
+    args.push(...claudeArgs(locked))
     if (model) args.push('--model', model)
   }
-  const child = spawn(file, args, {
-    cwd,
-    windowsHide: true,
-    detached: !windows,
-    shell: false,
-    env: environment(id, locked, maxTokens)
-  })
+  const child = startClient(found, id, cwd, locked, maxTokens)
   return { child, transport }
 }

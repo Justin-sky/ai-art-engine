@@ -1081,15 +1081,13 @@ const novelWorkbenchHintLabel = computed(
 const isGameSystem = computed(() => assetType.value === 'gameSystem')
 const gameSystemWorkbenchOpenLabel = computed(
   () =>
-    String(locale.value).toLowerCase().startsWith('en')
-      ? '🕹️ Open Game System GDD Workbench (Dive)'
-      : '🕹️ 进入游戏系统策划案工作台 (Dive)' // cjk-ok
+    String(locale.value).toLowerCase().startsWith('en') ? 'Open design document' : '打开策划案' // cjk-ok
 )
 const gameSystemWorkbenchHintLabel = computed(
   () =>
     String(locale.value).toLowerCase().startsWith('en')
-      ? 'Fuse upstream Economy System numbers & Novel IP lore with 8 game archetypes, ASCII wireframes & 9-slice specs.'
-      : '融合上游经济系统数值、小说 IP 设定与 8 大游戏原型，沉浸式精修含 ASCII 框线与九宫格规范的系统策划案。' // cjk-ok
+      ? 'Use document tools to browse chapters, review screens and run checks.'
+      : '在文档工具中浏览章节、查看界面清单和检查结果。' // cjk-ok
 )
 const gameSystemTelemetrySummary = computed(() => {
   const en = String(locale.value).toLowerCase().startsWith('en')

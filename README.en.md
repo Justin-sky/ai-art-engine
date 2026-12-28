@@ -272,7 +272,7 @@ npm run dist     # Package desktop installers
 
 ---
 
-AI Chat starts with Pi as a single agent. Use the agent picker below the Craft composer to [connect an external agent](./docs/AGENT_CLIENTS.md), [coordinate a team or turn on team RSI](./docs/PI_AGENT.md), or [connect a self-hosted team server with a mobile console](./docs/AGENT_SERVER.md).
+AI Chat uses Pi by default. In Craft mode, [create a workflow in chat](./docs/PI_AGENT.md#44-在对话中创建-agent-工作流), then choose Pi or an [external agent](./docs/AGENT_CLIENTS.md), select a model and edit the task for each step in the live panel. For remote jobs, use the [self-hosted service and web console](./docs/AGENT_SERVER.md).
 
 ## ❓ Frequently Asked Questions (FAQ)
 

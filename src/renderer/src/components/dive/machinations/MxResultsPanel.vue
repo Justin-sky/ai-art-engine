@@ -34,6 +34,7 @@ import {
   type MxTunableKind
 } from '@shared/gameAssets'
 import { useMxStudioStore } from './mxStudioStore'
+import { commitSimulationSetting } from './mechanicsSimulation'
 import MxNumericalWorkbenchPanel from './MxNumericalWorkbenchPanel.vue'
 
 const { t, locale } = useI18n()
@@ -44,11 +45,102 @@ const isEn = computed(() =>
 )
 const s = useMxStudioStore()
 
+const resultTabs = computed(() => ({
+  results: t('mx.results.tabResults'),
+  diagnostics: t('mx.results.tabDiagnostics'),
+  balancer: t('mx.results.tabBalancer'),
+  debugger: t('mx.results.tabDebugger'),
+  playable: t('mx.results.tabPlayable')
+}))
+const botModeLabel = computed(() => {
+  const { settings, agents } = s.doc.value
+  if (settings.botMode === 'greedy') return t('mx.inspector.botMode_greedy')
+  if (settings.botMode === 'smart') return t('mx.inspector.botMode_smart')
+  return agents?.some((agent) => agent.enabled) ? t('mx.nav.agents') : t('mx.inspector.botMode_off')
+})
+
 const compareMode = ref(false)
 const showForecastBand = ref(true)
-const showTrendCardsStrip = ref(true)
+const showTrendCardsStrip = ref(false)
+const settingsOpen = ref(false)
+const settingsRef = ref<HTMLElement | null>(null)
+
+function closeSettings(event: Event): void {
+  if (!settingsRef.value?.contains(event.target as Node)) settingsOpen.value = false
+}
+watch(settingsOpen, (open, _, onCleanup) => {
+  if (!open) return
+  document.addEventListener('click', closeSettings, true)
+  onCleanup(() => document.removeEventListener('click', closeSettings, true))
+})
+
+function showResults(tab: typeof s.resultsTab.value): void {
+  if (!s.activeRun.value && !s.liveState.value && tab !== 'playable') s.playAgain()
+  s.resultsTab.value = tab
+  s.resultsOpen.value = true
+}
+
+function runFull(): void {
+  stopAiSpectator()
+  s.playAgain()
+  showResults('results')
+}
+
+function forecast(): void {
+  settingsOpen.value = false
+  showResults('results')
+  s.runForecast()
+  showForecastBand.value = true
+}
+
+function stepForward(): void {
+  stopAiSpectator()
+  s.stopTimer()
+  if (s.activeRun.value && s.playStep.value < s.activeRun.value.stepsRun) {
+    s.playStep.value++
+    return
+  }
+  s.stepOnce()
+}
+
+function inspectStep(step: number): void {
+  s.stopTimer()
+  s.playStep.value = Math.min(step, s.activeRun.value?.stepsRun ?? s.liveState.value?.step ?? 0)
+}
+
+watch(s.compareRunIds, (ids) => {
+  if (ids.length) compareMode.value = true
+})
+
 const debugFilterStep = ref<number | ''>('')
-const dockHeight = ref(320)
+const dockHeight = ref(240)
+const needsRefresh = ref(false)
+watch(
+  () =>
+    [
+      s.topologyRevision.value,
+      s.activeRun.value,
+      s.doc.value.settings.speed,
+      s.doc.value.settings.runs,
+      s.doc.value.title
+    ] as const,
+  (
+    [revision, run, speed, samples, title],
+    [previousRevision, previousRun, previousSpeed, previousSamples, previousTitle]
+  ) => {
+    if (run !== previousRun) needsRefresh.value = false
+    if (
+      revision === previousRevision ||
+      speed !== previousSpeed ||
+      samples !== previousSamples ||
+      title !== previousTitle
+    )
+      return
+    if (run && run === previousRun) needsRefresh.value = true
+    if (s.forecast.value) s.forecast.value = null
+  }
+)
+
 const isResizingDock = ref(false)
 let resizeCleanup: (() => void) | null = null
 
@@ -578,7 +670,7 @@ function onChartMouseMove(e: MouseEvent): void {
 
 function onChartClick(): void {
   if (s.hoverStep.value !== null) {
-    s.playStep.value = s.hoverStep.value
+    inspectStep(s.hoverStep.value)
   }
 }
 
@@ -611,43 +703,6 @@ function cycleSpeed(): void {
   s.mutate((d) => {
     d.settings.speed = next
   }, 'speed')
-}
-
-function onStepsInput(e: Event): void {
-  const raw = (e.target as HTMLInputElement).value.trim()
-  if (!raw) return
-  const num = Number(raw)
-  if (!Number.isFinite(num) || num < 1) return
-  s.setSteps(num)
-}
-
-function onStepsCommit(e: Event): void {
-  const input = e.target as HTMLInputElement
-  const num = Number(input.value)
-  const next = Number.isFinite(num) && num >= 1 ? Math.min(500, Math.round(num)) : 20
-  s.setSteps(next)
-  input.value = String(s.doc.value.settings.steps)
-}
-
-function onPlaysInput(e: Event): void {
-  const raw = (e.target as HTMLInputElement).value.trim()
-  if (!raw) return
-  const num = Number(raw)
-  if (!Number.isFinite(num) || num < 1) return
-  s.forecastRuns.value = Math.min(500, Math.round(num))
-  if (num >= 5) {
-    s.setForecastRuns(num)
-    showForecastBand.value = true
-  }
-}
-
-function onPlaysCommit(e: Event): void {
-  const input = e.target as HTMLInputElement
-  const num = Number(input.value)
-  const next = Number.isFinite(num) && num >= 5 ? Math.min(500, Math.round(num)) : 50
-  s.setForecastRuns(next)
-  showForecastBand.value = true
-  input.value = String(s.forecastRuns.value)
 }
 
 function toggleCompareRun(id: string): void {
@@ -738,7 +793,7 @@ function formatFindingText(f: MxDiagnosticFinding): string {
 }
 
 function jumpToFinding(f: MxDiagnosticFinding): void {
-  if (f.step !== undefined) s.playStep.value = f.step
+  if (f.step !== undefined) inspectStep(f.step)
   if (f.nodeId) {
     s.select([f.nodeId])
     s.focusedSeriesId.value = f.nodeId
@@ -1022,8 +1077,7 @@ let curveToastTimer: ReturnType<typeof setTimeout> | null = null
 const nextGenUi = computed(() =>
   isEn.value
     ? {
-        tabPlayable: '🎮 Playable Deck',
-        curveDragBtn: '🎯 Drag Curve to Balance',
+        curveDragBtn: 'Fit curve',
         curveDragTip:
           'Grab any point on a curve and drag up/down — engine live-solves and updates upstream rates!',
         curveBarTitle: '🎯 Curve Goal-Seek:',
@@ -1072,7 +1126,7 @@ const nextGenUi = computed(() =>
         macroReplayBtn: '📼 Replay & Compare',
         macroClearTip: 'Clear recorded sequence',
         macroReplayedPrefix: (n: number) => `📼 Replayed ${n} actions`,
-        trendCardsBtn: '📊 Cards',
+        trendCardsBtn: 'Trends',
         trendCardsTip:
           'Show or hide bottom node trend summary cards to give the line chart more vertical space',
         toggleMaxDockTip: 'Expand / restore bottom panel height',
@@ -1080,8 +1134,7 @@ const nextGenUi = computed(() =>
           'Click any Action Card to play within the current turn, then click "End Turn"!'
       }
     : {
-        tabPlayable: '🎮 卡片试玩', // cjk-ok
-        curveDragBtn: '🎯 拖拽曲线反推', // cjk-ok
+        curveDragBtn: '曲线反推', // cjk-ok
         curveDragTip:
           '在折线图直接拖动「🎯 终点靶心」或「◆ 斜率控制点」，像调节贝塞尔曲线一样实时弯曲斜率并反推公式！', // cjk-ok
         curveBarTitle: '🎯 曲线反推：', // cjk-ok
@@ -1128,7 +1181,7 @@ const nextGenUi = computed(() =>
         macroReplayBtn: '📼 一键重放对比', // cjk-ok
         macroClearTip: '清空录制序列', // cjk-ok
         macroReplayedPrefix: (n: number) => `📼 已重放 ${n} 步操作`, // cjk-ok
-        trendCardsBtn: '📊 趋势卡', // cjk-ok
+        trendCardsBtn: '趋势卡', // cjk-ok
         trendCardsTip: '展开或收起底部节点趋势卡片条，为折线图与靶心拖拽腾出更大垂直空间', // cjk-ok
         toggleMaxDockTip: '展开大图 / 恢复分屏高度', // cjk-ok
         emptyLogHint:
@@ -1902,78 +1955,24 @@ function toggleAiSpectator(): void {
     </div>
 
     <!-- ═════════════ 顶部标签栏：Results | Diagnostics | Auto-Balancer | Runtime Debugger ═════════════ -->
-    <header v-if="s.resultsTab.value !== 'workbench'" class="mx-res-tabs">
+    <header v-if="s.resultsOpen.value && s.resultsTab.value !== 'workbench'" class="mx-res-tabs">
       <div class="mx-res-tabs-left">
         <button
+          v-for="(label, tab) in resultTabs"
+          :key="tab"
           type="button"
           class="mx-res-tab"
-          :class="{ 'is-active': s.resultsTab.value === 'results' }"
-          @click="
-            () => {
-              s.resultsTab.value = 'results'
-              s.resultsOpen.value = true
-            }
-          "
+          :class="{ 'is-active': s.resultsTab.value === tab }"
+          :aria-pressed="s.resultsTab.value === tab"
+          @click="showResults(tab)"
         >
-          {{ t('mx.results.tabResults') }}
-        </button>
-        <button
-          type="button"
-          class="mx-res-tab is-playable-tab"
-          :class="{ 'is-active': s.resultsTab.value === 'playable' }"
-          @click="
-            () => {
-              s.resultsTab.value = 'playable'
-              s.resultsOpen.value = true
-            }
-          "
-        >
-          {{ nextGenUi.tabPlayable }}
-          <span class="mx-diag-pill is-ok">
-            {{ playableHud.actionCards.length }}
-          </span>
-        </button>
-        <button
-          type="button"
-          class="mx-res-tab"
-          :class="{ 'is-active': s.resultsTab.value === 'diagnostics' }"
-          @click="
-            () => {
-              s.resultsTab.value = 'diagnostics'
-              s.resultsOpen.value = true
-            }
-          "
-        >
-          🩺 {{ t('mx.results.tabDiagnostics') }}
-          <span class="mx-diag-pill" :class="healthIssueCount > 0 ? 'is-warn' : 'is-ok'">
-            {{ healthReport.grade }}
-          </span>
-        </button>
-        <button
-          type="button"
-          class="mx-res-tab"
-          :class="{ 'is-active': s.resultsTab.value === 'balancer' }"
-          @click="
-            () => {
-              s.resultsTab.value = 'balancer'
-              s.resultsOpen.value = true
-            }
-          "
-        >
-          🎯 {{ t('mx.results.tabBalancer') }}
-        </button>
-        <button
-          type="button"
-          class="mx-res-tab"
-          :class="{ 'is-active': s.resultsTab.value === 'debugger' }"
-          @click="
-            () => {
-              s.resultsTab.value = 'debugger'
-              s.resultsOpen.value = true
-            }
-          "
-        >
-          {{ t('mx.results.tabDebugger') }}
+          {{ label }}
+          <span
+            v-if="tab === 'diagnostics' && healthIssueCount"
+            class="mx-diag-pill is-warn"
+            :title="t('mx.results.issues', { n: healthIssueCount })"
+            >{{ healthIssueCount }}</span
+          >
         </button>
         <button
           type="button"
@@ -1998,15 +1997,16 @@ function toggleAiSpectator(): void {
         >
           ⛶
         </button>
-        <button
-          type="button"
-          class="mx-res-icon-btn"
-          @click="s.resultsOpen.value = !s.resultsOpen.value"
-        >
-          {{ s.resultsOpen.value ? '▾' : '▴' }}
-        </button>
       </div>
     </header>
+    <button
+      v-if="needsRefresh && s.resultsOpen.value"
+      type="button"
+      class="mx-refresh"
+      @click="s.playAgain()"
+    >
+      {{ t('mx.results.stale') }} ↻
+    </button>
 
     <!-- ═════════════ 面板主体 ═════════════ -->
     <div
@@ -2038,7 +2038,7 @@ function toggleAiSpectator(): void {
                 :title="t('mx.results.compareAllTip')"
                 @click="onRunAllCompare"
               >
-                ⚡
+                ⇄
               </button>
             </div>
             <div class="mx-plays-hdr">{{ t('mx.results.plays') }}</div>
@@ -2050,6 +2050,8 @@ function toggleAiSpectator(): void {
                 :class="{ 'is-active': s.activeRunId.value === r.id }"
                 @click="
                   () => {
+                    s.stopTimer()
+                    if (s.liveState.value) s.resetPlayback(false)
                     s.activeRunId.value = r.id
                     s.playStep.value = r.stepsRun
                   }
@@ -2061,8 +2063,19 @@ function toggleAiSpectator(): void {
                   :checked="s.compareRunIds.value.includes(r.id)"
                   @click.stop="toggleCompareRun(r.id)"
                 />
-                <span class="mx-play-name">{{ r.name }}</span>
-                <button type="button" class="mx-play-del" @click.stop="s.deleteRun(r.id)">×</button>
+                <span
+                  class="mx-play-name"
+                  :title="r.name + ' · ' + t('mx.inspector.seed') + ' ' + r.seed"
+                  >{{ r.name }}</span
+                >
+                <button
+                  type="button"
+                  class="mx-play-del"
+                  :title="t('mx.results.deleteRun')"
+                  @click.stop="s.deleteRun(r.id)"
+                >
+                  ×
+                </button>
               </div>
               <div v-if="!s.runs.value.length" class="mx-plays-empty">
                 {{ t('mx.results.noPlaysYet') }}
@@ -2074,7 +2087,11 @@ function toggleAiSpectator(): void {
           <div class="mx-chart-col">
             <div class="mx-chart-crumb">
               <span class="mx-crumb-main">
-                {{ s.activeRun.value ? s.activeRun.value.name : t('mx.results.livePreview') }}
+                {{
+                  s.activeRun.value
+                    ? t('mx.inspector.seed') + ' ' + s.activeRun.value.seed
+                    : t('mx.results.livePreview')
+                }}
               </span>
               <span class="mx-crumb-sep">&gt;</span>
               <button
@@ -3190,7 +3207,7 @@ function toggleAiSpectator(): void {
               class="mx-diag-fix-all-btn"
               @click="onQuickFixAllFindings"
             >
-              ⚡ {{ t('mx.diag.fixAllBtn', { count: fixableIssueCount }) }}
+              {{ t('mx.diag.fixAllBtn', { count: fixableIssueCount }) }}
             </button>
           </div>
 
@@ -3211,14 +3228,14 @@ function toggleAiSpectator(): void {
                   class="mx-diag-action-btn is-primary"
                   @click.stop="onQuickFixFinding(f)"
                 >
-                  ⚡ {{ t('mx.diag.quickFixBtn') }}
+                  {{ t('mx.diag.quickFixBtn') }}
                 </button>
                 <button
                   type="button"
                   class="mx-diag-action-btn"
                   @click.stop="openFindingInBalancer(f)"
                 >
-                  🎯 {{ t('mx.diag.tuneInBalancerBtn') }}
+                  {{ t('mx.diag.tuneInBalancerBtn') }}
                 </button>
               </div>
             </div>
@@ -3602,29 +3619,32 @@ function toggleAiSpectator(): void {
               v-model="debugFilterStep"
               type="number"
               class="mx-mini-input"
-              placeholder="All"
-              min="1"
+              :placeholder="t('mx.results.all')"
+              min="0"
             />
-            <span class="mx-dbg-count">{{ debugEvents.length }} events</span>
+            <span class="mx-dbg-count">{{
+              t('mx.results.events', { n: debugEvents.length })
+            }}</span>
           </div>
           <div class="mx-debugger-table-wrap">
             <table class="mx-debugger-table">
               <thead>
                 <tr>
-                  <th>Step</th>
-                  <th>Type</th>
-                  <th>Source</th>
-                  <th>Target</th>
-                  <th>Amount / Detail</th>
+                  <th v-for="field in ['step', 'type', 'source', 'target', 'amount']" :key="field">
+                    {{ t('mx.results.' + field) }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
+                <tr v-if="!debugEvents.length">
+                  <td colspan="5">{{ t('mx.results.noEvents') }}</td>
+                </tr>
                 <tr
                   v-for="(ev, idx) in debugEvents"
                   :key="idx"
                   @click="
                     () => {
-                      s.playStep.value = ev.step
+                      inspectStep(ev.step)
                       if (ev.nodeId) s.select([ev.nodeId])
                     }
                   "
@@ -3662,54 +3682,30 @@ function toggleAiSpectator(): void {
           :title="t('mx.transport.playPause')"
           @click="s.play()"
         >
-          {{ s.playing.value ? '⏸' : '▶' }}
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+            <path :d="s.playing.value ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'" />
+          </svg>
+          {{ t(s.playing.value ? 'mx.transport.pause' : 'mx.transport.play') }}
         </button>
         <button
           type="button"
-          class="mx-tp-btn"
+          class="mx-tp-action"
           :title="t('mx.transport.stepOnce')"
-          @click="s.stepOnce()"
+          @click="stepForward"
         >
-          ⏭
+          {{ t('mx.transport.step') }}
         </button>
-        <button type="button" class="mx-tp-pill" @click="cycleSpeed">
-          {{ s.doc.value.settings.speed || 1 }}x
-        </button>
-        <button type="button" class="mx-tp-action" @click="s.playAgain()">
-          ▶ {{ t('mx.transport.playAgain') }}
+        <button type="button" class="mx-tp-action" @click="runFull">
+          {{ t('mx.transport.playAgain') }}
         </button>
         <button
           type="button"
           class="mx-tp-pill"
-          :class="{
-            'is-bot-on':
-              (s.doc.value.settings.botMode ?? 'off') !== 'off' ||
-              (s.doc.value.agents ?? []).some((a) => a.enabled)
-          }"
-          :title="t('mx.transport.botToggleTip')"
-          @click="s.cycleBotMode()"
+          :title="t('mx.transport.speed')"
+          @click="cycleSpeed"
         >
-          🤖
-          {{
-            (s.doc.value.settings.botMode ?? 'off') !== 'off'
-              ? t(`mx.inspector.botMode_${s.doc.value.settings.botMode ?? 'off'}`)
-              : (s.doc.value.agents ?? []).some((a) => a.enabled)
-                ? 'Agent'
-                : t('mx.inspector.botMode_off')
-          }}
+          {{ s.doc.value.settings.speed || 1 }}×
         </button>
-        <label class="mx-tp-steps-box" :title="t('mx.inspector.steps')">
-          <input
-            type="number"
-            min="1"
-            max="500"
-            :value="s.doc.value.settings.steps"
-            @input="onStepsInput"
-            @change="onStepsCommit"
-            @keydown.enter="($event.target as HTMLInputElement).blur()"
-          />
-          <span>steps</span>
-        </label>
       </div>
 
       <div class="mx-tp-center">
@@ -3717,28 +3713,70 @@ function toggleAiSpectator(): void {
           type="range"
           class="mx-scrubber"
           min="0"
+          :aria-label="t('mx.transport.progress')"
+          :disabled="!s.activeRun.value && !s.liveState.value"
           :max="maxSteps"
           :value="s.playStep.value"
-          @input="s.playStep.value = Number(($event.target as HTMLInputElement).value)"
+          @input="inspectStep(($event.target as HTMLInputElement).valueAsNumber)"
         />
-        <span class="mx-scrubber-lbl">{{ s.playStep.value }}/{{ maxSteps }} steps</span>
+        <span class="mx-scrubber-lbl"
+          >{{ s.playStep.value }}/{{ maxSteps }} {{ t('mx.transport.steps') }}</span
+        >
       </div>
 
       <div class="mx-tp-right">
-        <label class="mx-tp-steps-box">
-          <input
-            type="number"
-            min="5"
-            max="500"
-            :value="s.forecastRuns.value"
-            @input="onPlaysInput"
-            @change="onPlaysCommit"
-            @keydown.enter="($event.target as HTMLInputElement).blur()"
-          />
-          <span>plays</span>
-        </label>
-        <button type="button" class="mx-tp-forecast" @click="s.runForecast()">
-          ⚡ {{ t('mx.transport.forecast') }}
+        <div ref="settingsRef" class="mx-settings" @keydown.esc="settingsOpen = false">
+          <button
+            type="button"
+            class="mx-tp-action"
+            :aria-expanded="settingsOpen"
+            @click="settingsOpen = !settingsOpen"
+          >
+            {{ t('mx.transport.settings') }} {{ settingsOpen ? '▾' : '▴' }}
+          </button>
+          <div v-if="settingsOpen" class="mx-settings-popover">
+            <label v-for="key in ['steps', 'seed', 'runs'] as const" :key="key">
+              {{ t(key === 'runs' ? 'mx.transport.sampleSize' : 'mx.inspector.' + key) }}
+              <input
+                type="number"
+                :min="key === 'seed' ? undefined : 1"
+                :max="key === 'seed' ? undefined : 500"
+                :value="s.doc.value.settings[key]"
+                @change="commitSimulationSetting(s, key, $event.target as HTMLInputElement)"
+                @keydown.enter="($event.target as HTMLInputElement).blur()"
+              />
+            </label>
+            <label>
+              {{ t('mx.inspector.botGlobalMode') }}
+              <button
+                type="button"
+                class="mx-tp-pill"
+                :title="t('mx.transport.botToggleTip')"
+                @click="s.cycleBotMode()"
+              >
+                {{ botModeLabel }}
+              </button>
+            </label>
+            <button
+              type="button"
+              class="mx-tp-forecast"
+              :title="t('mx.transport.forecastHint')"
+              @click="forecast"
+            >
+              {{ t('mx.transport.forecast') }}
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="mx-tp-forecast"
+          :aria-expanded="s.resultsOpen.value"
+          :title="t(s.resultsOpen.value ? 'mx.results.collapse' : 'mx.results.expand')"
+          @click="
+            s.resultsOpen.value ? (s.resultsOpen.value = false) : showResults(s.resultsTab.value)
+          "
+        >
+          {{ t('mx.transport.analysis') }} {{ s.resultsOpen.value ? '▾' : '▴' }}
         </button>
       </div>
     </footer>
@@ -3748,6 +3786,8 @@ function toggleAiSpectator(): void {
 <style scoped>
 .mx-bottom-dock {
   position: relative;
+  container: results / inline-size;
+  max-height: calc(100% - 110px);
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
   display: flex;
@@ -3758,6 +3798,7 @@ function toggleAiSpectator(): void {
   flex-shrink: 0;
 }
 .mx-bottom-dock.is-full-workbench {
+  max-height: none;
   flex: 1;
   min-height: 0;
   border-top: none;
@@ -3795,6 +3836,7 @@ function toggleAiSpectator(): void {
 }
 
 .mx-res-tabs {
+  flex-shrink: 0;
   height: 32px;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
@@ -3808,6 +3850,23 @@ function toggleAiSpectator(): void {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.mx-res-tabs-left {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+.mx-res-tabs-right {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.mx-refresh {
+  color: var(--accent);
+  background: var(--accent-12);
+  padding: 5px;
+  font-size: 12px;
+  cursor: pointer;
+  border: 0;
 }
 .mx-res-tab {
   height: 32px;
@@ -3831,10 +3890,6 @@ function toggleAiSpectator(): void {
   border-radius: 8px;
   font-size: 10px;
   font-weight: 800;
-}
-.mx-diag-pill.is-ok {
-  background: rgba(34, 197, 94, 0.18);
-  color: color-mix(in srgb, #16a34a 78%, var(--text));
 }
 .mx-diag-pill.is-warn {
   background: rgba(245, 158, 11, 0.22);
@@ -3978,7 +4033,9 @@ function toggleAiSpectator(): void {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
   margin-bottom: 2px;
 }
 .mx-crumb-main {
@@ -4194,6 +4251,7 @@ function toggleAiSpectator(): void {
 }
 .mx-diag-kpis {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 10px;
   flex-shrink: 0;
@@ -4272,6 +4330,7 @@ function toggleAiSpectator(): void {
 }
 .mx-diag-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 7px 10px;
@@ -4307,7 +4366,7 @@ function toggleAiSpectator(): void {
   color: color-mix(in srgb, #dc2626 78%, var(--text));
 }
 .mx-diag-text {
-  flex: 1;
+  flex: 1 1 220px;
   font-size: 11.5px;
   color: var(--text);
 }
@@ -4446,19 +4505,16 @@ function toggleAiSpectator(): void {
 
 /* Transport Bar */
 .mx-transport-bar {
-  height: 40px;
-  padding: 0 12px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-panel);
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.mx-transport-bar::-webkit-scrollbar {
-  display: none;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
 }
 .mx-tp-left,
 .mx-tp-right {
@@ -4469,7 +4525,7 @@ function toggleAiSpectator(): void {
 }
 .mx-tp-center {
   flex: 1;
-  min-width: 140px;
+  min-width: 160px;
   max-width: 420px;
   display: flex;
   align-items: center;
@@ -4494,6 +4550,10 @@ function toggleAiSpectator(): void {
   background: var(--bg-hover);
 }
 .mx-tp-btn.is-play {
+  width: auto;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 12px;
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
@@ -4542,54 +4602,78 @@ function toggleAiSpectator(): void {
 .mx-tp-action:hover {
   background: var(--bg-hover);
 }
-.mx-tp-steps-box {
-  display: inline-flex;
+.mx-settings-popover {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 10px;
+  z-index: 20;
+  width: min(260px, calc(100% - 20px));
+  box-sizing: border-box;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.mx-settings-popover label {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px 0 5px;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+}
+.mx-settings-popover input {
   height: 28px;
+  width: 96px;
+  padding: 0 7px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--bg-input);
-  font-size: 11px;
-  line-height: 1;
-  color: var(--text-muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.mx-tp-steps-box span {
-  white-space: nowrap;
-}
-.mx-tp-steps-box input {
-  width: 40px;
-  height: 20px;
-  padding: 0 2px;
-  margin: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: rgba(128, 128, 128, 0.14);
-  font-size: 11.5px;
-  font-weight: 700;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  line-height: 20px;
   color: var(--text);
-  text-align: center;
-  outline: none;
-  -moz-appearance: textfield;
-  appearance: textfield;
+  background: var(--bg-input);
+  font-variant-numeric: tabular-nums;
 }
-.mx-tp-steps-box input::-webkit-outer-spin-button,
-.mx-tp-steps-box input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
+@container results (max-width:740px) {
+  .mx-tp-center {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .mx-transport-bar {
+    padding: 6px;
+    gap: 4px;
+  }
+  .mx-plays-col {
+    width: 116px;
+    padding: 4px;
+  }
+  .mx-step-table-col {
+    width: 154px;
+    padding: 4px;
+  }
+  .mx-res-tabs {
+    padding: 0 4px;
+  }
+  .mx-res-tab {
+    padding: 0 5px;
+    font-size: 11px;
+  }
 }
-.mx-tp-steps-box input:hover {
-  background: rgba(128, 128, 128, 0.22);
-}
-.mx-tp-steps-box input:focus {
-  border-color: var(--accent);
-  background: var(--accent-12);
-  color: var(--accent);
+@container results (max-width:560px) {
+  .mx-res-upper {
+    overflow: auto;
+  }
+  .mx-chart-col {
+    min-width: 246px;
+  }
+  .mx-plays-col,
+  .mx-step-table-col {
+    flex-shrink: 0;
+  }
+  .mx-tp-right {
+    margin-left: auto;
+  }
 }
 .mx-scrubber {
   flex: 1;
@@ -4827,12 +4911,6 @@ function toggleAiSpectator(): void {
   outline: 2px solid var(--accent);
   z-index: 1;
 }
-.mx-tp-pill.is-bot-on {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-12);
-}
-
 /* ═════════════ 下一代演进 1：🎯 拖拽曲线反推配平 ═════════════ */
 .mx-curve-drag-btn.is-active {
   border-color: var(--accent);

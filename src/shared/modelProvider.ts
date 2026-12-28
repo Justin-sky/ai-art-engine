@@ -333,8 +333,8 @@ export const MODEL_PROVIDER_KINDS: readonly ModelProviderKindMeta[] = [
     defaultBaseUrl: ATLASCLOUD_DEFAULT_BASE_URL,
     credentialsUrl:
       'https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=ai-art-engine'
-    },
-    {
+  },
+  {
     id: 'haryai',
     label: 'HaryAI',
     defaultBaseUrl: HARYAI_DEFAULT_BASE_URL,

@@ -9,7 +9,8 @@ import {
   statSync,
   writeFileSync
 } from 'fs'
-import { basename, dirname, extname, join, relative, resolve, sep } from 'path'
+import { realpath, stat } from 'fs/promises'
+import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'path'
 import { pathToFileURL } from 'url'
 import { randomBytes, randomUUID } from 'crypto'
 import { detectVideoKeyframes } from './ffprobeService'
@@ -332,6 +333,27 @@ export function setWorldMetaJobResolver(resolver: () => readonly SpatialWorldJob
   worldMetaJobResolver = resolver
 }
 
+function isLocalAbsolutePath(path: string): boolean {
+  return (
+    typeof path === 'string' &&
+    isAbsolute(path) &&
+    !/^[\\/]{2}/.test(path) &&
+    (process.platform !== 'win32' || /^[a-z]:[\\/][^:]*$/i.test(path))
+  )
+}
+
+export async function isChatProjectDirectory(path: string): Promise<boolean> {
+  if (!isLocalAbsolutePath(path)) return false
+  try {
+    const root = await realpath(path)
+    return (
+      isLocalAbsolutePath(root) && root !== parse(root).root && (await stat(root)).isDirectory()
+    )
+  } catch {
+    return false
+  }
+}
+
 class ProjectService {
   private rootPath: string | null = null
   private config: ProjectConfig | null = null
@@ -410,7 +432,34 @@ class ProjectService {
     }
   }
 
-  openProject(projectJsonPath: string): OpenProjectResult {
+  /** Only explicit Studio opens change the startup workspace. MCP can open other projects. */
+  rememberStudioProject(result: OpenProjectResult): void {
+    settingsService.setLastStudioProject({
+      configPath: projectRepository.configPath(resolve(result.rootPath)),
+      id: result.config.id
+    })
+  }
+
+  restoreLastProject(): OpenProjectResult | null {
+    const saved = settingsService.getLastStudioProject()
+    if (saved == null) return null
+    try {
+      if (
+        !isLocalAbsolutePath(saved.configPath) ||
+        typeof saved.id !== 'string' ||
+        !saved.id.trim()
+      ) {
+        throw fail(E_PROJECT_INVALID_FILE)
+      }
+      return this.openProject(saved.configPath, saved.id)
+    } catch {
+      // An unavailable workspace must not leave a watcher or a half-open project behind.
+      this.closeProject()
+      return null
+    }
+  }
+
+  openProject(projectJsonPath: string, restoreId?: string): OpenProjectResult {
     const abs = resolve(projectJsonPath)
     const fileName = basename(abs).toLowerCase()
     if (fileName !== 'workspace.json' && fileName !== 'project.json') {
@@ -422,10 +471,18 @@ class ProjectService {
       throw fail(E_PROJECT_INVALID_FILE)
     }
     const config = projectRepository.read(root)
+    if (
+      restoreId !== undefined &&
+      (config?.id !== restoreId || typeof config.name !== 'string' || !config.name.trim())
+    ) {
+      throw fail(E_PROJECT_INVALID_FILE)
+    }
     this.rootPath = root
     this.config = config
-    this.ensureProjectMemory(root, config)
-    settingsService.addRecent(resolvedConfigPath)
+    if (restoreId === undefined) {
+      this.ensureProjectMemory(root, config)
+      settingsService.addRecent(resolvedConfigPath)
+    }
 
     const assets = this.listAssets()
     this.scheduleMissingThumbnails(assets)
@@ -444,6 +501,7 @@ class ProjectService {
     assetWatchService.stop()
     this.rootPath = null
     this.config = null
+    settingsService.setLastStudioProject(null)
   }
 
   /** 供独立窗口读取当前已打开工程，不重复走 open 流程。 */

@@ -164,7 +164,7 @@ describe('会话管理与模型同一行', () => {
     expect(composerAt).toBeLessThan(actionsAt)
   })
 
-  it('输入栏保留 Agent 和模型选择，移除新建、搜索、导出三个快捷按钮', () => {
+  it('输入栏通过工作流取代旧的会话级 Agent 配置，保留模型选择', () => {
     const start = CHAT.indexOf('class="chat-actions"')
     const agent = CHAT.indexOf('class="agent-trigger"', start)
     const model = CHAT.indexOf('class="model-select-wrap"', start)
@@ -172,6 +172,9 @@ describe('会话管理与模型同一行', () => {
     expect(agent).toBeGreaterThan(start)
     expect(model).toBeGreaterThan(agent)
     const actions = CHAT.slice(start, model)
+    expect(actions).toContain('openOrCreateWorkflow')
+    expect(CHAT).not.toContain('ChatAgentDialog')
+    expect(CHAT).not.toContain('saveAgents(')
     expect(actions).not.toContain('class="tool-btn icon-only"')
     expect(actions).not.toContain('studio.chat.newSession')
     expect(actions).not.toContain('studio.chat.searchSessionsTitle')
@@ -356,7 +359,8 @@ describe('/skills 斜杠指令', () => {
     expect(CHAT).toMatch(/id: 'skills', name: '\/skills', descKey: 'slashSkillsDesc'/)
     // 类型联合也要放开，否则 TS 会拒绝新增的 id / descKey
     expect(CHAT).toMatch(/id: 'clear' \| 'model' \| 'skills'/)
-    expect(CHAT).toMatch(/'slashClearDesc' \| 'slashModelDesc' \| 'slashSkillsDesc'/)
+    expect(CHAT).toMatch(/'slashClearDesc'\s*\|\s*'slashModelDesc'\s*\|\s*'slashSkillsDesc'/)
+    expect(CHAT).toContain("id: 'workflow', name: '/workflow', descKey: 'slashAgentWorkflowDesc'")
   })
 
   it('applySlashCommand 会分发到 onSkillsCommand', () => {

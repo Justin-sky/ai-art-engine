@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AskUserQuestion, HarnessEvent, HarnessRunInput } from '../src/shared/ipc'
+import { createAgentWorkflow } from '../src/shared/agentWorkflow'
 import { defaultRsiConfig } from '../src/shared/rsi'
 import { loadPiSession, savePiSession } from '../src/main/agent/piSessionStore'
 import { stringifyPiToolStartArgs } from '../src/main/agent/piToolPreview'
@@ -27,6 +28,7 @@ vi.mock('electron', () => ({
 vi.mock('../src/main/broadcast', () => ({
   broadcastToAllWindows: (_channel: string, event: HarnessEvent | AskUserQuestion) => {
     if ('question' in event) desktop.questions.push(event)
+    else if (event.type === 'workflow-state') desktop.events.push(structuredClone(event))
     else desktop.events.push(event)
   }
 }))
@@ -684,21 +686,403 @@ describe('Pi 会话上下文事件', () => {
   })
 })
 
+function call(...tools: [string, string, object][]) {
+  const tool_calls = tools.map(([id, name, args], index) => ({
+    index,
+    id,
+    type: 'function',
+    function: { name, arguments: JSON.stringify(args) }
+  }))
+  const choices = [{ delta: { tool_calls }, finish_reason: 'tool_calls' }]
+  return new Response('data: ' + JSON.stringify({ choices }) + '\n\ndata: [DONE]\n\n', {
+    headers: { 'Content-Type': 'text/event-stream' }
+  })
+}
+
+describe('Pi workflow drafts', () => {
+  const input = {
+    ...start,
+    persistentMode: false,
+    task: '创建一个工作流，先用最多 6 个子代理并行检查，再写报告'
+  }
+  const name = 'create_agent_workflow'
+  const draft = {
+    title: '评估报告',
+    nodes: [
+      { title: '检查', task: '列出问题', swarm: true, maxSubagents: 6 },
+      { title: '报告', task: '整理问题并输出报告', agent: 'codex', model: 'review-model' }
+    ]
+  }
+  const plans = () => desktop.events.filter((event) => event.type === 'workflow-plan')
+
+  it('emits one editable plan per user request, with no automatic step execution', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(call(['one', name, draft], ['two', name, draft]))
+      .mockResolvedValueOnce(call(['again', name, draft]))
+      .mockResolvedValueOnce(reply('草稿已就绪'))
+    await service.runHarnessTask(input)
+    await waitForIdle()
+    const body = JSON.parse(String(request.mock.calls[0][1]?.body))
+    const planner = body.tools.find(
+      (tool: { function: { name: string } }) => tool.function.name === name
+    )
+    expect(planner.function.parameters.properties.nodes.items.properties).toMatchObject({
+      swarm: { type: 'boolean' },
+      maxSubagents: { type: 'integer', minimum: 1 }
+    })
+    expect(body.messages[0].content).toContain(name)
+    expect(plans()).toMatchObject([
+      {
+        sessionId,
+        runId: desktop.events.find((e) => e.type === 'done')?.runId,
+        workflow: {
+          status: 'draft',
+          title: draft.title,
+          nodes: [
+            { ...draft.nodes[0], agent: 'pi', status: 'pending' },
+            { ...draft.nodes[1], status: 'pending' }
+          ]
+        }
+      }
+    ])
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(desktop.events.filter((e) => e.type === 'done')).toHaveLength(1)
+    expect(
+      desktop.events.filter((e) => e.type === 'tool' && e.name === name && e.state === 'done')
+    ).toHaveLength(1)
+
+    request.mockResolvedValueOnce(call(['new', name, draft])).mockResolvedValueOnce(reply('新草稿'))
+    await service.runHarnessTask(input)
+    await waitForIdle()
+    expect(plans()).toHaveLength(2)
+    expect(plans()[0].runId).not.toBe(plans()[1].runId)
+  })
+
+  it('allows a corrected draft after rejecting an invalid task', async () => {
+    const invalid = { title: 'bad', nodes: [{ title: 'step', task: '   ' }] }
+    request
+      .mockReset()
+      .mockResolvedValueOnce(call(['bad', name, invalid]))
+      .mockResolvedValueOnce(call(['ok', name, draft]))
+      .mockResolvedValueOnce(reply('ok'))
+    await service.runHarnessTask(input)
+    await waitForIdle()
+    expect(plans()).toMatchObject([{ workflow: { title: draft.title } }])
+  })
+
+  it('omits the tool and its instructions in jobs and anonymous chat', async () => {
+    request.mockReset().mockImplementation(async () => reply('ok'))
+    await service.runHarnessJobWait(input)
+    await service.runHarnessTask({ ...input, sessionId: undefined })
+    await waitForIdle()
+    await service.notifyHarnessCanvasEvent({
+      kind: 'workflow_finished',
+      title: 'Canvas finished',
+      autoTrigger: true,
+      sessionId
+    })
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(3)
+    for (const [, init] of request.mock.calls) expect(String(init?.body)).not.toContain(name)
+    expect(plans()).toHaveLength(0)
+  })
+
+  it('keeps the workflow planner out of scheduled follow-ups', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      request
+        .mockReset()
+        .mockResolvedValueOnce(
+          call([
+            'later',
+            'schedule_manage',
+            {
+              action: 'create',
+              prompt: 'inspect the report',
+              afterSeconds: 60
+            }
+          ])
+        )
+        .mockResolvedValueOnce(reply('scheduled'))
+        .mockResolvedValueOnce(reply('checked'))
+      await service.runHarnessTask({ ...input, task: 'schedule a check' })
+      await waitForIdle()
+      await vi.advanceTimersByTimeAsync(60_000)
+      await waitForIdle()
+      expect(request).toHaveBeenCalledTimes(3)
+      expect(String(request.mock.calls[0][1]?.body)).toContain(name)
+      const body = String(request.mock.lastCall?.[1]?.body)
+      expect(body).toContain('Scheduled Task Triggered')
+      expect(body).not.toContain(name)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('Pi workflow execution', () => {
+  function input(swarm?: { swarm: true; maxSubagents?: number }) {
+    const agentWorkflow = createAgentWorkflow({
+      title: 'Release checklist',
+      nodes: [
+        { title: 'Inventory', task: 'List outstanding items', ...swarm },
+        { title: 'Review', task: 'Review the item list', model: 'private' },
+        { title: 'Summary', task: 'Report the review' }
+      ]
+    })!
+    return {
+      ...start,
+      persistentMode: false,
+      workspace: desktop.home,
+      task: 'Start the workflow',
+      agentWorkflow
+    }
+  }
+  const states = () =>
+    desktop.events.flatMap((event) => (event.type === 'workflow-state' ? [event.workflow] : []))
+
+  const spawn = (count: number) =>
+    call(
+      ...Array.from({ length: count }, (_, i): [string, string, object] => [
+        'worker-' + i,
+        'spawn_subagent',
+        { prompt: 'Inspect module ' + i }
+      ])
+    )
+
+  it.each([
+    { policy: 'automatic', config: {}, running: 5 },
+    { policy: 'limited to two', config: { maxSubagents: 2 }, running: 2 }
+  ])(
+    'runs a node swarm ($policy) and isolates child and subsequent step tools',
+    async ({ config, running }) => {
+      const gate = Promise.withResolvers<void>()
+      request.mockReset().mockResolvedValueOnce(spawn(5))
+      for (let i = 0; i < 5; i++) {
+        request.mockImplementationOnce(async () => {
+          await gate.promise
+          return reply('Report ' + i)
+        })
+      }
+      request
+        .mockResolvedValueOnce(reply('Inventory result'))
+        .mockResolvedValueOnce(reply('Review result'))
+        .mockResolvedValueOnce(reply('Summary result'))
+      try {
+        expect((await service.runHarnessTask(input({ swarm: true, ...config }))).started).toBe(true)
+        // Hold every child request open so this measures real concurrency, not just final totals.
+        await vi.waitFor(
+          () => expect(request.mock.calls.length).toBeGreaterThanOrEqual(1 + running),
+          { timeout: 5000 }
+        )
+        expect(request).toHaveBeenCalledTimes(1 + running)
+        const node = states().at(-1)!.nodes[0]
+        expect(node).toMatchObject({ status: 'running', swarm: true, ...config })
+        const workers = node.workers ?? []
+        expect(new Set(workers.map((worker) => worker.id)).size).toBe(5)
+        expect(workers.map((worker) => worker.title).sort()).toEqual(
+          Array.from({ length: 5 }, (_, i) => 'Inspect module ' + i)
+        )
+        expect(workers.filter((worker) => worker.status === 'running')).toHaveLength(running)
+        expect(workers.filter((worker) => worker.status === 'queued')).toHaveLength(5 - running)
+      } finally {
+        gate.resolve()
+      }
+      await waitForIdle()
+      const bodies = request.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+      expect(bodies).toHaveLength(9)
+      const tools = bodies.map((body) =>
+        body.tools.map((t: { function: { name: string } }) => t.function.name)
+      )
+      expect(tools[0]).toContain('spawn_subagent')
+      for (const names of [...tools.slice(1, 6), ...tools.slice(7)]) {
+        expect(names).not.toContain('spawn_subagent')
+        expect(names).not.toContain('create_agent_workflow')
+      }
+      for (let i = 0; i < 5; i++)
+        expect(JSON.stringify(bodies[6].messages)).toContain('Report ' + i)
+      for (const workflow of states()) {
+        const workers = workflow.nodes[0].workers ?? []
+        expect(workers.filter((worker) => worker.status === 'running').length).toBeLessThanOrEqual(
+          running
+        )
+      }
+      const end = states().at(-1)!
+      expect(end.status).toBe('completed')
+      expect(end.nodes[0].workers?.map((worker) => worker.status)).toEqual(
+        Array(5).fill('completed')
+      )
+      expect(end.nodes[1].workers ?? []).toHaveLength(0)
+      expect(desktop.events.some((event) => event.type === 'subagent')).toBe(false)
+    }
+  )
+
+  it('keeps workers from the final workflow step out of ordinary chat follow-ups', async () => {
+    const run = input({ swarm: true })
+    run.agentWorkflow.nodes = run.agentWorkflow.nodes.slice(0, 1)
+    request
+      .mockReset()
+      .mockResolvedValueOnce(spawn(1))
+      .mockResolvedValueOnce(reply('Worker result'))
+      .mockResolvedValueOnce(reply('Inventory result'))
+    expect((await service.runHarnessTask(run)).started).toBe(true)
+    await waitForIdle()
+    const worker = states().at(-1)!.nodes[0].workers![0]
+    expect(worker.status).toBe('completed')
+    const follow = await service.runHarnessTask({
+      ...start,
+      workspace: run.workspace,
+      persistentMode: false,
+      swarm: true,
+      swarmFollowUp: worker.id
+    })
+    expect(follow.started).toBe(false)
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops queued swarm workers without starting them when the active worker is cancelled', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(spawn(3))
+      .mockResolvedValueOnce(call(['review', 'bash', { command: 'echo test', cwd: process.cwd() }]))
+    const run = input({ swarm: true, maxSubagents: 1 })
+    expect((await service.runHarnessTask({ ...run, sandboxMode: 'workspace-write' })).started).toBe(
+      true
+    )
+    await vi.waitFor(
+      () =>
+        expect(desktop.events).toContainEqual(
+          expect.objectContaining({ callId: 'review', sessionId, toolName: 'bash' })
+        ),
+      { timeout: 5000 }
+    )
+    const workers = states().at(-1)!.nodes[0].workers ?? []
+    expect(workers.filter((worker) => worker.status === 'queued')).toHaveLength(2)
+    expect(workers.find((worker) => worker.status === 'running')?.activity).toBe('bash')
+    service.abortHarnessTask(sessionId)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(2)
+    const end = states().at(-1)!
+    expect(end.status).toBe('stopped')
+    expect(end.nodes[0].workers?.map((worker) => worker.status)).toEqual(Array(3).fill('stopped'))
+    expect(end.nodes[1]).toMatchObject({ status: 'pending', attempt: 0 })
+    expect(desktop.events.filter((event) => event.type === 'done')).toMatchObject([
+      { aborted: true }
+    ])
+  })
+
+  it('rejects non-Craft execution, background jobs and caller-supplied step markers', async () => {
+    const run = input()
+    const workflowNode = {
+      workflowId: run.agentWorkflow.id,
+      nodeId: run.agentWorkflow.nodes[0].id,
+      attempt: 1
+    }
+    for (const mode of ['ask', 'plan'] as const) {
+      expect((await service.runHarnessTask({ ...run, mode })).started).toBe(false)
+    }
+    expect((await service.runHarnessTask({ ...start, workflowNode })).started).toBe(false)
+    expect((await service.runHarnessJobWait(run)).ok).toBe(false)
+    expect((await service.runHarnessJobWait({ ...start, workflowNode })).ok).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('passes results through Pi steps in order, honors per-step models and ends the chat run once', async () => {
+    const run = input()
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('Inventory result'))
+      .mockResolvedValueOnce(reply('Review result'))
+      .mockResolvedValueOnce(reply('Summary result'))
+    expect((await service.runHarnessTask(run)).started).toBe(true)
+    await waitForIdle()
+    const bodies = request.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    expect(bodies.map((body) => body.model)).toEqual(['gpt-4o', 'private', 'gpt-4o'])
+    for (const [index, body] of bodies.entries()) {
+      const text = JSON.stringify(body.messages)
+      expect(text).toContain(run.agentWorkflow.nodes[index].task)
+      expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).not.toContain(
+        'create_agent_workflow'
+      )
+    }
+    expect(JSON.stringify(bodies[1].messages)).toContain('Inventory result')
+    expect(JSON.stringify(bodies[2].messages)).toContain('Review result')
+    expect(states().at(-1)).toMatchObject({
+      id: run.agentWorkflow.id,
+      status: 'completed',
+      nodes: [
+        { status: 'completed', result: 'Inventory result' },
+        { status: 'completed', result: 'Review result' },
+        { status: 'completed', result: 'Summary result' }
+      ]
+    })
+    expect(desktop.events.filter((e) => e.type === 'done')).toMatchObject([{ sessionId }])
+  })
+
+  it('edits only pending steps, pauses after the current step and resumes without repeating it', async () => {
+    const run = input()
+    const [first, second] = run.agentWorkflow.nodes
+    const target = { sessionId, workflowId: run.agentWorkflow.id }
+    const edit = {
+      ...target,
+      action: 'edit' as const,
+      patch: { task: 'Check only release blockers' }
+    }
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('Inventory result'))
+      .mockResolvedValueOnce(reply('Review result'))
+      .mockResolvedValueOnce(reply('Summary result'))
+    expect((await service.runHarnessTask(run)).started).toBe(true)
+    expect(service.controlAgentWorkflow({ ...edit, nodeId: first.id })).toBe(false)
+    expect(service.controlAgentWorkflow({ ...edit, nodeId: second.id })).toBe(true)
+    expect(service.controlAgentWorkflow({ ...target, action: 'pause' })).toBe(true)
+    expect(states().at(-1)?.status).toBe('pausing')
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(1)
+    const paused = states().at(-1)!
+    expect(paused.status).toBe('paused')
+    expect(paused.nodes[0].result).toBe('Inventory result')
+    expect(paused.nodes[1]).toMatchObject({ ...edit.patch, status: 'pending', attempt: 0 })
+
+    expect((await service.runHarnessTask({ ...run, agentWorkflow: paused })).started).toBe(true)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(3)
+    const review = String(request.mock.calls[1][1]?.body)
+    expect(review).toContain(edit.patch.task)
+    expect(review).toContain('Inventory result')
+    expect(states().at(-1)?.status).toBe('completed')
+    expect(
+      states()
+        .at(-1)
+        ?.nodes.map((node) => node.attempt)
+    ).toEqual([1, 1, 1])
+    expect(desktop.events.filter((e) => e.type === 'done')).toHaveLength(2)
+  })
+
+  it('preserves completed results and does not run later steps after a failure', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('Inventory result'))
+      .mockResolvedValueOnce(new Response('bad request', { status: 400 }))
+    expect((await service.runHarnessTask(input())).started).toBe(true)
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(states().at(-1)).toMatchObject({
+      status: 'failed',
+      nodes: [
+        { status: 'completed', result: 'Inventory result' },
+        { status: 'failed', error: expect.any(String) },
+        { status: 'pending', attempt: 0 }
+      ]
+    })
+  })
+})
+
 describe('Pi native swarm', () => {
   const swarm = { ...start, persistentMode: false, swarm: true }
   const trees = () => desktop.events.filter((event) => event.type === 'subagent')
-  const call = (...tools: [string, string, object][]) => {
-    const tool_calls = tools.map(([id, name, args], index) => ({
-      index,
-      id,
-      type: 'function',
-      function: { name, arguments: JSON.stringify(args) }
-    }))
-    const choices = [{ delta: { tool_calls }, finish_reason: 'tool_calls' }]
-    return new Response('data: ' + JSON.stringify({ choices }) + '\n\ndata: [DONE]\n\n', {
-      headers: { 'Content-Type': 'text/event-stream' }
-    })
-  }
 
   it('runs independent agents concurrently with isolated contexts and no recursive delegation', async () => {
     request
@@ -720,6 +1104,7 @@ describe('Pi native swarm', () => {
     expect(bodies).toHaveLength(4)
     for (const body of bodies.slice(1, 3)) {
       expect(body).not.toContain('spawn_subagent')
+      expect(body).not.toContain('create_agent_workflow')
       expect(body).not.toContain(swarm.task)
       expect(body.match(/inspect-(one|two)/g)).toHaveLength(1)
     }
@@ -909,6 +1294,7 @@ describe('Pi native swarm', () => {
     await service.runHarnessTask({ ...swarm, mode })
     await waitForIdle()
     expect(String(request.mock.calls[0][1]?.body)).not.toContain('spawn_subagent')
+    expect(String(request.mock.calls[0][1]?.body)).not.toContain('create_agent_workflow')
   })
 })
 
@@ -950,6 +1336,85 @@ describe('Explicit agent delegation', () => {
       .spyOn(transport, 'runExternal')
       .mockResolvedValue({ text: JSON.stringify({ answer: 'delegated' }) })
   }
+  it('dispatches a workflow swarm through the chosen external client with its own capacity', async () => {
+    const run = await fake()
+    const tasks = Array.from({ length: 7 }, (_, i) => ({
+      title: 'Review ' + i,
+      task: 'Inspect module ' + i
+    }))
+    run.mockResolvedValueOnce({ text: JSON.stringify({ capacity: 5, tasks }) })
+    const agentWorkflow = createAgentWorkflow({
+      title: 'External review',
+      nodes: [
+        {
+          title: 'Inspect modules',
+          task: 'Report regressions',
+          agent: 'codex',
+          model: 'coding',
+          swarm: true,
+          maxSubagents: 12
+        }
+      ]
+    })!
+    expect(
+      (await service.runHarnessTask({ ...input(), agents: undefined, agentWorkflow })).started
+    ).toBe(true)
+    await waitForIdle()
+    expect(run).toHaveBeenCalledTimes(9)
+    for (const [call] of run.mock.calls) {
+      expect(call).toMatchObject({ id: 'codex', model: 'coding', locked: true })
+    }
+    const snapshots = desktop.events.flatMap((event) =>
+      event.type === 'workflow-state' ? [event.workflow.nodes[0]] : []
+    )
+    expect(
+      Math.max(
+        ...snapshots.map((node) => node.workers?.filter((w) => w.status === 'running').length ?? 0)
+      )
+    ).toBe(5)
+    expect(snapshots.at(-1)?.workers?.map((w) => w.status)).toEqual(tasks.map(() => 'completed'))
+    expect(snapshots.at(-1)?.status).toBe('completed')
+    expect(request).not.toHaveBeenCalled()
+  })
+  it('hands the actual result to Codex in isolation and returns to Pi for verification', async () => {
+    const run = await fake()
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('Saved manifest.json'))
+      .mockResolvedValueOnce(reply('Verified'))
+    const agentWorkflow = createAgentWorkflow({
+      title: 'Project checks',
+      nodes: [
+        { title: 'Inspect', task: 'Prepare manifest' },
+        { title: 'Rebuild', task: 'Review project structure', agent: 'codex', model: 'coding' },
+        { title: 'Verify', task: 'Verify the result', agent: 'pi', model: 'private' }
+      ]
+    })!
+    expect(
+      (
+        await service.runHarnessTask({
+          ...input(),
+          agents: undefined,
+          agentWorkflow,
+          canvasContext: 'internal-canvas-data'
+        })
+      ).started
+    ).toBe(true)
+    await waitForIdle()
+    expect(run).toHaveBeenCalledOnce()
+    expect(run.mock.calls[0][0]).toMatchObject({ id: 'codex', model: 'coding', locked: true })
+    expect(run.mock.calls[0][0].prompt).toContain('Saved manifest.json')
+    expect(run.mock.calls[0][0].prompt).not.toContain('internal-canvas-data')
+    expect(request).toHaveBeenCalledTimes(2)
+    const review = JSON.parse(String(request.mock.calls[1][1]?.body))
+    expect(review.model).toBe('private')
+    expect(JSON.stringify(review.messages.at(-1))).toContain('delegated')
+    expect(desktop.events.slice(-3)).toMatchObject([
+      { type: 'workflow-state', workflow: { status: 'completed' } },
+      { type: 'final', text: 'Verified' },
+      { type: 'done' }
+    ])
+  })
   it('draws through isolated Claude Code and previews a real PNG without a project or Pi', async () => {
     const run = await fake()
     const svg =

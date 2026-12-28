@@ -45,6 +45,7 @@ function applyChromeToWindow(win: BrowserWindow, chrome: WindowChromeColors): vo
 type StoreSchema = {
   settings: AppSettings
   recentProjects: string[]
+  lastStudioProject: { configPath: string; id: string } | null
 }
 
 function syncNativeThemeSource(theme: 'dark' | 'light'): void {
@@ -65,7 +66,8 @@ class SettingsService {
       name: 'aiartengine-settings',
       defaults: {
         settings: DEFAULT_SETTINGS,
-        recentProjects: [] as string[]
+        recentProjects: [] as string[],
+        lastStudioProject: null
       }
     })
     syncNativeThemeSource(this.get().theme === 'light' ? 'light' : 'dark')
@@ -219,6 +221,14 @@ class SettingsService {
 
   getRecent(): string[] {
     return this.ensure().get('recentProjects')
+  }
+
+  getLastStudioProject(): StoreSchema['lastStudioProject'] {
+    return this.ensure().get('lastStudioProject')
+  }
+
+  setLastStudioProject(project: StoreSchema['lastStudioProject']): void {
+    this.ensure().set('lastStudioProject', project)
   }
 
   addRecent(projectJsonPath: string): void {

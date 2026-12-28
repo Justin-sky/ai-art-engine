@@ -26,7 +26,8 @@
       <main class="content">
         <ChatPanel v-if="standaloneChat" v-show="!workspacePicker" />
         <!-- 设置打开时仍保留主界面，半透明遮罩才能透出后面内容 -->
-        <KeepAlive :include="['HomeView', 'StudioView']">
+        <!-- A closed studio must release its own chat listeners before standalone chat takes over. -->
+        <KeepAlive :include="project.isOpen ? ['HomeView', 'StudioView'] : ['HomeView']">
           <HomeView v-if="mainView === 'home' && (!standaloneChat || workspacePicker)" key="home" />
           <StudioView v-else-if="mainView === 'studio'" key="studio" />
         </KeepAlive>

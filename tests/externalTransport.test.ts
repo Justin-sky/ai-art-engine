@@ -95,6 +95,7 @@ beforeEach(() => {
     locked: true,
     model: 'provider/model-1',
     signal: controller.signal,
+    onConnected: vi.fn(),
     onText: vi.fn(),
     onOutput: vi.fn(),
     onTool: vi.fn(),
@@ -118,6 +119,18 @@ async function started() {
 }
 
 describe('fixed executable selection', () => {
+  it.runIf(windows)('finds the default Antigravity CLI even before PATH refreshes', async () => {
+    const local = join(bin, 'Local AppData')
+    vi.stubEnv('LOCALAPPDATA', local)
+    const agy = join(local, 'agy', 'bin', 'agy.exe')
+    installed.add(agy)
+    await detectAgents()
+    expect(spawn.mock.calls[0].slice(0, 2)).toEqual([agy, ['--version']])
+    installed.add(exe('agy'))
+    await detectAgents()
+    expect(spawn.mock.calls[1][0]).toBe(exe('agy'))
+  })
+
   it('checks only installation without spawning a version probe', async () => {
     installed.add(exe('codex'))
     expect(await hasAgent('codex')).toBe(true)
@@ -148,6 +161,33 @@ describe('fixed executable selection', () => {
 })
 
 describe('native JSON clients', () => {
+  it('never acknowledges a failed launch or a late spawn after cancellation', async () => {
+    installed.add(exe('codex'))
+    const failed = runExternal(request)
+    await started()
+    child.emit('error', new Error('ENOENT'))
+    await expect(failed).rejects.toThrow('Cannot start codex')
+    expect(request.onConnected).not.toHaveBeenCalled()
+    spawn.mockClear()
+    const cancelled = runExternal(request)
+    await started()
+    controller.abort()
+    child.emit('spawn')
+    await expect(cancelled).rejects.toThrow()
+    expect(request.onConnected).not.toHaveBeenCalled()
+  })
+
+  it('recognizes a successful spawn even if it preceded the async launch result', async () => {
+    installed.add(exe('claude'))
+    spawn.mockImplementationOnce(() => (child = Object.assign(new FakeAgent(), { pid: 12345 })))
+    const response = runExternal({ ...request, id: 'claude' })
+    await started()
+    expect(request.onConnected).toHaveBeenCalledExactlyOnceWith(request.model)
+    child.send({ type: 'result', subtype: 'success', result: 'done' })
+    child.close()
+    await expect(response).resolves.toMatchObject({ text: 'done' })
+  })
+
   it('sends a Codex task over stdin and uses only the last complete message with actual usage', async () => {
     installed.add(exe('codex'))
     const response = runExternal(request)
@@ -171,6 +211,9 @@ describe('native JSON clients', () => {
     expect(config.env).not.toHaveProperty('WORKER_BEARER_TOKEN')
     expect(config.env).not.toHaveProperty('NODE_OPTIONS')
     expect(child.written).toBe(prompt)
+    expect(request.onConnected).not.toHaveBeenCalled()
+    child.emit('spawn')
+    expect(request.onConnected).toHaveBeenCalledExactlyOnceWith(request.model)
     child.send({ type: 'item.completed', item: { type: 'agent_message', text: 'Starting' } })
     child.send({ type: 'item.completed', item: { type: 'reasoning', text: 'private' } })
     child.send({ type: 'item.completed', item: { type: 'agent_message', text: '{"done":true}' } })
@@ -289,6 +332,15 @@ async function openAcp(extra = {}) {
   child.reply({ sessionId, ...extra })
 }
 describe('ACP v1 client', () => {
+  it('reports the adapter default model when no model override is requested', async () => {
+    installed.add(exe('codex-acp'))
+    const response = runExternal({ ...request, model: undefined })
+    await openAcp({ models: { currentModelId: 'codex/default' } })
+    expect(request.onConnected).toHaveBeenCalledExactlyOnceWith('codex/default')
+    child.close(1)
+    await expect(response).rejects.toThrow('disconnected')
+  })
+
   it.each([
     ['codex', 'codex-acp'],
     ['claude', 'claude-agent-acp'],
@@ -315,7 +367,9 @@ describe('ACP v1 client', () => {
         method: 'session/set_config_option',
         params: { sessionId, configId: 'choose-model', value: request.model }
       })
+      expect(request.onConnected).not.toHaveBeenCalled()
       child.reply({ configOptions: [] })
+      expect(request.onConnected).toHaveBeenCalledExactlyOnceWith(request.model)
       const turn = child.messages().at(-1)
       expect(turn).toMatchObject({
         method: 'session/prompt',

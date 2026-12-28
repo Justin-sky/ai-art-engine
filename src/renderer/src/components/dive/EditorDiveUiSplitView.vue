@@ -26,6 +26,7 @@ import { graphEditorHosts } from '../../features/graph/model/graphEditorHosts'
 import { useStudioI18n } from '../../composables/useStudioI18n'
 import { useProjectStore } from '../../stores/project'
 import { toPlain } from '../../utils/toPlain'
+import { hydrateDesignInput } from './gameSystemDraft'
 
 const AssetEditor = defineAsyncComponent(() => import('../AssetEditor.vue'))
 
@@ -42,7 +43,7 @@ const loading = ref(true)
 const errorText = ref('')
 
 /** 从输入端口（上游 texts 数组）直接软解析界面列表，无需先 cook */
-function resolveScreensFromIncomingPort(nodeId: string): UiScreenPromptItem[] {
+async function resolveScreensFromIncomingPort(nodeId: string): Promise<UiScreenPromptItem[]> {
   const doc = graphEditorHosts.getDocument(props.hostId)
   if (!doc) return []
   const incoming = graphEditorHosts.listIncomingEdges(props.hostId, nodeId, 'in')
@@ -51,8 +52,17 @@ function resolveScreensFromIncomingPort(nodeId: string): UiScreenPromptItem[] {
     resolveLiveAssetGraph: (id) => graphEditorHosts.getLiveAssetDocument(id) ?? undefined,
     resolveAssetGenParams: (id) => project.assets.find((a) => a.id === id)?.genParams
   }
-  const values = incoming.map((edge) =>
-    softResolveSourceOutput(doc, edge.sourceNodeId, edge.sourcePort ?? 'out', options)
+  const values = await Promise.all(
+    incoming.map((edge) => {
+      const source = doc.nodes.find((node) => node.id === edge.sourceNodeId)
+      const value = softResolveSourceOutput(
+        doc,
+        edge.sourceNodeId,
+        edge.sourcePort ?? 'out',
+        options
+      )
+      return hydrateDesignInput(source, value)
+    })
   )
   return screensFromUiGenIncoming(values)
 }
@@ -100,7 +110,7 @@ onMounted(async () => {
   try {
     const node = graphEditorHosts.getNode(props.hostId, props.nodeId)
     const hostAssetId = props.hostId.startsWith('asset:') ? props.hostId.slice('asset:'.length) : ''
-    let screens = resolveScreensFromIncomingPort(props.nodeId)
+    let screens = await resolveScreensFromIncomingPort(props.nodeId)
     const storedScreens = normalizeStoredUiScreens(node?.params?.uiScreens)
     if (!screens.length) {
       screens = storedScreens

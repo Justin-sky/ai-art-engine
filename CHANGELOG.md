@@ -2,6 +2,17 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。版本号以 [`package.json`](./package.json) 为准；发版时打 `vX.Y.Z` tag，由 GitHub Actions 构建并上传安装包。预发布（如 `4.0.0-alpha.0`）会标为 GitHub prerelease，**不会**作为 `latest` 推给 3.x 稳定版自动更新。
 
+## [9.3.0] — 2026-12-28
+
+现在可以在对话中创建多 Agent 工作流，右侧面板会实时显示每一步的进度和交付结果。
+
+- 为每个节点选择 Agent、模型、任务、权限和蜂群并发数。多个节点可以使用同一个 Agent。把常用流程保存为本机模板，或把当前任务和选中的上下文交给另一位 Agent。
+- 在「本机 Agent」查看客户端、模型和登录状态，拉起官方登录流程。服务商提供额度时，面板会显示可用额度和重置倒计时。详见[客户端指南](./docs/AGENT_CLIENTS.md)。
+- 节点可在完成后等待验收。查看子任务、操作记录和文件差异后，选择通过或退回重做。所有节点共用项目目录，重做会保留已写入磁盘的文件。
+- 重新打开应用时恢复上次的工程、会话和画布。普通对话不再触发画布操作特效。
+- 更新游戏系统文档和数值编辑器。修复结果页签与模拟模式的中英文翻译，并统一网页版和桌面版的「卡片试玩」标签。
+- 新增 Atlas Cloud 文本、图片和视频模型，以及 HaryAI 图片和视频模型。感谢 [@binyangzhu000-sudo](https://github.com/binyangzhu000-sudo) 提交 [#13](https://github.com/Justin-sky/ai-art-engine/pull/13)，感谢 [@sunsiyuan](https://github.com/sunsiyuan) 提交 [#14](https://github.com/Justin-sky/ai-art-engine/pull/14)。
+
 ## [9.2.0] — 2026-12-26
 
 现在可以在 AI 对话里创建和试玩游戏，把操作录制或画面标注发给 Agent，再对比原版和候选版，决定是否采纳改动。

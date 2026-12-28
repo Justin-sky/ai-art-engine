@@ -46,7 +46,7 @@ import type {
   GenerateSoundEffectInput
 } from '@shared/modelProvider'
 import { listRegisteredObjectStorageKinds, listRegisteredProviderKinds } from './runtime'
-import { projectService } from './services/projectService'
+import { isChatProjectDirectory, projectService } from './services/projectService'
 import { readGitFileDiff, readGitStatus } from './services/gitService'
 import { scanProjectOutputFiles } from './services/outputScanService'
 import { exportScriptTimeline } from './services/timelineExportService'
@@ -73,6 +73,7 @@ import {
   exportHarnessSession,
   getDshSkillsInfo,
   getHarnessStatus,
+  controlAgentWorkflow,
   getSessionSkills,
   handleApprovalResponse,
   handleAskUserResponse,
@@ -248,14 +249,29 @@ export function registerIpcHandlers(): void {
     (input: SaveBinaryFilesToDirectoryInput) => dialogService.saveBinaryFilesToDirectory(input)
   )
 
-  handle(IpcChannels.PROJECT_CREATE, (input: CreateProjectInput) =>
-    projectService.createProject(input)
-  )
+  handle(IpcChannels.PROJECT_CREATE, (input: CreateProjectInput) => {
+    const result = projectService.createProject(input)
+    projectService.rememberStudioProject(result)
+    return result
+  })
   handle(IpcChannels.PROJECT_OPEN, (projectJsonPath: string) => {
     const result = projectService.openProject(projectJsonPath)
     videoJobService.resumePending()
+    projectService.rememberStudioProject(result)
     return result
   })
+  handle(IpcChannels.PROJECT_RESTORE_LAST, () => {
+    const result = projectService.restoreLastProject()
+    if (result) {
+      try {
+        videoJobService.resumePending()
+      } catch (error) {
+        console.warn('[project] Failed to resume video jobs', error)
+      }
+    }
+    return result
+  })
+  handle(IpcChannels.CHAT_PROJECT_IS_DIRECTORY, isChatProjectDirectory)
   handle(IpcChannels.PROJECT_SAVE, (config: ProjectConfig) => {
     projectService.saveConfig(config)
   })
@@ -788,6 +804,23 @@ export function registerIpcHandlers(): void {
   }))
 
   handle(IpcChannels.HARNESS_STATUS, () => getHarnessStatus())
+  handle(IpcChannels.WORKFLOW_CONTROL, controlAgentWorkflow)
+  handle(IpcChannels.AGENT_LOGIN, async (id: import('@shared/agentAccountStatus').AccountAgentId) =>
+    (await import('./agent/agentLogin')).loginAgent(id)
+  )
+  handle(
+    IpcChannels.AGENT_ACCOUNT_STATUS,
+    async (id: import('@shared/agentAccountStatus').AccountAgentId, refresh?: boolean) => {
+      const { accountAgentIds } = await import('@shared/agentAccountStatus')
+      if (!accountAgentIds.includes(id)) throw new Error('Unknown account provider')
+      const { getAgentAccountStatus } = await import('./agent/agentAccountStatus')
+      return getAgentAccountStatus(id, refresh === true)
+    }
+  )
+  handle(IpcChannels.AGENT_MODELS, async (id: import('@shared/agents').ExternalAgentId) => {
+    if (!(await import('@shared/agents')).externalIds.includes(id)) return []
+    return (await import('./agent/agentModelCatalog')).listAgentModels(id)
+  })
   handle(
     IpcChannels.AGENT_CATALOG,
     async (input?: import('@shared/agents').AgentConnection | null) =>

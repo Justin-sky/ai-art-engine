@@ -8,7 +8,7 @@
  *    damage multiplier pipeline, entity budget audit, and loot/substat Monte Carlo.
  *  - Strict edge-only topology: only reads upstream/downstream nodes that are actually wired on canvas.
  */
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GraphEdge, GraphNode } from '@shared/graph'
 import {
@@ -18,6 +18,7 @@ import {
   createXianxia200LifespanWorkbench,
   exportDomainNumericalSuiteMarkdown,
   exportDomainTableCsv,
+  extractMarkdownTablesFromGdd,
   isNonCombatDomainContext,
   MX_WORKBENCH_PRESETS,
   normalizeMxDocument,
@@ -27,6 +28,9 @@ import {
   type MxNumericalWorkbench,
   type MxWorkbenchPresetId
 } from '@shared/gameAssets'
+import { promptConfirm } from '../../../composables/useStudioPrompt'
+import GraphNodeRunControl from '../../GraphNodeRunControl.vue'
+import { planNumericalPaste } from './numericalGrid'
 import { useGraphNodeRun } from '../../../composables/useGraphNodeRun'
 import { editorDiveKey } from '../../../features/graph/model/editorDive'
 import { graphEditorHosts } from '../../../features/graph/model/graphEditorHosts'
@@ -55,12 +59,15 @@ const editorDive = inject(editorDiveKey, null)
 const workspace = useWorkspaceStore()
 const nodeRef = computed(() => props.node)
 const hostIdRef = computed(() => props.hostId ?? '')
-const { toggleRun } = useGraphNodeRun(nodeRef, hostIdRef)
+const { toggleRun, blocked, runStatus } = useGraphNodeRun(nodeRef, hostIdRef)
 
 const selectedTableId = ref<string>('')
 const tableSearchQuery = ref<string>('')
 const copyFeedback = ref<string>('')
-const loadedGddCacheText = ref<string>('')
+const linksOpen = ref(false)
+const formulasOpen = ref(false)
+const grid = ref<HTMLTableElement>()
+const syncingTables = ref(false)
 let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null
 
 const ui = computed(() => {
@@ -68,27 +75,34 @@ const ui = computed(() => {
     return {
       defaultNodeTitle: 'Numerical System',
       studioBrandTip: 'Numerical System Studio',
-      modeDomainTables: '📋 Spec Data Tables',
-      modeCombatSim: '⚔️ Combat Sim',
-      modeDomainTip: 'Pure GDD parameter, tolerance & schema tables (no combat/novel presets)',
-      modeCombatTip: 'Game combat kernel, progression envelope & multiplier simulation',
-      unwantedEconBadge: (name: string) =>
-        `⚠️ Unrelated Mechanics Linked: ${name} · Click to Disconnect`,
-      unwantedEconTip:
-        'This Mechanics node appears unrelated to your non-combat GDD. Click to remove the edge.',
-      econConnectedBadge: (name: string) => `⚖️ Mechanics: ${name}`,
-      econConnectedTip: 'Connected to upstream Mechanics Design — click to inspect',
-      disconnectShortTip: 'Disconnect upstream Mechanics edge',
-      domainStandaloneBadge: '🌿 Clean GDD Spec Tables Mode (Zero Novel/Combat Pollution)',
-      combatStandaloneBadge: 'Standalone Numerical Mode (optional in-economy input)',
+      modeDomainTables: 'Data tables',
+      modeCombatSim: 'Simulation',
+      modeDomainTip: 'Edit game parameters, import design tables and export CSV',
+      modeCombatTip: 'Test combat, progression, modifiers and loot',
+      links: 'Connections',
+      econConnectedBadge: (name: string) => `Mechanics · ${name}`,
+      disconnectShortTip: 'Disconnect mechanics',
+      pasteHint: 'Paste spreadsheet cells with Ctrl+V',
+      filtered: 'Clear the filter before pasting multiple cells.',
+      tooWide: 'The selection is wider than the available columns.',
+      multiline: 'Use single-line cells in your spreadsheet.',
+      pasted: (count: number) => `Pasted ${count} rows`,
+      syncTitle: 'Replace data tables and formulas?',
+      syncWarning: (name: string) =>
+        `Import from “${name}” and replace your changes to all tables and formulas.`,
+      noTables: 'The connected design has no readable tables.',
+      gameTableTitle: 'Game parameters',
+      gameTableSummary:
+        'These tables are for the design document. Edit combat settings in Simulation.',
+      novelWarning: 'Reset progression? This will replace your current simulation parameters.',
       outlineBtn: 'Outline',
       outlineTip: 'Connect or create downstream Novel Outline node',
       novelBtn: 'Novel Studio',
       novelTip: 'Connect or create downstream Novel Chapter node',
-      gddBtn: 'GDD Studio',
+      gddBtn: '+ Create design',
       gddLinkedBtn: (name: string) => `GDD: ${name}`,
       gddTip: 'Connect & open Game System Design Document (GDD) Studio',
-      syncGddBtn: 'Sync GDD Tables',
+      syncGddBtn: 'Import from design',
       syncGddTip: 'Rebuild / sync tables and thresholds from the GDD specification',
       exportCsvBtn: 'Export CSV',
       copyMdBtn: 'Copy Markdown',
@@ -96,21 +110,21 @@ const ui = computed(() => {
       syncedToast: 'Synced from GDD',
       disconnectedToast: 'Disconnected Mechanics edge',
       statTables: (n: number) => `${n} Data Tables`,
-      statRows: (n: number) => `${n} Spec Rows`,
-      statFormulas: (n: number) => `${n} Core Formulas`,
-      formulasHeader: '📐 Core Scoring Formulas & SLA Red-Line Constraints',
+      statRows: (n: number) => `${n} rows`,
+      statFormulas: (n: number) => `${n} formulas`,
+      formulasHeader: 'Formulas and thresholds',
       addFormulaBtn: '+ Add Formula',
       formulaNamePlaceholder: 'Formula name',
       formulaExprPlaceholder: 'Mathematical / engineering expression',
       formulaThresholdPlaceholder: 'SLA / Red-line threshold',
       formulaDescPlaceholder: 'Engineering / domain note',
       addTableBtn: '+ New Table',
-      searchPlaceholder: 'Filter rows by key, code, acupoint, herb, field...',
+      searchPlaceholder: 'Filter rows',
       addRowBtn: '+ Add Row',
       deleteRowTip: 'Delete row',
       deleteFormulaTip: 'Delete formula',
       emptyRowsHint: 'No matching rows under current filter.',
-      newTableName: (idx: number) => `Custom Spec Table #${idx}`,
+      newTableName: (idx: number) => `Table ${idx}`,
       newTableCategory: 'Custom Config',
       newTableDesc: 'Custom domain parameter & configuration table',
       colKey: 'Key / ID',
@@ -127,53 +141,60 @@ const ui = computed(() => {
   return {
     defaultNodeTitle: '数值系统', // cjk-ok
     studioBrandTip: '数值系统工作台', // cjk-ok
-    modeDomainTables: '📋 策划案专属数值表', // cjk-ok
-    modeCombatSim: '⚔️ 游戏战斗数值仿真', // cjk-ok
-    modeDomainTip: '纯粹面向教学/医疗/仿真/工具类策划案的参数阈值、实训容差与数据字典配表模式', // cjk-ok
-    modeCombatTip: '面向战斗与数值成长类项目的牌库内核、战力包络、伤害乘区与掉落仿真模式', // cjk-ok
-    unwantedEconBadge: (name: string) => `⚠️ 误连无关机制节点：${name} · ✂️ 点击一键断开`, // cjk-ok
-    unwantedEconTip: '检测到该机制设计节点属于其他小说/游戏链路，点击即可断开连线并消除污染', // cjk-ok
-    econConnectedBadge: (name: string) => `⚖️ 已连机制设计：${name}`, // cjk-ok
-    econConnectedTip: '已通过连线接入上游「机制设计」节点（点击跳转查看）', // cjk-ok
-    disconnectShortTip: '断开与上游机制设计节点的连线', // cjk-ok
-    domainStandaloneBadge: '🌿 纯净策划案配表模式（已隔离无关小说与战斗预设）', // cjk-ok
-    combatStandaloneBadge: '独立数值配表模式（可从 in-economy 端口连入机制设计）', // cjk-ok
+    modeDomainTables: '参数配表', // cjk-ok
+    modeCombatSim: '数值模拟', // cjk-ok
+    modeDomainTip: '编辑游戏参数，导入关联策划案中的表格，导出 CSV', // cjk-ok
+    modeCombatTip: '模拟战斗、成长、乘区和掉落', // cjk-ok
+    links: '关联节点', // cjk-ok
+    econConnectedBadge: (name: string) => `机制 · ${name}`, // cjk-ok
+    disconnectShortTip: '断开机制连线', // cjk-ok
+    pasteHint: '支持 Ctrl+V 粘贴多行多列', // cjk-ok
+    filtered: '请先清除筛选，再粘贴多行多列。', // cjk-ok
+    tooWide: '剩余列数不足，请调整起始位置或减少粘贴列数。', // cjk-ok
+    multiline: '请先去掉单元格内的换行或制表符。', // cjk-ok
+    pasted: (count: number) => `已粘贴 ${count} 行`, // cjk-ok
+    syncTitle: '替换当前配表和公式？', // cjk-ok
+    syncWarning: (name: string) => `将从「${name}」重新导入，覆盖当前所有配表和公式的修改。`, // cjk-ok
+    noTables: '未在关联策划案中读取到可导入的表格。', // cjk-ok
+    gameTableTitle: '游戏参数表', // cjk-ok
+    gameTableSummary: '此处配表供策划案使用。战斗参数可在「数值模拟」中调整。', // cjk-ok
+    novelWarning: '重建章节成长曲线会覆盖当前模拟参数，确定继续？', // cjk-ok
     outlineBtn: '小说大纲', // cjk-ok
     outlineTip: '连接或创建下游「小说大纲」节点', // cjk-ok
     novelBtn: '创建小说', // cjk-ok
     novelTip: '连接或创建下游「创建小说」节点', // cjk-ok
-    gddBtn: '策划案生成', // cjk-ok
+    gddBtn: '+ 新建策划案', // cjk-ok
     gddLinkedBtn: (name: string) => `策划案：${name}`, // cjk-ok
     gddTip: '连接并打开「策划案生成」工作台同步数值配表', // cjk-ok
-    syncGddBtn: '同步策划案配表', // cjk-ok
+    syncGddBtn: '从策划案导入', // cjk-ok
     syncGddTip: '根据关联策划案内容重新提取/对齐专属数值参数表与计分公式', // cjk-ok
     exportCsvBtn: '导出当前表 CSV', // cjk-ok
     copyMdBtn: '复制全套 Markdown', // cjk-ok
     copiedToast: '已复制全套 Markdown 数值表', // cjk-ok
     syncedToast: '已对齐策划案专属数值表', // cjk-ok
-    disconnectedToast: '已断开误连的机制设计连线', // cjk-ok
-    statTables: (n: number) => `${n} 张核心数值表`, // cjk-ok
-    statRows: (n: number) => `${n} 条配置参数`, // cjk-ok
-    statFormulas: (n: number) => `${n} 条计分与性能公式`, // cjk-ok
-    formulasHeader: '📐 核心计分权重、误差容差与性能验收公式', // cjk-ok
+    disconnectedToast: '已断开机制连线', // cjk-ok
+    statTables: (n: number) => `${n} 张表`, // cjk-ok
+    statRows: (n: number) => `${n} 行`, // cjk-ok
+    statFormulas: (n: number) => `${n} 条公式`, // cjk-ok
+    formulasHeader: '公式与验收条件', // cjk-ok
     addFormulaBtn: '+ 新增公式', // cjk-ok
     formulaNamePlaceholder: '公式名称', // cjk-ok
     formulaExprPlaceholder: '计算表达式 / 判定规则', // cjk-ok
     formulaThresholdPlaceholder: '红线阈值 / 验收指标', // cjk-ok
     formulaDescPlaceholder: '工程实现与业务约束说明', // cjk-ok
     addTableBtn: '+ 新建配表', // cjk-ok
-    searchPlaceholder: '搜索参数键、穴位编码、中药饮片、题型或表字段...', // cjk-ok
+    searchPlaceholder: '筛选当前表', // cjk-ok
     addRowBtn: '+ 新增配置行', // cjk-ok
     deleteRowTip: '删除该行', // cjk-ok
     deleteFormulaTip: '删除该公式', // cjk-ok
     emptyRowsHint: '当前筛选条件下暂无匹配记录。', // cjk-ok
-    newTableName: (idx: number) => `自定义业务数值配表 #${idx}`, // cjk-ok
-    newTableCategory: '自定义业务配置', // cjk-ok
+    newTableName: (idx: number) => `参数表 ${idx}`, // cjk-ok
+    newTableCategory: '自定义配置', // cjk-ok
     newTableDesc: '自定义策划案参数阈值与规则配置表', // cjk-ok
     colKey: '参数键 / 编码', // cjk-ok
     colName: '配置项名称', // cjk-ok
     colValue: '标准值 / 区间', // cjk-ok
-    colNote: '约束与业务说明', // cjk-ok
+    colNote: '约束与说明', // cjk-ok
     defaultOutlineTitle: '小说大纲', // cjk-ok
     defaultNovelTitle: '小说 · 第1章', // cjk-ok
     defaultNovelStudioTitle: '创建小说', // cjk-ok
@@ -252,25 +273,6 @@ const connectedGameSystemNode = computed<GraphNode | null>(() => {
   return null
 })
 
-/** Same-canvas GDD node matching domain context (used for GDD table sync & 1-click connect, never novel/economy) */
-const candidateDomainGddNode = computed<GraphNode | null>(() => {
-  if (connectedGameSystemNode.value) return connectedGameSystemNode.value
-  void graphEditorHosts.revision.value
-  const hostId = props.hostId
-  if (!hostId) return null
-  const allNodes = graphEditorHosts.listNodes(hostId)
-  const gsNodes = allNodes.filter((n) => n.typeId === 'asset.gameSystem')
-  if (gsNodes.length === 0) return null
-  const myTitle = (props.node.title ?? '').trim()
-  const prefix = myTitle.split(/[·\-_\s]/)[0]?.trim() ?? ''
-  if (prefix.length >= 2) {
-    const matched = gsNodes.find((n) => (n.title ?? '').includes(prefix))
-    if (matched) return matched
-  }
-  const nonCombatGs = gsNodes.find((n) => isNonCombatDomainContext(n.title ?? ''))
-  return nonCombatGs ?? gsNodes[gsNodes.length - 1] ?? null
-})
-
 function extractGddNodeInlineText(n: GraphNode | null): string {
   if (!n) return ''
   const genList = n.params?.generatedTexts ?? []
@@ -279,12 +281,6 @@ function extractGddNodeInlineText(n: GraphNode | null): string {
   if (selItem?.text?.trim()) return selItem.text.trim()
   if (n.params?.text?.trim()) return n.params.text.trim()
   return ''
-}
-
-function getEffectiveGddText(): string {
-  return (
-    loadedGddCacheText.value.trim() || extractGddNodeInlineText(candidateDomainGddNode.value).trim()
-  )
 }
 
 function detectDomainModeContext(parsedWb?: Partial<MxNumericalWorkbench> | null): boolean {
@@ -337,15 +333,48 @@ function persistTitle(rawTitle: string): void {
   graphEditorHosts.bumpRevision()
 }
 
-function buildFreshDomainSuite(): MxDomainNumericalSuite {
-  const gddNode = candidateDomainGddNode.value
-  return buildDomainNumericalSuiteFromContext({
-    title: props.node.title || gddNode?.title || ui.value.defaultNodeTitle,
-    prompt: String(
-      props.node.params.generateInstruction ?? gddNode?.params.generateInstruction ?? ''
-    ),
-    gddText: getEffectiveGddText()
-  })
+function buildFreshDomainSuite(
+  text = extractGddNodeInlineText(connectedGameSystemNode.value),
+  wb?: Partial<MxNumericalWorkbench>
+): MxDomainNumericalSuite {
+  const gdd = connectedGameSystemNode.value
+  const title = props.node.title || gdd?.title || ui.value.defaultNodeTitle
+  if (detectDomainModeContext(wb) || isNonCombatDomainContext(text.slice(0, 1200))) {
+    return buildDomainNumericalSuiteFromContext({
+      title,
+      prompt: String(
+        props.node.params.generateInstruction ?? gdd?.params.generateInstruction ?? ''
+      ),
+      gddText: text
+    })
+  }
+  const tables = extractMarkdownTablesFromGdd(text)
+  return {
+    enabled: true,
+    domainId: 'game_parameters',
+    title,
+    summary: ui.value.gameTableSummary,
+    formulas: [],
+    tables: tables.length
+      ? tables
+      : [createParameterTable('game_parameters', ui.value.gameTableTitle)]
+  }
+}
+
+function createParameterTable(id: string, title: string): MxDomainDataTable {
+  return {
+    id,
+    title,
+    category: ui.value.newTableCategory,
+    description: '',
+    columns: [
+      { key: 'key', label: ui.value.colKey, kind: 'text' },
+      { key: 'name', label: ui.value.colName, kind: 'text' },
+      { key: 'value', label: ui.value.colValue, kind: 'text' },
+      { key: 'note', label: ui.value.colNote, kind: 'text' }
+    ],
+    rows: [{ key: '', name: '', value: '', note: '' }]
+  }
 }
 
 function resolveInitialWorkbench(upDoc?: MxDocument | null): MxNumericalWorkbench {
@@ -378,9 +407,8 @@ function resolveInitialWorkbench(upDoc?: MxDocument | null): MxNumericalWorkbenc
         let merged: MxNumericalWorkbench = { ...baseWb, ...parsed }
         // Auto-upgrade existing non-combat GDD node that was previously saved without domainTables
         if (!merged.domainTables && detectDomainModeContext(parsed)) {
-          const cleanWb = createMxWorkbenchPreset('slay_the_spire_dbg')
-          cleanWb.domainTables = buildFreshDomainSuite()
-          return cleanWb
+          merged.domainTables = buildFreshDomainSuite(undefined, parsed)
+          return merged
         }
         if (merged.domainTables?.enabled) {
           return merged
@@ -462,12 +490,6 @@ const domainSuite = computed<MxDomainNumericalSuite | null>(
 )
 const isDomainMode = computed<boolean>(() => Boolean(domainSuite.value?.enabled))
 
-const isUnwantedEconomyEdge = computed<boolean>(() => {
-  const up = upstreamEconomyNode.value
-  if (!up || !isDomainMode.value) return false
-  return !isNonCombatDomainContext(up.title ?? '')
-})
-
 const activeDomainTable = computed<MxDomainDataTable | null>(() => {
   const tables = domainSuite.value?.tables ?? []
   if (tables.length === 0) return null
@@ -506,6 +528,7 @@ const filteredRowIndices = computed<number[]>(() => {
 })
 
 function switchStudioMode(target: 'domain' | 'combat'): void {
+  if ((target === 'domain') === isDomainMode.value) return
   store.mutate((d) => {
     if (!d.workbench) d.workbench = resolveInitialWorkbench(d)
     if (target === 'domain') {
@@ -530,12 +553,9 @@ function disconnectEconomyEdge(): void {
   flashFeedback(ui.value.disconnectedToast)
 }
 
-async function tryLoadCandidateGddFileText(): Promise<string> {
-  const gddNode = candidateDomainGddNode.value
-  if (!gddNode) return ''
+async function readGddText(gddNode: GraphNode): Promise<string> {
   const inline = extractGddNodeInlineText(gddNode)
   if (inline) {
-    loadedGddCacheText.value = inline
     return inline
   }
   const genList = gddNode.params?.generatedTexts ?? []
@@ -550,7 +570,6 @@ async function tryLoadCandidateGddFileText(): Promise<string> {
     if (!res.ok) return ''
     const txt = await res.text()
     if (txt.trim()) {
-      loadedGddCacheText.value = txt
       return txt
     }
   } catch {
@@ -560,18 +579,60 @@ async function tryLoadCandidateGddFileText(): Promise<string> {
 }
 
 async function syncTablesFromGdd(): Promise<void> {
-  await tryLoadCandidateGddFileText()
-  const nextSuite = buildFreshDomainSuite()
-  store.mutate((d) => {
-    if (!d.workbench) d.workbench = resolveInitialWorkbench(d)
-    d.workbench.domainTables = nextSuite
-  }, 'syncDomainTablesFromGdd')
-  if (nextSuite.tables[0]) {
-    selectedTableId.value = nextSuite.tables[0].id
+  const gdd = connectedGameSystemNode.value
+  if (!gdd || syncingTables.value) return
+  syncingTables.value = true
+  try {
+    const text = await readGddText(gdd)
+    if (!text || (!detectDomainModeContext() && !extractMarkdownTablesFromGdd(text).length)) {
+      flashFeedback(ui.value.noTables)
+      return
+    }
+    if (!isDomainMode.value || connectedGameSystemNode.value?.id !== gdd.id) return
+    const ok = await promptConfirm({
+      title: ui.value.syncTitle,
+      message: ui.value.syncWarning(gdd.title || ui.value.defaultGddTitle)
+    })
+    if (!ok || !isDomainMode.value || connectedGameSystemNode.value?.id !== gdd.id) return
+    const nextSuite = buildFreshDomainSuite(text)
+    store.mutate((d) => {
+      if (d.workbench) d.workbench.domainTables = nextSuite
+    }, 'syncDomainTablesFromGdd')
+    selectedTableId.value = nextSuite.tables[0]?.id ?? ''
+    tableSearchQuery.value = ''
+    flushToNodeParams()
+    flashFeedback(ui.value.syncedToast)
+  } finally {
+    syncingTables.value = false
   }
-  flushToNodeParams()
-  flashFeedback(ui.value.syncedToast)
 }
+
+function pasteCells(event: ClipboardEvent, rowIdx: number, colIdx: number): void {
+  const tb = activeDomainTable.value
+  if (!tb) return
+  const plan = planNumericalPaste(
+    tb,
+    rowIdx,
+    colIdx,
+    event.clipboardData?.getData('text/plain') ?? '',
+    Boolean(tableSearchQuery.value.trim())
+  )
+  if (!plan) return
+  event.preventDefault()
+  if (typeof plan === 'string') {
+    flashFeedback(ui.value[plan])
+    return
+  }
+  store.mutate((d) => {
+    const target = d.workbench?.domainTables?.tables.find((tItem) => tItem.id === tb.id)
+    if (target) target.rows = plan.rows
+  })
+  flashFeedback(ui.value.pasted(plan.count))
+}
+
+watch(selectedTableId, () => {
+  tableSearchQuery.value = ''
+})
 
 function updateCell(tableId: string, rowIdx: number, colKey: string, val: string): void {
   store.mutate((d) => {
@@ -579,7 +640,7 @@ function updateCell(tableId: string, rowIdx: number, colKey: string, val: string
     if (tb && tb.rows[rowIdx]) {
       tb.rows[rowIdx]![colKey] = val
     }
-  }, 'editDomainTableCell')
+  }, `cell:${tableId}:${rowIdx}:${colKey}`)
 }
 
 function updateTableMeta(tableId: string, field: 'title' | 'description', val: string): void {
@@ -602,6 +663,9 @@ function addRowToActiveTable(): void {
     }
     target.rows.push(emptyRow)
   }, 'addDomainTableRow')
+  void nextTick(() =>
+    grid.value?.querySelector<HTMLInputElement>('tbody tr:last-child input')?.focus()
+  )
 }
 
 function deleteRowFromActiveTable(rowIdx: number): void {
@@ -620,19 +684,7 @@ function addNewDomainTable(): void {
     const suite = d.workbench?.domainTables
     if (!suite) return
     const idx = suite.tables.length + 1
-    suite.tables.push({
-      id: newId,
-      title: ui.value.newTableName(idx),
-      category: ui.value.newTableCategory,
-      description: ui.value.newTableDesc,
-      columns: [
-        { key: 'key', label: ui.value.colKey, kind: 'text' },
-        { key: 'name', label: ui.value.colName, kind: 'text' },
-        { key: 'value', label: ui.value.colValue, kind: 'text' },
-        { key: 'note', label: ui.value.colNote, kind: 'text' }
-      ],
-      rows: [{ key: 'param.example', name: '', value: '100', note: '' }]
-    })
+    suite.tables.push(createParameterTable(newId, ui.value.newTableName(idx)))
   }, 'addCustomDomainTable')
   selectedTableId.value = newId
 }
@@ -674,7 +726,7 @@ function downloadActiveTableCsv(): void {
   const tb = activeDomainTable.value
   if (!tb) return
   const csv = exportDomainTableCsv(tb)
-  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' })
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -701,20 +753,11 @@ let lastPersistedWbJson = JSON.stringify(store.doc.value.workbench)
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 
 watch(
-  () => [store.doc.value.workbench, store.forecastRuns.value] as const,
-  ([wb, runsCount]) => {
+  () => store.doc.value.workbench,
+  (wb) => {
     if (!wb) return
     if (syncTimer) clearTimeout(syncTimer)
-    syncTimer = setTimeout(() => {
-      const serialized = JSON.stringify(wb)
-      lastPersistedWbJson = serialized
-      persistNodeParams({
-        gameNumericalPreset: wb.activePresetId,
-        gameNumericalWorkbenchJson: serialized,
-        gameEconomyMonteCarloRuns: runsCount,
-        gameEconomySeed: store.doc.value.settings.seed
-      })
-    }, 180)
+    syncTimer = setTimeout(flushToNodeParams, 180)
   },
   { deep: true }
 )
@@ -766,7 +809,7 @@ watch(
 
 let unregisterHistory: (() => void) | null = null
 
-onMounted(async () => {
+onMounted(() => {
   unregisterHistory = diveEditorHistory.register({
     canUndo: () => store.canUndo.value,
     canRedo: () => store.canRedo.value,
@@ -779,16 +822,6 @@ onMounted(async () => {
   }
   if (!isDomainMode.value && !store.runs.value.length) {
     store.playAgain()
-  }
-  if (isDomainMode.value && domainSuite.value?.domainId === 'custom_gdd_tables') {
-    const fetched = await tryLoadCandidateGddFileText()
-    if (fetched) {
-      const enriched = buildFreshDomainSuite()
-      store.mutate((d) => {
-        if (d.workbench) d.workbench.domainTables = enriched
-      }, 'hydrateGddTablesOnMount')
-      flushToNodeParams()
-    }
   }
 })
 
@@ -807,8 +840,8 @@ const currentMaxChapterScale = computed(
 const novelScaleBadgeLabel = computed(() => {
   const chaps = currentMaxChapterScale.value
   return isEn.value
-    ? `📖 ${chaps}-Ch Full Progression (4 Vols)`
-    : `📖 已对齐 ${chaps} 章四卷十阶完整数值体系` // cjk-ok
+    ? `Rebuild progression (${chaps} chapters)`
+    : `重建章节成长曲线（当前 ${chaps} 章）` // cjk-ok
 })
 
 const novelScaleBadgeTip = computed(
@@ -818,12 +851,15 @@ const novelScaleBadgeTip = computed(
       : '点击一键重构/对齐 200 章四卷十阶完整小说数值体系（含修为乘区、6大底牌与1~200章突破阶梯）' // cjk-ok
 )
 
-function syncFullNovelProgressionSystem(): void {
+async function syncFullNovelProgressionSystem(): Promise<void> {
+  if (!(await promptConfirm({ title: novelScaleBadgeLabel.value, message: ui.value.novelWarning })))
+    return
   const targetChaps = Math.max(200, linkedNovelChapters.value)
   const xianxiaCtx = isXianxiaLifespanContext(store.doc.value)
   const nextWb = xianxiaCtx
     ? createXianxia200LifespanWorkbench()
     : createMxWorkbenchPreset('short_drama_progression')
+  nextWb.domainTables = store.doc.value.workbench?.domainTables
   nextWb.roguelikeEnvelope.levelMax = targetChaps
   nextWb.roguelikeEnvelope.floors = 20
   nextWb.roguelikeEnvelope.levelAscensionInterval = Math.max(10, Math.round(targetChaps / 10))
@@ -837,17 +873,25 @@ onBeforeUnmount(() => {
   unregisterHistory?.()
   unregisterHistory = null
   store.stopTimer()
-  if (syncTimer) clearTimeout(syncTimer)
+  if (syncTimer) flushToNodeParams()
   if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer)
 })
 
 function flushToNodeParams(): void {
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = null
   const wb = store.doc.value.workbench ?? resolveInitialWorkbench()
+  const serialized = JSON.stringify(wb)
+  if (
+    lastPersistedWbJson === serialized &&
+    props.node.params.gameNumericalWorkbenchJson === serialized
+  )
+    return
+  lastPersistedWbJson = serialized
+  // The local diagram can originate from an upstream node. Keep this node's run settings intact.
   persistNodeParams({
     gameNumericalPreset: wb.activePresetId,
-    gameNumericalWorkbenchJson: JSON.stringify(wb),
-    gameEconomyMonteCarloRuns: store.forecastRuns.value,
-    gameEconomySeed: store.doc.value.settings.seed
+    gameNumericalWorkbenchJson: serialized
   })
 }
 
@@ -956,7 +1000,7 @@ function pushAndOpenDownstreamGameSystem(): void {
   flushToNodeParams()
   const hostId = props.hostId
   if (!hostId) return
-  let gsNode = connectedGameSystemNode.value ?? candidateDomainGddNode.value
+  let gsNode = connectedGameSystemNode.value
   if (!gsNode) {
     const newId = graphEditorHosts.addNode(hostId, {
       typeId: 'asset.gameSystem',
@@ -968,11 +1012,6 @@ function pushAndOpenDownstreamGameSystem(): void {
       linkFrom: [{ nodeId: props.node.id, portId: 'out-text', targetPort: 'in-numerical' }]
     })
     if (newId) gsNode = graphEditorHosts.getNode(hostId, newId)
-  } else {
-    const edges = graphEditorHosts.listEdges(hostId)
-    if (!edges.some((e) => e.source === props.node.id && e.target === gsNode!.id)) {
-      graphEditorHosts.connectNodes(hostId, props.node.id, gsNode.id, 'out-text', 'in-numerical')
-    }
   }
   if (!gsNode) return
   switchToDive('gameSystem.workbench', gsNode.id, gsNode.title?.trim() || ui.value.defaultGddTitle)
@@ -980,168 +1019,142 @@ function pushAndOpenDownstreamGameSystem(): void {
 </script>
 
 <template>
-  <div class="num-studio">
-    <!-- Top navigation bar -->
+  <div class="num-studio" @click="linksOpen = false" @keydown.esc="linksOpen = false">
     <header class="num-topbar">
-      <div class="num-topbar-left">
-        <div class="num-brand" :title="ui.studioBrandTip">{{ isDomainMode ? '📋' : '⚔️' }}</div>
-        <input
-          type="text"
-          class="num-title-input"
-          :value="props.node.title || ui.defaultNodeTitle"
-          @change="persistTitle(($event.target as HTMLInputElement).value)"
-        />
-
-        <!-- Mode toggle: Domain Spec Data Tables vs Combat Simulation -->
-        <div class="num-mode-switch">
-          <button
-            type="button"
-            class="num-mode-pill"
-            :class="{ 'is-active': isDomainMode }"
-            :title="ui.modeDomainTip"
-            @click="switchStudioMode('domain')"
-          >
-            {{ ui.modeDomainTables }}
-          </button>
-          <button
-            type="button"
-            class="num-mode-pill"
-            :class="{ 'is-active': !isDomainMode }"
-            :title="ui.modeCombatTip"
-            @click="switchStudioMode('combat')"
-          >
-            {{ ui.modeCombatSim }}
-          </button>
-        </div>
-
-        <!-- Warning pill if an unrelated novel/game Economy node was auto-wired earlier -->
-        <button
-          v-if="upstreamEconomyNode && isUnwantedEconomyEdge"
-          type="button"
-          class="num-econ-badge is-warning"
-          :title="ui.unwantedEconTip"
-          @click="disconnectEconomyEdge"
+      <button
+        type="button"
+        class="num-top-btn num-back"
+        :title="t('mx.top.done')"
+        :aria-label="t('mx.top.done')"
+        @click="emit('close')"
+      >
+        <svg
+          viewBox="0 0 20 20"
+          width="17"
+          height="17"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
         >
-          {{ ui.unwantedEconBadge(upstreamEconomyNode.title || ui.defaultEconTitle) }}
+          <path d="M9 4l-6 6 6 6M3 10h14" />
+        </svg>
+      </button>
+      <input
+        type="text"
+        class="num-title-input"
+        :value="props.node.title || ui.defaultNodeTitle"
+        :aria-label="ui.studioBrandTip"
+        @change="persistTitle(($event.target as HTMLInputElement).value)"
+      />
+      <div class="num-mode-switch">
+        <button
+          type="button"
+          class="num-mode-pill"
+          :class="{ 'is-active': !isDomainMode }"
+          :aria-pressed="!isDomainMode"
+          :title="ui.modeCombatTip"
+          @click="switchStudioMode('combat')"
+        >
+          {{ ui.modeCombatSim }}
         </button>
-
-        <span v-else-if="upstreamEconomyNode" class="num-econ-group">
-          <button
-            type="button"
-            class="num-econ-badge is-connected"
-            :title="ui.econConnectedTip"
-            @click="openUpstreamEconomyDive"
-          >
-            {{ ui.econConnectedBadge(upstreamEconomyNode.title || ui.defaultEconTitle) }}
-          </button>
-          <button
-            type="button"
-            class="num-econ-disconnect"
-            :title="ui.disconnectShortTip"
-            @click="disconnectEconomyEdge"
-          >
-            ×
-          </button>
-        </span>
-
-        <span v-else class="num-econ-badge" :class="{ 'is-clean': isDomainMode }">
-          {{ isDomainMode ? ui.domainStandaloneBadge : ui.combatStandaloneBadge }}
-        </span>
-
         <button
-          v-if="showNovelProgressionBadge"
           type="button"
-          class="num-econ-badge is-connected"
-          :title="novelScaleBadgeTip"
-          @click="syncFullNovelProgressionSystem"
+          class="num-mode-pill"
+          :class="{ 'is-active': isDomainMode }"
+          :aria-pressed="isDomainMode"
+          :title="ui.modeDomainTip"
+          @click="switchStudioMode('domain')"
         >
-          {{ novelScaleBadgeLabel }}
+          {{ ui.modeDomainTables }}
         </button>
       </div>
-
       <div class="num-topbar-right">
-        <span v-if="copyFeedback" class="num-toast">✅ {{ copyFeedback }}</span>
-
-        <template v-if="isDomainMode">
+        <div v-if="props.hostId" class="num-links" @click.stop>
           <button
             type="button"
             class="num-top-btn"
-            :title="ui.syncGddTip"
-            @click="syncTablesFromGdd"
+            :aria-expanded="linksOpen"
+            @click="linksOpen = !linksOpen"
           >
-            🔄 {{ ui.syncGddBtn }}
+            {{ ui.links }} ▾
           </button>
-          <button type="button" class="num-top-btn" @click="downloadActiveTableCsv">
-            📥 {{ ui.exportCsvBtn }}
-          </button>
-          <button type="button" class="num-top-btn" @click="copyFullDomainMarkdown">
-            📋 {{ ui.copyMdBtn }}
-          </button>
-        </template>
-
-        <template v-else-if="props.hostId">
-          <button
-            type="button"
-            class="num-top-btn"
-            :title="ui.outlineTip"
-            @click="pushAndOpenDownstreamOutline"
-          >
-            🗺️ {{ ui.outlineBtn }}
-          </button>
-          <button
-            type="button"
-            class="num-top-btn"
-            :title="ui.novelTip"
-            @click="pushAndOpenDownstreamNovel"
-          >
-            📚 {{ ui.novelBtn }}
-          </button>
-        </template>
-
-        <button
-          v-if="props.hostId"
-          type="button"
-          class="num-top-btn"
-          :title="ui.gddTip"
-          @click="pushAndOpenDownstreamGameSystem"
-        >
-          🕹️
-          {{
-            connectedGameSystemNode
-              ? ui.gddLinkedBtn(connectedGameSystemNode.title || ui.gddBtn)
-              : ui.gddBtn
-          }}
-        </button>
-
-        <button type="button" class="num-top-btn is-run" @click="runGraphNode">
-          ⚡ {{ t('mx.top.bakeToNode') }}
-        </button>
-
-        <button type="button" class="num-top-btn is-done" @click="emit('close')">
-          {{ t('mx.top.done') }}
-        </button>
+          <div v-if="linksOpen" class="num-links-menu" @click="linksOpen = false">
+            <button type="button" :title="ui.gddTip" @click="pushAndOpenDownstreamGameSystem">
+              {{
+                connectedGameSystemNode
+                  ? ui.gddLinkedBtn(connectedGameSystemNode.title || ui.defaultGddTitle)
+                  : ui.gddBtn
+              }}
+            </button>
+            <template v-if="upstreamEconomyNode">
+              <button type="button" @click="openUpstreamEconomyDive">
+                {{ ui.econConnectedBadge(upstreamEconomyNode.title || ui.defaultEconTitle) }}
+              </button>
+              <button type="button" @click="disconnectEconomyEdge">
+                {{ ui.disconnectShortTip }}
+              </button>
+            </template>
+            <template v-if="!isDomainMode">
+              <hr />
+              <button type="button" :title="ui.outlineTip" @click="pushAndOpenDownstreamOutline">
+                {{ ui.outlineBtn }}
+              </button>
+              <button type="button" :title="ui.novelTip" @click="pushAndOpenDownstreamNovel">
+                {{ ui.novelBtn }}
+              </button>
+              <button
+                v-if="showNovelProgressionBadge"
+                type="button"
+                :title="novelScaleBadgeTip"
+                @click="syncFullNovelProgressionSystem"
+              >
+                {{ novelScaleBadgeLabel }}
+              </button>
+            </template>
+          </div>
+        </div>
+        <GraphNodeRunControl :status="runStatus" :blocked="blocked" @toggle="runGraphNode" />
       </div>
     </header>
+    <span v-if="copyFeedback" role="status" class="num-toast">{{ copyFeedback }}</span>
 
-    <!-- Mode A: Domain Spec Data Tables Workbench -->
     <div v-if="isDomainMode && domainSuite" class="domain-workbench">
-      <!-- Banner & Stats -->
-      <section class="domain-hero">
-        <div class="domain-hero-main">
-          <div class="domain-hero-title">{{ domainSuite.title }}</div>
-          <div class="domain-hero-sub">{{ domainSuite.summary }}</div>
-        </div>
-        <div class="domain-hero-stats">
-          <span class="domain-stat-chip">📊 {{ ui.statTables(domainSuite.tables.length) }}</span>
-          <span class="domain-stat-chip">🔢 {{ ui.statRows(totalDomainRows) }}</span>
-          <span class="domain-stat-chip"
-            >📐 {{ ui.statFormulas(domainSuite.formulas.length) }}</span
-          >
-        </div>
-      </section>
-
-      <!-- Formulas & Red-Line Thresholds -->
-      <section class="domain-formulas-panel">
+      <div class="domain-actions">
+        <button
+          type="button"
+          class="num-top-btn"
+          :aria-pressed="!formulasOpen"
+          @click="formulasOpen = false"
+        >
+          {{ ui.statTables(domainSuite.tables.length) }} · {{ ui.statRows(totalDomainRows) }}
+        </button>
+        <button
+          type="button"
+          class="num-top-btn"
+          :aria-pressed="formulasOpen"
+          @click="formulasOpen = true"
+        >
+          {{ ui.statFormulas(domainSuite.formulas.length) }}
+        </button>
+        <span class="domain-summary" :title="domainSuite.summary">{{ domainSuite.summary }}</span>
+        <button
+          v-if="connectedGameSystemNode"
+          type="button"
+          class="num-top-btn"
+          :disabled="syncingTables"
+          :title="ui.syncGddTip"
+          @click="syncTablesFromGdd"
+        >
+          {{ ui.syncGddBtn }}
+        </button>
+        <button type="button" class="num-top-btn" @click="copyFullDomainMarkdown">
+          {{ ui.copyMdBtn }}
+        </button>
+      </div>
+      <section v-if="formulasOpen" class="domain-formulas-panel">
         <div class="domain-section-head">
           <span class="domain-section-title">{{ ui.formulasHeader }}</span>
           <button type="button" class="domain-mini-btn" @click="addDomainFormula">
@@ -1200,28 +1213,25 @@ function pushAndOpenDownstreamGameSystem(): void {
         </div>
       </section>
 
-      <!-- Table selector tabs -->
-      <section class="domain-tables-panel">
+      <section v-else class="domain-tables-panel">
         <div class="domain-tabs-bar">
-          <div class="domain-tabs-scroll">
-            <button
-              v-for="(tb, idx) in domainSuite.tables"
-              :key="tb.id"
-              type="button"
-              class="domain-tab-btn"
-              :class="{ 'is-active': activeDomainTable?.id === tb.id }"
-              @click="selectedTableId = tb.id"
-            >
-              <span class="domain-tab-idx">{{ idx + 1 }}</span>
-              <span class="domain-tab-label">{{ tb.title }}</span>
-              <span class="domain-tab-count">{{ tb.rows.length }}</span>
-            </button>
-            <button type="button" class="domain-tab-add" @click="addNewDomainTable">
-              {{ ui.addTableBtn }}
-            </button>
-          </div>
+          <select v-model="selectedTableId" class="num-top-btn" :aria-label="ui.modeDomainTables">
+            <option v-for="tb in domainSuite.tables" :key="tb.id" :value="tb.id">
+              {{ tb.title }} ({{ tb.rows.length }})
+            </option>
+          </select>
+          <button type="button" class="num-top-btn" @click="addNewDomainTable">
+            {{ ui.addTableBtn }}
+          </button>
+          <button
+            type="button"
+            class="num-top-btn"
+            :disabled="!activeDomainTable"
+            @click="downloadActiveTableCsv"
+          >
+            {{ ui.exportCsvBtn }}
+          </button>
         </div>
-
         <!-- Active table toolbar & editable grid -->
         <div v-if="activeDomainTable" class="domain-active-table">
           <div class="domain-table-toolbar">
@@ -1241,6 +1251,7 @@ function pushAndOpenDownstreamGameSystem(): void {
               <input
                 type="text"
                 class="domain-table-desc-input"
+                :placeholder="ui.newTableDesc"
                 :value="activeDomainTable.description"
                 @change="
                   updateTableMeta(
@@ -1265,7 +1276,7 @@ function pushAndOpenDownstreamGameSystem(): void {
           </div>
 
           <div class="domain-grid-wrap">
-            <table class="domain-grid">
+            <table ref="grid" class="domain-grid">
               <thead>
                 <tr>
                   <th class="col-idx">#</th>
@@ -1286,8 +1297,11 @@ function pushAndOpenDownstreamGameSystem(): void {
                     <input
                       type="text"
                       class="domain-cell-input"
+                      :aria-label="`${col.label} · ${rIdx + 1}`"
+                      :title="ui.pasteHint"
                       :class="{ 'is-mono': cIdx === 0 }"
                       :value="activeDomainTable.rows[rIdx]?.[col.key] ?? ''"
+                      @paste="pasteCells($event, rIdx, cIdx)"
                       @change="
                         updateCell(
                           activeDomainTable.id,
@@ -1323,7 +1337,7 @@ function pushAndOpenDownstreamGameSystem(): void {
 
     <!-- Mode B: Combat & Progression Simulation Workbench -->
     <div v-else class="num-main">
-      <MxNumericalWorkbenchPanel />
+      <MxNumericalWorkbenchPanel standalone />
     </div>
     <MxFloatingTip />
   </div>
@@ -1332,6 +1346,8 @@ function pushAndOpenDownstreamGameSystem(): void {
 <style scoped>
 .num-studio {
   --bg-elev: var(--bg-elevated);
+  position: relative;
+  container: numerical / inline-size;
   width: 100%;
   height: 100%;
   display: flex;
@@ -1343,7 +1359,8 @@ function pushAndOpenDownstreamGameSystem(): void {
 }
 
 .num-topbar {
-  min-height: 44px;
+  box-sizing: border-box;
+  min-height: 46px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1355,26 +1372,6 @@ function pushAndOpenDownstreamGameSystem(): void {
   flex-wrap: wrap;
 }
 
-.num-topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.num-brand {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-}
-
 .num-title-input {
   font-size: 13px;
   font-weight: 600;
@@ -1383,7 +1380,7 @@ function pushAndOpenDownstreamGameSystem(): void {
   border: 1px solid transparent;
   border-radius: 5px;
   padding: 3px 7px;
-  width: 190px;
+  width: clamp(90px, 19cqi, 280px);
 }
 
 .num-title-input:hover,
@@ -1417,77 +1414,50 @@ function pushAndOpenDownstreamGameSystem(): void {
 }
 
 .num-mode-pill.is-active {
-  background: rgba(16, 185, 129, 0.18);
-  color: color-mix(in srgb, #059669 78%, var(--text));
+  background: var(--bg-elev);
+  color: var(--accent);
 }
 
-.num-econ-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
+.num-links {
+  position: relative;
 }
-
-.num-econ-badge {
-  font-size: 11px;
-  padding: 3px 9px;
-  border-radius: 999px;
+.num-links-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  padding: 5px;
+  width: min(230px, 90cqi);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--border);
-  color: var(--text-muted);
-  background: var(--bg);
-  white-space: nowrap;
+  border-radius: 7px;
+  background: var(--bg-elev);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.16);
+  z-index: 50;
 }
-
-.num-econ-badge.is-clean {
-  color: color-mix(in srgb, #059669 78%, var(--text));
-  border-color: rgba(16, 185, 129, 0.35);
-  background: rgba(16, 185, 129, 0.08);
-}
-
-.num-econ-badge.is-connected {
-  cursor: pointer;
-  color: color-mix(in srgb, #059669 78%, var(--text));
-  border-color: rgba(16, 185, 129, 0.4);
-  background: rgba(16, 185, 129, 0.1);
-}
-
-.num-econ-badge.is-connected:hover {
-  background: rgba(16, 185, 129, 0.18);
-}
-
-.num-econ-badge.is-warning {
-  cursor: pointer;
-  color: color-mix(in srgb, #d97706 78%, var(--text));
-  border-color: rgba(245, 158, 11, 0.55);
-  background: rgba(245, 158, 11, 0.14);
-  font-weight: 600;
-}
-
-.num-econ-badge.is-warning:hover {
-  background: rgba(245, 158, 11, 0.24);
-}
-
-.num-econ-disconnect {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-muted);
-  cursor: pointer;
+.num-links-menu button {
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
   font-size: 12px;
-  line-height: 1;
+  padding: 6px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
 }
-
-.num-econ-disconnect:hover {
-  color: #f87171;
-  border-color: rgba(248, 113, 113, 0.5);
+.num-links-menu button:hover {
+  background: var(--bg-hover);
 }
-
+.num-links-menu hr {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--border);
+}
 .num-topbar-right {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1495,11 +1465,17 @@ function pushAndOpenDownstreamGameSystem(): void {
 }
 
 .num-toast {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  pointer-events: none;
   font-size: 11px;
   color: color-mix(in srgb, #059669 78%, var(--text));
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(16, 185, 129, 0.12);
+  background: var(--bg-elevated);
   border: 1px solid rgba(16, 185, 129, 0.35);
   white-space: nowrap;
 }
@@ -1520,26 +1496,44 @@ function pushAndOpenDownstreamGameSystem(): void {
   white-space: nowrap;
 }
 
+.num-top-btn.num-back {
+  padding: 0;
+  width: 28px;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+}
+.num-topbar-right :deep(.node-run-btn:not(.compact)) {
+  width: auto;
+  padding: 0 10px;
+  height: 28px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
 .num-top-btn:hover {
   background: var(--bg-hover, rgba(255, 255, 255, 0.06));
 }
 
-.num-top-btn.is-run {
-  background: rgba(168, 85, 247, 0.15);
-  border-color: rgba(168, 85, 247, 0.45);
-  color: color-mix(in srgb, #9333ea 78%, var(--text));
+.num-top-btn[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
 }
-
-.num-top-btn.is-run:hover {
-  background: rgba(168, 85, 247, 0.25);
+@container numerical (max-width:650px) {
+  .num-topbar {
+    gap: 6px;
+  }
+  .num-mode-switch {
+    margin-left: auto;
+  }
+  .num-links-menu {
+    left: 0;
+    right: auto;
+  }
+  .num-topbar-right {
+    margin-left: 0;
+  }
 }
-
-.num-top-btn.is-done {
-  background: var(--accent, #2563eb);
-  border-color: transparent;
-  color: #fff;
-}
-
 .num-main {
   flex: 1;
   min-height: 0;
@@ -1559,49 +1553,27 @@ function pushAndOpenDownstreamGameSystem(): void {
   overflow-y: auto;
 }
 
-.domain-hero {
+.domain-actions,
+.domain-tabs-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
-  border-radius: 10px;
-  border: 1px solid rgba(16, 185, 129, 0.28);
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(59, 130, 246, 0.06));
   flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
-
-.domain-hero-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text);
+.domain-tabs-bar select {
+  max-width: min(400px, 90%);
 }
-
-.domain-hero-sub {
-  font-size: 12px;
+.domain-summary {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
   color: var(--text-muted);
-  margin-top: 3px;
+  font-size: 12px;
 }
-
-.domain-hero-stats {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.domain-stat-chip {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  color: var(--text);
-}
-
 .domain-formulas-panel {
-  border-radius: 10px;
+  border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--bg-elev);
   padding: 10px 12px;
@@ -1713,7 +1685,7 @@ function pushAndOpenDownstreamGameSystem(): void {
   min-height: 320px;
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
+  border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--bg-elev);
   overflow: hidden;
@@ -1723,73 +1695,6 @@ function pushAndOpenDownstreamGameSystem(): void {
   border-bottom: 1px solid var(--border);
   background: var(--bg);
   padding: 6px 10px;
-}
-
-.domain-tabs-scroll {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-}
-
-.domain-tab-btn {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.domain-tab-btn.is-active {
-  background: rgba(37, 99, 235, 0.16);
-  border-color: rgba(59, 130, 246, 0.55);
-  color: color-mix(in srgb, #2563eb 78%, var(--text));
-  font-weight: 600;
-}
-
-.domain-tab-idx {
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  font-size: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.domain-tab-count {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-}
-
-.domain-tab-add {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px dashed var(--border);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 11px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.domain-tab-add:hover {
-  color: var(--text);
-  border-color: rgba(16, 185, 129, 0.5);
 }
 
 .domain-active-table {
@@ -1850,7 +1755,7 @@ function pushAndOpenDownstreamGameSystem(): void {
 }
 
 .domain-search-input {
-  width: 260px;
+  width: min(180px, 40cqi);
   height: 28px;
   border-radius: 6px;
   border: 1px solid var(--border);

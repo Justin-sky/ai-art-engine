@@ -7,7 +7,7 @@
  *  - Connections 折叠区：直接查看/修改该节点的所有入边与出边公式，或一键新增连向目标节点的资源边/状态边
  *  - 选中连线时：编辑公式、快速筹码、实线/虚线切换、反转方向、弧度滑杆、颜色
  */
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   hasMxNodeSimpleMacros,
@@ -21,6 +21,7 @@ import {
   type MxTrigger
 } from '@shared/gameAssets'
 import { useMxStudioStore } from './mxStudioStore'
+import { commitSimulationSetting } from './mechanicsSimulation'
 import MxFormulaEditor from './MxFormulaEditor.vue'
 
 const { t, locale } = useI18n()
@@ -35,122 +36,122 @@ const isEn = computed(() =>
 const simpleRuleUi = computed(() =>
   isEn.value
     ? {
-        sectionTitle: '🧩 Simple Rule Config',
+        sectionTitle: 'Rules',
         poolRole: 'State Role',
-        rolePool: '🔵 Value Pool',
-        roleRegister: '📐 Formula State',
-        autoInflow: '📥 Auto Inflow / Step',
+        rolePool: 'Value Pool',
+        roleRegister: 'Formula State',
+        autoInflow: 'Auto Inflow / Step',
         autoInflowPh: 'e.g. 5, 2|3, D6',
-        autoOutflow: '📤 Auto Decay / Step',
+        autoOutflow: 'Auto Decay / Step',
         autoOutflowPh: 'e.g. 2, 10%',
-        endWhen: '🏁 Win/Loss Condition',
+        endWhen: 'Win/Loss Condition',
         endWhenPh: 'e.g. <=0 (Death/Bankrupt), >=100 (Clear)',
         clearBtn: 'Clear',
         actionRole: 'Action Role',
-        roleConverter: '🔄 Recipe (In➔Out)',
-        roleSource: '🌱 Pure Output',
-        roleDrain: '🔥 Pure Sink',
+        roleConverter: 'Recipe (In➔Out)',
+        roleSource: 'Pure Output',
+        roleDrain: 'Pure Sink',
         actionTrigger: 'Execution Mode',
-        trigAuto: '⚡ Auto / Step',
-        trigClick: '👆 Player Click / AI',
-        trigPassive: '· Wait for Signal',
-        cooldownSteps: '⏱ Cooldown / Craft Delay (steps)',
+        trigAuto: 'Auto / Step',
+        trigClick: 'Player Click / AI',
+        trigPassive: 'Wait for Signal',
+        cooldownSteps: 'Cooldown / Craft Delay (steps)',
         cooldownHint: '0 = instant output; >0 = expands to a Delay node in Pro Blueprint',
         gateRule: 'Branching Mode',
-        gateRandom: '🎲 Weighted / Random %',
-        gateDet: '⚖ Sequential / Condition',
-        pityCheck: '🎯 Enable Soft/Hard Pity Counter (auto-boosts 1st branch rate)',
+        gateRandom: 'Weighted / Random %',
+        gateDet: 'Sequential / Condition',
+        pityCheck: 'Enable Soft/Hard Pity Counter (auto-boosts 1st branch rate)',
         pityPresets: '1-Click Pity Presets',
-        pityPresetGacha: '🎰 Gacha (2% / 50 / 80)',
-        pityPresetCrit: '⚔ PRD Crit (20% / 2 / 5)',
-        pityPresetLoot: '📦 Loot Quota (10% / 8 / 10)',
+        pityPresetGacha: 'Gacha (2% / 50 / 80)',
+        pityPresetCrit: 'PRD Crit (20% / 2 / 5)',
+        pityPresetLoot: 'Loot Quota (10% / 8 / 10)',
         pityBase: 'Base Rate %',
         pitySoft: 'Soft Pity Step',
         pityHard: 'Hard Pity Step',
-        expandNodeBtn: '📐 Expand Inline Macros to Pro Blueprint Nodes',
-        proFuncHeader: '⚙ Advanced Pro Parameters',
-        edgeSectionTitle: '🧩 Simple Connection Rule',
+        expandNodeBtn: 'Expand rules into nodes',
+        proFuncHeader: 'Advanced settings',
+        edgeSectionTitle: 'Connection rules',
         edgeKindLabel: 'Connection Purpose',
         edgeResKind: '──► Resource Flow (Move Value)',
         edgeStateKind: '╌╌► Condition / Buff / Trigger',
         resFlowMode: 'Transfer Rule',
-        resModeFixed: '🔢 Fixed Amount',
-        resModeChance: '🎲 Chance / %',
-        resModeDice: '🎯 Random Dice',
-        resModeAll: '📦 Move All',
+        resModeFixed: 'Fixed Amount',
+        resModeChance: 'Chance / %',
+        resModeDice: 'Random Dice',
+        resModeAll: 'Move All',
         resValueLabel: 'Amount / Rate Formula',
-        resIntervalLabel: '⏱ Execute Every N Steps (Interval)',
+        resIntervalLabel: 'Execute Every N Steps (Interval)',
         resEvery1: 'Every Step',
         resEveryN: (n: number) => `Every ${n} Steps`,
         stateIntentLabel: 'What does this dashed line do?',
-        stateIntentCond: '🔒 Condition Gate',
-        stateIntentTrig: '⚡ Chain Trigger',
-        stateIntentBuff: '📈 Value Buff / Debuff',
-        stateIntentSync: '🎯 Sync Value (=)',
+        stateIntentCond: 'Condition Gate',
+        stateIntentTrig: 'Chain Trigger',
+        stateIntentBuff: 'Value Buff / Debuff',
+        stateIntentSync: 'Sync Value (=)',
         stateCondDesc: 'Target works ONLY when Source meets condition:',
         stateTrigDesc: 'When Source executes, automatically fire Target:',
-        stateTrigSuccess: '⚡ Fire on Success (*)',
-        stateTrigFail: '💥 Fire on Fail / Blocked (!)',
+        stateTrigSuccess: 'Fire on Success (*)',
+        stateTrigFail: 'Fire on Fail / Blocked (!)',
         stateBuffDesc: 'For each +1 in Source, modify Target value/rate by:',
         stateSyncDesc: 'Directly set Target value or branch rate equal to Source (=).'
       }
     : {
-        sectionTitle: '🧩 极简规则卡片 (内置宏)', // cjk-ok
-        poolRole: '状态形态', // cjk-ok
-        rolePool: '🔵 数值存储池', // cjk-ok
-        roleRegister: '📐 公式实时计算', // cjk-ok
-        autoInflow: '📥 每步自动增加 (内置产出源)', // cjk-ok
+        sectionTitle: '节点规则', // cjk-ok
+        poolRole: '类型', // cjk-ok
+        rolePool: '资源池', // cjk-ok
+        roleRegister: '公式计算', // cjk-ok
+        autoInflow: '每步产出', // cjk-ok
         autoInflowPh: '如 5, 2|3, D6（留空为无）', // cjk-ok
-        autoOutflow: '📤 每步自然消耗/衰减 (内置黑洞)', // cjk-ok
+        autoOutflow: '每步消耗', // cjk-ok
         autoOutflowPh: '如 2, 10%（留空为无）', // cjk-ok
-        endWhen: '🏁 胜负/终局条件 (内置终局判定)', // cjk-ok
+        endWhen: '结束条件', // cjk-ok
         endWhenPh: '如 <=0 (阵亡/破产), >=100 (通关)', // cjk-ok
         clearBtn: '清空', // cjk-ok
-        actionRole: '动作功能定位', // cjk-ok
-        roleConverter: '🔄 配方合成 (消耗➔产出)', // cjk-ok
-        roleSource: '🌱 直接产出 (无消耗)', // cjk-ok
-        roleDrain: '🔥 纯消耗销毁', // cjk-ok
-        actionTrigger: '动作触发方式', // cjk-ok
-        trigAuto: '⚡ 每步自动执行', // cjk-ok
-        trigClick: '👆 玩家点击 / AI触发', // cjk-ok
-        trigPassive: '· 被动等待信号', // cjk-ok
-        cooldownSteps: '⏱ 动作耗时 / 冷却步数', // cjk-ok
+        actionRole: '动作类型', // cjk-ok
+        roleConverter: '转化', // cjk-ok
+        roleSource: '产出', // cjk-ok
+        roleDrain: '消耗', // cjk-ok
+        actionTrigger: '触发方式', // cjk-ok
+        trigAuto: '每步执行', // cjk-ok
+        trigClick: '交互触发', // cjk-ok
+        trigPassive: '等待信号', // cjk-ok
+        cooldownSteps: '动作耗时 / 冷却步数', // cjk-ok
         cooldownHint: '0 = 当步立即产出；>0 = 专业蓝图中自动展开为 Delay 延迟节点', // cjk-ok
         gateRule: '分流判定模式', // cjk-ok
-        gateRandom: '🎲 概率 / 权重随机', // cjk-ok
-        gateDet: '⚖ 顺序 / 条件分流', // cjk-ok
-        pityCheck: '🎯 启用抽卡/掉落软硬保底递增（自动为首条出边叠加保底概率）', // cjk-ok
-        pityPresets: '一键套用高频保底模型', // cjk-ok
-        pityPresetGacha: '🎰 抽卡大小保底 (2%/50/80)', // cjk-ok
-        pityPresetCrit: '⚔ 暴击伪随机 PRD (20%/2/5)', // cjk-ok
-        pityPresetLoot: '📦 刷宝必掉配额 (10%/8/10)', // cjk-ok
+        gateRandom: '概率 / 权重随机', // cjk-ok
+        gateDet: '顺序 / 条件分流', // cjk-ok
+        pityCheck: '启用抽卡/掉落软硬保底递增（自动为首条出边叠加保底概率）', // cjk-ok
+        pityPresets: '保底预设', // cjk-ok
+        pityPresetGacha: '抽卡大小保底 (2%/50/80)', // cjk-ok
+        pityPresetCrit: '暴击伪随机 PRD (20%/2/5)', // cjk-ok
+        pityPresetLoot: '刷宝必掉配额 (10%/8/10)', // cjk-ok
         pityBase: '基础概率%', // cjk-ok
         pitySoft: '软保底起始', // cjk-ok
         pityHard: '硬保底必中', // cjk-ok
-        expandNodeBtn: '📐 将此节点内联规则展开为专业蓝图节点', // cjk-ok
-        proFuncHeader: '⚙ 底层高级参数 (Machinations Pro)', // cjk-ok
-        edgeSectionTitle: '🧩 极简连线规则卡片', // cjk-ok
-        edgeKindLabel: '连线作用类型', // cjk-ok
-        edgeResKind: '──► 实线 · 搬运数值/资源', // cjk-ok
-        edgeStateKind: '╌╌► 虚线 · 条件/加成/触发', // cjk-ok
-        resFlowMode: '搬运数量规则', // cjk-ok
-        resModeFixed: '🔢 固定数量', // cjk-ok
-        resModeChance: '🎲 概率或比例%', // cjk-ok
-        resModeDice: '🎯 随机骰子', // cjk-ok
-        resModeAll: '📦 全部搬空', // cjk-ok
-        resValueLabel: '每次搬运数值 / 表达式', // cjk-ok
-        resIntervalLabel: '⏱ 每几步执行一次 (间隔步数)', // cjk-ok
+        expandNodeBtn: '展开为独立节点', // cjk-ok
+        proFuncHeader: '高级参数', // cjk-ok
+        edgeSectionTitle: '连线规则', // cjk-ok
+        edgeKindLabel: '连线类型', // cjk-ok
+        edgeResKind: '──► 转移资源', // cjk-ok
+        edgeStateKind: '╌╌► 修改状态', // cjk-ok
+        resFlowMode: '转移规则', // cjk-ok
+        resModeFixed: '固定数量', // cjk-ok
+        resModeChance: '概率 / 比例', // cjk-ok
+        resModeDice: '掷骰', // cjk-ok
+        resModeAll: '全部转移', // cjk-ok
+        resValueLabel: '每次转移量或公式', // cjk-ok
+        resIntervalLabel: '执行间隔（步）', // cjk-ok
         resEvery1: '每步执行', // cjk-ok
         resEveryN: (n: number) => `每 ${n} 步`, // cjk-ok
-        stateIntentLabel: '这条虚线的作用是什么？（一键选择）', // cjk-ok
-        stateIntentCond: '🔒 条件开关', // cjk-ok
-        stateIntentTrig: '⚡ 联动触发', // cjk-ok
-        stateIntentBuff: '📈 数值加成/削弱', // cjk-ok
-        stateIntentSync: '🎯 强制同步 (=)', // cjk-ok
+        stateIntentLabel: '状态效果', // cjk-ok
+        stateIntentCond: '条件开关', // cjk-ok
+        stateIntentTrig: '联动触发', // cjk-ok
+        stateIntentBuff: '数值加成/削弱', // cjk-ok
+        stateIntentSync: '强制同步 (=)', // cjk-ok
         stateCondDesc: '当来源满足以下条件时，才允许目标工作或判定：', // cjk-ok
-        stateTrigDesc: '当来源动作执行时，顺便自动触发目标：', // cjk-ok
-        stateTrigSuccess: '⚡ 成功时触发 (*)', // cjk-ok
-        stateTrigFail: '💥 失败/不足时触发 (!)', // cjk-ok
+        stateTrigDesc: '来源动作执行后触发目标', // cjk-ok
+        stateTrigSuccess: '成功时触发 (*)', // cjk-ok
+        stateTrigFail: '失败/不足时触发 (!)', // cjk-ok
         stateBuffDesc: '来源每拥有 1 点数值，对目标数值或流量产生增减：', // cjk-ok
         stateSyncDesc: '将目标的数值或分支概率直接强制设为来源当前值 (=)。' // cjk-ok
       }
@@ -174,9 +175,9 @@ const showSimpleRuleCard = computed(() => {
 const simpleCardOpen = ref(true)
 const simpleEdgeCardOpen = ref(true)
 const funcOpen = ref(true)
-const condRefsOpen = ref(true)
-const connOpen = ref(true)
-const styleOpen = ref(true)
+const condRefsOpen = ref(false)
+const connOpen = ref(false)
+const styleOpen = ref(false)
 const quickTargetNodeId = ref('')
 const quickTargetEdgeKind = ref<MxEdgeKind>('resource')
 
@@ -184,6 +185,17 @@ const selectedNode = computed(() => {
   if (s.selection.nodes.length !== 1) return null
   return s.doc.value.nodes.find((n) => n.id === s.selection.nodes[0]) ?? null
 })
+
+// Keep one editing surface open by default. The advanced controls duplicate the basic ones.
+watch(
+  () =>
+    showSimpleRuleCard.value ||
+    (s.complexityMode.value === 'simple' && s.selection.edges.length === 1),
+  (hasBasicRules) => {
+    funcOpen.value = !hasBasicRules
+  },
+  { immediate: true }
+)
 
 const selectedNodeConsumerItems = computed(() => {
   void s.topologyRevision.value
@@ -2947,9 +2959,7 @@ onBeforeUnmount(() => {
                   min="1"
                   max="500"
                   :value="s.doc.value.settings.steps"
-                  @change="
-                    s.setSteps(Math.max(1, Number(($event.target as HTMLInputElement).value) || 20))
-                  "
+                  @change="commitSimulationSetting(s, 'steps', $event.target as HTMLInputElement)"
                   @keydown.enter="($event.target as HTMLInputElement).blur()"
                 />
               </div>
@@ -2959,11 +2969,8 @@ onBeforeUnmount(() => {
                   class="mx-input"
                   type="number"
                   :value="s.doc.value.settings.seed"
-                  @input="
-                    s.mutate((d) => {
-                      d.settings.seed = Number(($event.target as HTMLInputElement).value) || 42
-                    }, 'seed')
-                  "
+                  @change="commitSimulationSetting(s, 'seed', $event.target as HTMLInputElement)"
+                  @keydown.enter="($event.target as HTMLInputElement).blur()"
                 />
               </div>
             </div>
@@ -2991,7 +2998,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <label class="mx-field-label">🤖 {{ t('mx.inspector.botGlobalMode') }}</label>
+            <label class="mx-field-label">{{ t('mx.inspector.botGlobalMode') }}</label>
             <div class="mx-seg-row">
               <button
                 v-for="bm in ['off', 'greedy', 'smart'] as const"

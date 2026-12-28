@@ -9,7 +9,7 @@ export class AsyncSemaphore {
   constructor(
     private readonly limit: number,
     /** 排队上限：超出时 acquire 直接拒绝，避免请求无限堆积 */
-    private readonly maxQueue: number
+    private readonly maxQueue: number = Number.MAX_SAFE_INTEGER
   ) {
     if (!Number.isFinite(limit) || limit < 1) this.limit = 1
     if (!Number.isFinite(maxQueue) || maxQueue < 0) this.maxQueue = 0
@@ -29,20 +29,32 @@ export class AsyncSemaphore {
    * 获取许可。返回 false 表示排队员额已满（调用方应直接返回限流错误）；
    * 返回 true 表示已获得许可，用完务必调用 release()。
    */
-  async acquire(): Promise<boolean> {
+  async acquire(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false
     if (this.running < this.limit) {
       this.running += 1
       return true
     }
     if (this.queue.length >= this.maxQueue) return false
     return new Promise<boolean>((resolve) => {
-      this.queue.push({
+      const onAbort = () => {
+        const index = this.queue.indexOf(waiter)
+        if (index !== -1) this.queue.splice(index, 1)
+        resolve(false)
+      }
+      const waiter = {
         resolve: () => {
+          signal?.removeEventListener('abort', onAbort)
           this.running += 1
           resolve(true)
         },
-        reject: () => resolve(false)
-      })
+        reject: () => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve(false)
+        }
+      }
+      this.queue.push(waiter)
+      signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
 

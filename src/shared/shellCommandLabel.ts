@@ -35,7 +35,15 @@ function commandTarget(part: string): string {
 
 /** Unredacted source fragments for status matching only. Bail out on ambiguous
  * multiline syntax instead of interpreting arbitrary data as runnable statements. */
-export function* shellStatements(raw: string, splitPipelines = false): Generator<string> {
+export function shellStatements(raw: string, splitPipelines = false): Generator<string> {
+  return scanStatements(raw, splitPipelines, false)
+}
+
+function* scanStatements(
+  raw: string,
+  splitPipelines: boolean,
+  display: boolean
+): Generator<string> {
   for (const line of raw.split(/[\r\n\u2028\u2029]/)) {
     let quote = ''
     let start = 0
@@ -47,7 +55,20 @@ export function* shellStatements(raw: string, splitPipelines = false): Generator
         continue
       }
       if (quote) {
-        if (!ch) return
+        if (!ch) {
+          // Only a known interpreter and switch are safe to show for a multiline body.
+          // Never feed this synthetic label to the live statement matcher.
+          if (display) {
+            const prefix = line
+              .slice(start)
+              .trim()
+              .match(
+                /^((?:python[0-9.]*|py|node|pwsh|powershell|bash|sh|ruby|perl)(?:\.exe)?\s+-(?:[il]*c|e|p|command))\s*["']/i
+              )
+            yield prefix ? prefix[1] + ' …' : ''
+          }
+          return
+        }
         if (ch === quote) quote = ''
         continue
       }
@@ -55,7 +76,10 @@ export function* shellStatements(raw: string, splitPipelines = false): Generator
         quote = ch
         continue
       }
-      if (ch === '<' && (line[i + 1] === '<' || line[i + 1] === '#')) return
+      if (ch === '<' && (line[i + 1] === '<' || line[i + 1] === '#')) {
+        if (display) yield ''
+        return
+      }
       const comment = ch === '#' && (i === start || /\s/.test(line[i - 1]))
       const chain = (ch === '&' || ch === '|') && line[i + 1] === ch
       if (ch && !comment && !chain && ch !== ';' && !(splitPipelines && ch === '|')) continue
@@ -71,9 +95,16 @@ export function* shellStatements(raw: string, splitPipelines = false): Generator
 /** Pick a single command from unexpanded shell source for display only.
  * The tool's original command remains available for execution and approval. */
 export function shellCommandLabel(raw: string): string {
-  for (const source of shellStatements(raw.slice(0, 16_384))) {
+  let directory = ''
+  for (const source of scanStatements(raw.slice(0, 16_384), false, true)) {
     const part = sanitizeToolLabelLine(source)
-    if (part && !setup.some((pattern) => pattern.test(part))) return commandTarget(part)
+    if (setup.some((pattern) => pattern.test(part))) continue
+    // A leading directory change alone doesn't identify the work in a compound command.
+    if (/^(?:cd|chdir|Set-Location|Push-Location|pushd)(?:\s|$)/i.test(part)) {
+      directory = commandTarget(part)
+      continue
+    }
+    return commandTarget(part)
   }
-  return ''
+  return directory
 }

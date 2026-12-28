@@ -11,12 +11,31 @@ type Tool = {
   args?: string
   activeCommand?: string
   detail?: string
+  output?: string
   steps?: string[]
   state?: 'start' | 'done' | 'error'
   shellTermination?: ShellTermination
   id?: string
 }
 type FileAction = 'read' | 'edit' | 'write' | 'search'
+
+/** Only summarize a failed executor result. Never copy arbitrary stderr or script text into a title. */
+export function shellFailureLabel(tool: Tool, en: boolean): string | undefined {
+  if (tool.state !== 'error' || tool.shellTermination || !tool.output) return
+  const status = /^\[(?:退出码|exit code)\s*[:：]\s*(-?\d{1,10})\](?:\r?\n|$)/i // cjk-ok: piWorkspaceTools 的历史退出码标记
+  const code = status.exec(tool.output)?.[1]
+  if (!code || code === '0') return
+  const words = (en ? enUS : zhCN).studio.chat.runAction
+  const output = tool.output.slice(-12_000)
+  let reason: string = words.failed
+  if (/^(?:SyntaxError|IndentationError|TabError|ParserError)\s*:/m.test(output))
+    reason = words.syntaxError
+  else if (/^ModuleNotFoundError\s*:/m.test(output)) reason = words.missingModule
+  else if (/^(?:FileNotFoundError|DirectoryNotFoundException)\s*:/m.test(output))
+    reason = words.missingPath
+  else if (/^PermissionError\s*:/m.test(output)) reason = words.permissionDenied
+  return reason + ' · ' + words.exitCode + ' ' + code
+}
 
 function fileAction(name: string, command: unknown): FileAction | undefined {
   if (name === 'str_replace_editor') {
@@ -39,7 +58,7 @@ function fileAction(name: string, command: unknown): FileAction | undefined {
   return undefined
 }
 
-// Use only input targets. The detail and steps may already contain results or errors.
+// Use only input targets and fixed status labels. Never display arbitrary detail or steps.
 export function describeToolAction(
   tool: Tool,
   en: boolean,
@@ -94,8 +113,11 @@ export function describeStageAction(
   )
   const kind = fileAction(name, args.command)
   const action = (verb: string, target = '', short = target) => {
-    if (tool.state === 'error')
+    if (tool.state === 'error') {
       verb = tool.shellTermination ? words[tool.shellTermination] : words.failed
+      const failure = name === 'bash' && shellFailureLabel(tool, en)
+      if (failure) verb = failure + (target ? ' ·' : '')
+    }
     const label = [verb, short].filter(Boolean).join(' ')
     const title = [verb, target].filter(Boolean).join(' ')
     return {

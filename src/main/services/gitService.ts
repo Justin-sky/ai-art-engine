@@ -121,7 +121,7 @@ async function runGit(
   }
 }
 
-async function gitWorkspaceRoot(workspace?: string): Promise<string | undefined> {
+export async function gitWorkspaceRoot(workspace?: string): Promise<string | undefined> {
   try {
     const selected =
       workspace === undefined && projectService.isOpen() ? projectService.getRoot() : workspace
@@ -172,8 +172,7 @@ async function gitFileTarget(root: string, path: string) {
 }
 
 // Read small files once, with a hard cap, and verify the opened file still matches.
-async function workingFile(root: string, path: string, limit: number) {
-  const target = await gitFileTarget(root, path)
+async function workingFile(target: Awaited<ReturnType<typeof gitFileTarget>>, limit: number) {
   if (!target || target === 'missing') return
   const { abs, info } = target
   try {
@@ -181,7 +180,13 @@ async function workingFile(root: string, path: string, limit: number) {
     const file = await open(abs, 'r')
     try {
       const opened = await file.stat()
-      if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) return
+      if (
+        !opened.isFile() ||
+        opened.dev !== info.dev ||
+        opened.ino !== info.ino ||
+        opened.nlink !== 1
+      )
+        return
       const buffer = Buffer.alloc(info.size)
       let offset = 0
       while (offset < buffer.length) {
@@ -196,6 +201,17 @@ async function workingFile(root: string, path: string, limit: number) {
   } catch {
     return undefined
   }
+}
+
+/** Transient workflow comparisons must not read links or retain file contents. */
+export async function readGitWorkingFile(root: string, path: string, metadataOnly = false) {
+  if (!safeGitPath(path)) return
+  const target = await gitFileTarget(root, path)
+  if (target === 'missing') return target
+  if (!target || target.info.nlink !== 1) return
+  if (metadataOnly) return 'present' as const
+  const file = await workingFile(target, UNTRACKED_MAX_BYTES)
+  return file ? (file.bytes ?? ('large' as const)) : undefined
 }
 
 /** 未跟踪文件没有 numstat：按行数补一个「全部新增」的统计 */
@@ -274,7 +290,7 @@ export async function readGitStatus(workspace?: string): Promise<GitStatusResult
       : added
         ? UNTRACKED_MAX_BYTES
         : FINGERPRINT_INLINE_MAX_BYTES
-    const file = await workingFile(root, entry.path, limit)
+    const file = await workingFile(await gitFileTarget(root, entry.path), limit)
     if (!file) return
     fingerprints.set(entry.path, file.hash ?? createHash('sha1').update(file.bytes).digest('hex'))
     if (added) stats.set(entry.path, untrackedStat(file.bytes))
@@ -303,7 +319,10 @@ export async function readGitStatus(workspace?: string): Promise<GitStatusResult
  * 未跟踪文件 git 无法输出 diff，改由主进程读全文合成「新文件全新增」，
  * 这样对话卡里点开任何文件都能看到内容。
  */
-export async function readGitFileDiff(input: GitFileDiffInput): Promise<GitFileDiffResult> {
+export async function readGitFileDiff(
+  input: GitFileDiffInput,
+  context: 0 | 3 = 3
+): Promise<GitFileDiffResult> {
   const path = String(input?.path ?? '').replace(/\\/g, '/')
   const empty: GitFileDiffResult = { path, diff: '', truncated: false, binary: false }
   if (!safeGitPath(path)) return empty
@@ -318,7 +337,7 @@ export async function readGitFileDiff(input: GitFileDiffInput): Promise<GitFileD
       '--no-color',
       '--no-ext-diff',
       '--no-textconv',
-      '-U3',
+      '-U' + context,
       'HEAD',
       '--',
       path
@@ -336,7 +355,7 @@ export async function readGitFileDiff(input: GitFileDiffInput): Promise<GitFileD
     if (!status.ok) return empty
     const [entry] = parseGitStatusPorcelain(status.stdout)
     if (entry?.status !== 'untracked' && entry?.status !== 'added') return empty
-    const file = await workingFile(root, path, UNTRACKED_MAX_BYTES)
+    const file = await workingFile(await gitFileTarget(root, path), UNTRACKED_MAX_BYTES)
     if (!file) return empty
     if (!file.bytes || file.bytes.includes(0)) return { ...empty, binary: true }
     diff = buildUntrackedDiff(path, file.bytes.toString('utf8'))

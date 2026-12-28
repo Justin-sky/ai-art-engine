@@ -36,6 +36,58 @@ describe('shellStatements', () => {
 })
 
 describe('describeToolAction', () => {
+  it.each([
+    ['cd "D:\\demo dir"; npm test', 'npm test'],
+    ["cd 'demo;dir' && npm run build", 'npm run build'],
+    ['Set-Location -LiteralPath "D:\\demo"; Get-ChildItem', 'Get-ChildItem'],
+    ['cd ./demo\npython -c "\nprint(123)\n"', 'python -c …'],
+    ['cd ./demo; node -e "console.log(123)"', 'node -e …'],
+    ['cd ./demo', 'cd ./demo'],
+    ['cd ./demo; # no other work', 'cd ./demo'],
+    ['cd ./demo; cat <<EOF\nprivate\nEOF', '']
+  ])('labels the command after directory setup in %s', (command, expected) => {
+    expect(shellCommandLabel(command)).toBe(expected)
+  })
+
+  it('keeps the live shell matcher on real statements only', () => {
+    const command = 'cd ./demo; python -c "\nprivate\n"'
+    expect([...shellStatements(command, true)]).toEqual(['cd ./demo'])
+    expect(shellCommandLabel(command)).toBe('python -c …')
+  })
+
+  it('distinguishes two different calls that start in the same directory', () => {
+    const failed = {
+      ...tool('bash', { command: 'cd "demo"; python -c "\nprivate\n"' }),
+      state: 'error' as const,
+      output: '[退出码: 1]\n  File "<string>", line 2\nSyntaxError: private text'
+    }
+    const succeeded = {
+      ...tool('bash', { command: 'cd "demo"; python test.py' }),
+      state: 'done' as const
+    }
+    const action = describeStageAction(failed, false)
+    expect(action.label).toBe('语法错误 · 退出码 1 · python -c …')
+    expect(action.title).toBe(action.label)
+    expect(describeStageAction(succeeded, false).label).toBe('已执行 python test.py')
+    expect(describeToolAction(failed, true).label).toBe('Syntax error · Exit code 1 · python -c …')
+    expect(describeToolAction({ ...failed, shellTermination: 'cancelled' }, true).label).toBe(
+      'Cancelled python -c …'
+    )
+  })
+
+  it.each([
+    ['[退出码: 1]\r\nModuleNotFoundError: private', 'Module not found · Exit code 1'],
+    ['[退出码: 1]\nPermissionError: private', 'Permission denied · Exit code 1'],
+    ['[退出码: 1]\nFileNotFoundError: private', 'File or directory not found · Exit code 1'],
+    ['[退出码: 124]\nprivate', 'Operation failed · Exit code 124'],
+    ['private\n[退出码: 1]\nSyntaxError: private', 'Operation failed']
+  ])('uses only known categories and the leading executor status', (output, expected) => {
+    const call = { ...tool('bash', { command: 'npm test' }), state: 'error' as const, output }
+    const result = describeToolAction(call, true)
+    expect(result.label.startsWith(expected)).toBe(true)
+    expect(result.title).not.toMatch(/private|timed out/)
+  })
+
   it('links completed local files only and labels remote staged edits accurately', () => {
     const read = { ...tool('read', { path: 'src/demo.ts' }), state: 'done' as const }
     expect(describeStageAction(read, false).path).toBe('src/demo.ts')

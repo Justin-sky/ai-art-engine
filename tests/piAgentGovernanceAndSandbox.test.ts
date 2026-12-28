@@ -36,6 +36,41 @@ describe('Pi 原生门禁（Craft / Plan / Ask）、ask_user 问答卡、单次�
   const WORKSPACE = resolve('/demo-studio-project')
   const SKILLS_DIR = resolve('/demo-user-home/.aiart/dsh-harness/skills')
 
+  it('allows workflow drafts only for opted-in interactive Craft sessions, even after plan confirmation', async () => {
+    const tool = makeDummyTool('create_agent_workflow')
+    const config = {
+      sessionId: 'chat',
+      sandboxMode: 'workspace-write' as const,
+      workspaceRoot: WORKSPACE,
+      askUserBroker: new PiAskUserBroker({ emitQuestion: () => undefined }),
+      approvalBroker: new PiApprovalBroker({ emitApproval: () => undefined }),
+      allowWorkflowDraft: true,
+      mode: 'craft' as const
+    }
+    const check = (gov: PiTurnGovernance) =>
+      gov.beforeToolCall({
+        assistantMessage: STUB_ASSISTANT,
+        toolCall: { type: 'toolCall', id: 'draft', name: tool.name, arguments: {} },
+        args: {},
+        context: { messages: [] }
+      })
+    for (const restriction of [
+      { sessionId: '' },
+      { interactive: false },
+      { allowWorkflowDraft: false },
+      { mode: 'plan' as const },
+      { mode: 'ask' as const }
+    ]) {
+      const gov = new PiTurnGovernance({ ...config, ...restriction })
+      gov.confirmPlan()
+      expect(gov.filterNativeTools([tool])).toEqual([])
+      expect((await check(gov))?.block).toBe(true)
+    }
+    const craft = new PiTurnGovernance(config)
+    expect(craft.filterNativeTools([tool])).toEqual([tool])
+    expect(await check(craft)).toBeUndefined()
+  })
+
   it('1. Ask 模式：暴露 0 个工具，且对模型幻觉发出的任何工具调用一律硬拦截', async () => {
     const askBroker = new PiAskUserBroker({ emitQuestion: () => undefined })
     const approvalBroker = new PiApprovalBroker({ emitApproval: () => undefined })

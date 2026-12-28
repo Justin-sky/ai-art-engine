@@ -149,6 +149,7 @@ import {
   type ChatMode,
   type CreateFolderInput,
   type CreateProjectInput,
+  type HarnessEvent,
   type McpGraphEditResultPayload,
   type McpGraphIconRefineResultPayload,
   type McpBlenderBridgeInfo,
@@ -1033,6 +1034,7 @@ const TOOL_DEFS: McpToolDef[] = [
         prompt: optionalString(args, 'prompt'),
         notes: optionalString(args, 'notes')
       })
+      if (asset.type === 'canvas' || asset.type === 'subgraph') notifyChatCanvasOperation()
       broadcastToAllWindows(IpcChannels.ASSET_UPDATED, asset)
       return {
         assetId: asset.id,
@@ -3318,6 +3320,7 @@ const TOOL_DEFS: McpToolDef[] = [
       }
       const requestId = randomUUID()
       pendingMcpGraphEditResults.delete(requestId)
+      notifyChatCanvasOperation()
       broadcastToAllWindows(IpcChannels.MCP_GRAPH_EDIT, {
         requestId,
         assetId,
@@ -3740,6 +3743,7 @@ const TOOL_DEFS: McpToolDef[] = [
       })
       const requestId = randomUUID()
       pendingMcpGraphIconRefineResults.delete(requestId)
+      notifyChatCanvasOperation()
       broadcastToAllWindows(IpcChannels.MCP_GRAPH_ICON_REFINE, {
         requestId,
         assetId,
@@ -5240,6 +5244,7 @@ const TOOL_DEFS: McpToolDef[] = [
 
       const requestId = randomUUID()
       pendingMcpGraphEditResults.delete(requestId)
+      notifyChatCanvasOperation()
       broadcastToAllWindows(IpcChannels.MCP_GRAPH_EDIT, {
         requestId,
         assetId: targetCanvas.id,
@@ -7377,6 +7382,7 @@ async function applyMxDocToCanvasNode(
 
   const requestId = randomUUID()
   pendingMcpGraphEditResults.delete(requestId)
+  notifyChatCanvasOperation()
   broadcastToAllWindows(IpcChannels.MCP_GRAPH_EDIT, {
     requestId,
     assetId: canvasAsset.id,
@@ -8509,6 +8515,7 @@ function dispatchMcpCanvasRun(
       ...(ownerSessionId ? { sessionId: ownerSessionId } : {})
     })
   )
+  notifyChatCanvasOperation()
   broadcastToAllWindows(IpcChannels.MCP_TASK_RUN, {
     mcpTaskId,
     assetId: asset.id,
@@ -8533,6 +8540,7 @@ function createOneSentenceGameDeps(): CreateOneSentenceGameDeps {
     commit: async (input) => {
       const result = await commitAiWorkflow(input)
       if (result.ok && result.assetId) {
+        notifyChatCanvasOperation()
         const asset = projectService.listAssets().find((item) => item.id === result.assetId)
         if (asset) broadcastToAllWindows(IpcChannels.ASSET_UPDATED, asset)
       }
@@ -9040,6 +9048,20 @@ function currentMcpRunInfo(): {
 
 function currentMcpSessionId(): string | undefined {
   return currentMcpRunInfo().sessionId
+}
+
+// Emit at dispatch, not tool start. A workflow can return a read-only blueprint or guide.
+function notifyChatCanvasOperation(): void {
+  // Unrelated external calls must not inherit whichever chat happens to be active.
+  const ctx = mcpCallContextStorage.getStore()
+  if (!ctx?.sessionId && !ctx?.workerSlot) return
+  const { sessionId, runId } = ctx.workerSlot ? currentMcpRunInfo() : ctx
+  if (!sessionId) return
+  broadcastToAllWindows(IpcChannels.HARNESS_EVENT, {
+    type: 'canvas-operation',
+    sessionId,
+    runId
+  } satisfies HarnessEvent)
 }
 
 mcpActivityService.setSessionResolver(() => currentMcpSessionId())

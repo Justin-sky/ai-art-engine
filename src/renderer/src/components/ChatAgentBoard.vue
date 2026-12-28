@@ -22,7 +22,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   disable: []
-  configure: []
   followup: [member: HarnessSubagentView, text: string]
 }>()
 const { t, locale } = useStudioI18n()
@@ -133,20 +132,6 @@ function followup(): void {
         <svg viewBox="0 0 16 16" :class="{ folded: !expanded }" aria-hidden="true">
           <path d="m4 6 4 4 4-4" />
         </svg>
-      </button>
-      <button
-        v-if="canEdit"
-        class="configure"
-        type="button"
-        :title="tr('configure')"
-        :aria-label="tr('configure')"
-        @click="emit('configure')"
-      >
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="7" cy="6" r="3" />
-          <path d="M2 17v-2a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4v2m3-12v6m-3-3h6" />
-        </svg>
-        <span>{{ tr('configure') }}</span>
       </button>
       <button
         v-if="canEdit"
@@ -401,9 +386,6 @@ header svg {
   }
   .hint {
     padding: 6px 0 0;
-  }
-  .configure span {
-    display: none;
   }
 }
 dialog {

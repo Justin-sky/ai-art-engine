@@ -42,6 +42,9 @@ const api: StudioApi = {
     ipcRenderer.invoke(IpcChannels.PROJECT_CREATE, input),
   openProject: (projectJsonPath: string) =>
     ipcRenderer.invoke(IpcChannels.PROJECT_OPEN, projectJsonPath),
+  restoreLastProject: () => ipcRenderer.invoke(IpcChannels.PROJECT_RESTORE_LAST),
+  isChatProjectDirectory: (path: string) =>
+    ipcRenderer.invoke(IpcChannels.CHAT_PROJECT_IS_DIRECTORY, path),
   saveProject: (config: ProjectConfig) => ipcRenderer.invoke(IpcChannels.PROJECT_SAVE, config),
   getRecentProjects: () => ipcRenderer.invoke(IpcChannels.PROJECT_GET_RECENT),
   removeRecentProject: (projectJsonPath: string) =>
@@ -461,6 +464,11 @@ const api: StudioApi = {
   listMcpActivities: () => ipcRenderer.invoke(IpcChannels.MCP_ACTIVITY_LIST),
 
   getHarnessStatus: () => ipcRenderer.invoke(IpcChannels.HARNESS_STATUS),
+  listAgentModels: (id) => ipcRenderer.invoke(IpcChannels.AGENT_MODELS, id),
+  getAgentAccountStatus: (id, refresh) =>
+    ipcRenderer.invoke(IpcChannels.AGENT_ACCOUNT_STATUS, id, refresh),
+  loginAgent: (id) => ipcRenderer.invoke(IpcChannels.AGENT_LOGIN, id),
+  controlAgentWorkflow: (input) => ipcRenderer.invoke(IpcChannels.WORKFLOW_CONTROL, input),
   agentCatalog: (connection) => ipcRenderer.invoke(IpcChannels.AGENT_CATALOG, connection),
   runHarnessTask: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_RUN, input),
   runHarnessJobWait: (input) => ipcRenderer.invoke(IpcChannels.HARNESS_RUN_WAIT, input),

@@ -13,12 +13,84 @@
       @close="onClose"
     />
     <template v-else>
-      <div class="workbench-body">
+      <header ref="workbenchHeader" class="workbench-header">
+        <button
+          type="button"
+          class="back-btn"
+          :title="t('common.back')"
+          :aria-label="t('common.back')"
+          @click="onClose"
+        >
+          <svg
+            viewBox="0 0 20 20"
+            fill="none"
+            width="18"
+            height="18"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M16 10H4m5-6-6 6 6 6" />
+          </svg>
+        </button>
+        <input
+          v-model="localTitle"
+          type="text"
+          class="title-input"
+          :placeholder="typeLabel"
+          :aria-label="t('graph.inspector.displayName')"
+          @change="persistTitle"
+        />
+        <div class="header-right">
+          <button
+            type="button"
+            class="sidebar-toggle"
+            :aria-expanded="paramsVisible"
+            @click="toggleParams"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.25"
+            >
+              <rect x="1.5" y="2" width="13" height="12" rx="2" />
+              <path d="M6 2v12" />
+            </svg>
+            {{ t('gameNodes.workbench.paramsSidebar') }}
+          </button>
+          <GraphNodeRunControl
+            :status="runStatus"
+            :is-running="isGraphRunning"
+            :blocked="blocked"
+            @toggle="toggleRun"
+          />
+        </div>
+      </header>
+      <div
+        class="workbench-body"
+        :class="{ 'show-params': paramsVisible, compact }"
+        @keydown.esc="closeOverlay"
+      >
+        <button
+          v-if="compact && paramsVisible"
+          type="button"
+          tabindex="-1"
+          class="sidebar-scrim"
+          :aria-label="t('gameNodes.workbench.hideParams')"
+          @click="toggleParams"
+        />
         <!-- Left Parameter Sidebar -->
-        <aside class="workbench-sidebar">
-          <div class="sidebar-section-title">{{ t('gameNodes.workbench.paramsSidebar') }}</div>
-          <p class="hint">{{ nodeHint }}</p>
-
+        <aside
+          v-show="paramsVisible"
+          class="workbench-sidebar"
+          :aria-label="t('gameNodes.workbench.paramsSidebar')"
+        >
           <!-- 1. game.pbrTile / game.spriteProp / game.vfxAlpha -->
           <div
             v-if="
@@ -28,16 +100,6 @@
             "
             class="param-card"
           >
-            <div class="section-title">
-              {{
-                node.typeId === 'game.spriteProp'
-                  ? t('gameNodes.spriteProp.sectionTitle')
-                  : node.typeId === 'game.vfxAlpha'
-                    ? t('gameNodes.vfxAlpha.sectionTitle')
-                    : t('gameNodes.pbrTile.sectionTitle')
-              }}
-            </div>
-
             <label v-if="node.typeId !== 'game.vfxAlpha'" class="field">
               <span>{{ t('gameNodes.pbrTile.assetModeLabel') }}</span>
               <select
@@ -226,137 +288,150 @@
                 />
               </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.vfxAlpha.dissolveErosionLabel') }}</span>
-                  <b>{{ Math.round(Number(node.params.gameVfxDissolveErosion ?? 0.35) * 100) }}%</b>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1.0"
-                  step="0.05"
-                  :value="node.params.gameVfxDissolveErosion ?? 0.35"
-                  @change="onNumberParam('gameVfxDissolveErosion', $event)"
-                />
-              </label>
+              <details class="settings-group">
+                <summary>{{ t('gameNodes.workbench.vfxShape') }}</summary>
+                <div class="settings-content">
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.vfxAlpha.dissolveErosionLabel') }}</span>
+                      <b
+                        >{{
+                          Math.round(Number(node.params.gameVfxDissolveErosion ?? 0.35) * 100)
+                        }}%</b
+                      >
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1.0"
+                      step="0.05"
+                      :value="node.params.gameVfxDissolveErosion ?? 0.35"
+                      @change="onNumberParam('gameVfxDissolveErosion', $event)"
+                    />
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.vfxAlpha.turbulenceLabel') }}</span>
-                  <b>{{ Math.round(Number(node.params.gameVfxTurbulence ?? 0.45) * 100) }}%</b>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1.2"
-                  step="0.05"
-                  :value="node.params.gameVfxTurbulence ?? 0.45"
-                  @change="onNumberParam('gameVfxTurbulence', $event)"
-                />
-              </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.vfxAlpha.turbulenceLabel') }}</span>
+                      <b>{{ Math.round(Number(node.params.gameVfxTurbulence ?? 0.45) * 100) }}%</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1.2"
+                      step="0.05"
+                      :value="node.params.gameVfxTurbulence ?? 0.45"
+                      @change="onNumberParam('gameVfxTurbulence', $event)"
+                    />
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.vfxAlpha.sparkCountLabel') }}</span>
-                  <b>{{ Number(node.params.gameVfxSparkCount ?? 36) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="96"
-                  step="4"
-                  :value="node.params.gameVfxSparkCount ?? 36"
-                  @change="onNumberParam('gameVfxSparkCount', $event)"
-                />
-              </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.vfxAlpha.sparkCountLabel') }}</span>
+                      <b>{{ Number(node.params.gameVfxSparkCount ?? 36) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="96"
+                      step="4"
+                      :value="node.params.gameVfxSparkCount ?? 36"
+                      @change="onNumberParam('gameVfxSparkCount', $event)"
+                    />
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.vfxAlpha.distortionStrengthLabel') }}</span>
-                  <b>{{ Number(node.params.gameVfxDistortionStrength ?? 0.035).toFixed(3) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="0.12"
-                  step="0.005"
-                  :value="node.params.gameVfxDistortionStrength ?? 0.035"
-                  @change="onNumberParam('gameVfxDistortionStrength', $event)"
-                />
-              </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.vfxAlpha.distortionStrengthLabel') }}</span>
+                      <b>{{ Number(node.params.gameVfxDistortionStrength ?? 0.035).toFixed(3) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="0.12"
+                      step="0.005"
+                      :value="node.params.gameVfxDistortionStrength ?? 0.035"
+                      @change="onNumberParam('gameVfxDistortionStrength', $event)"
+                    />
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.vfxAlpha.edgeFeatherLabel') }}</span>
-                  <b>{{ Math.round(Number(node.params.gameVfxEdgeFeather ?? 0.12) * 100) }}%</b>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.vfxAlpha.edgeFeatherLabel') }}</span>
+                      <b>{{ Math.round(Number(node.params.gameVfxEdgeFeather ?? 0.12) * 100) }}%</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="0.35"
+                      step="0.02"
+                      :value="node.params.gameVfxEdgeFeather ?? 0.12"
+                      @change="onNumberParam('gameVfxEdgeFeather', $event)"
+                    />
+                  </label>
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="0.35"
-                  step="0.02"
-                  :value="node.params.gameVfxEdgeFeather ?? 0.12"
-                  @change="onNumberParam('gameVfxEdgeFeather', $event)"
-                />
-              </label>
-
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.vfxBlackClip') }}</span>
-                  <b>{{ Number(node.params.gameVfxBlackClip ?? 0.04).toFixed(2) }}</b>
+              </details>
+              <details class="settings-group">
+                <summary>{{ t('gameNodes.workbench.vfxAlpha') }}</summary>
+                <div class="settings-content">
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.vfxBlackClip') }}</span>
+                      <b>{{ Number(node.params.gameVfxBlackClip ?? 0.04).toFixed(2) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="0.35"
+                      step="0.01"
+                      :value="node.params.gameVfxBlackClip ?? 0.04"
+                      @change="onNumberParam('gameVfxBlackClip', $event)"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.vfxWhitePoint') }}</span>
+                      <b>{{ Number(node.params.gameVfxWhitePoint ?? 0.88).toFixed(2) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.4"
+                      max="1.0"
+                      step="0.02"
+                      :value="node.params.gameVfxWhitePoint ?? 0.88"
+                      @change="onNumberParam('gameVfxWhitePoint', $event)"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.vfxGamma') }}</span>
+                      <b>{{ Number(node.params.gameVfxGamma ?? 0.85).toFixed(2) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.35"
+                      max="2.2"
+                      step="0.05"
+                      :value="node.params.gameVfxGamma ?? 0.85"
+                      @change="onNumberParam('gameVfxGamma', $event)"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.vfxColorBoost') }}</span>
+                      <b>{{ Number(node.params.gameVfxColorBoost ?? 1.15).toFixed(2) }}×</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="1.0"
+                      max="2.0"
+                      step="0.05"
+                      :value="node.params.gameVfxColorBoost ?? 1.15"
+                      @change="onNumberParam('gameVfxColorBoost', $event)"
+                    />
+                  </label>
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="0.35"
-                  step="0.01"
-                  :value="node.params.gameVfxBlackClip ?? 0.04"
-                  @change="onNumberParam('gameVfxBlackClip', $event)"
-                />
-              </label>
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.vfxWhitePoint') }}</span>
-                  <b>{{ Number(node.params.gameVfxWhitePoint ?? 0.88).toFixed(2) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="0.4"
-                  max="1.0"
-                  step="0.02"
-                  :value="node.params.gameVfxWhitePoint ?? 0.88"
-                  @change="onNumberParam('gameVfxWhitePoint', $event)"
-                />
-              </label>
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.vfxGamma') }}</span>
-                  <b>{{ Number(node.params.gameVfxGamma ?? 0.85).toFixed(2) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="0.35"
-                  max="2.2"
-                  step="0.05"
-                  :value="node.params.gameVfxGamma ?? 0.85"
-                  @change="onNumberParam('gameVfxGamma', $event)"
-                />
-              </label>
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.vfxColorBoost') }}</span>
-                  <b>{{ Number(node.params.gameVfxColorBoost ?? 1.15).toFixed(2) }}×</b>
-                </div>
-                <input
-                  type="range"
-                  min="1.0"
-                  max="2.0"
-                  step="0.05"
-                  :value="node.params.gameVfxColorBoost ?? 1.15"
-                  @change="onNumberParam('gameVfxColorBoost', $event)"
-                />
-              </label>
+              </details>
             </template>
 
             <template v-if="node.typeId === 'game.pbrTile'">
@@ -384,157 +459,170 @@
                 />
               </label>
 
-              <label class="field">
-                <span>{{ t('gameNodes.pbrTile.normalFormat') }}</span>
-                <select
-                  :value="node.params.gamePbrNormalFormat ?? 'opengl'"
-                  @change="onStringParam('gamePbrNormalFormat', $event)"
-                >
-                  <option value="opengl">{{ t('gameNodes.pbrTile.normalOpenGL') }}</option>
-                  <option value="directx">{{ t('gameNodes.pbrTile.normalDirectX') }}</option>
-                </select>
-              </label>
+              <details class="settings-group">
+                <summary>{{ t('gameNodes.workbench.materialChannels') }}</summary>
+                <div class="settings-content">
+                  <label class="field">
+                    <span>{{ t('gameNodes.pbrTile.normalFormat') }}</span>
+                    <select
+                      :value="node.params.gamePbrNormalFormat ?? 'opengl'"
+                      @change="onStringParam('gamePbrNormalFormat', $event)"
+                    >
+                      <option value="opengl">{{ t('gameNodes.pbrTile.normalOpenGL') }}</option>
+                      <option value="directx">{{ t('gameNodes.pbrTile.normalDirectX') }}</option>
+                    </select>
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.normalStrength') }}</span>
-                  <b>{{ Number(node.params.gamePbrNormalStrength ?? 2.8).toFixed(1) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="0.5"
-                  max="8"
-                  step="0.1"
-                  :value="node.params.gamePbrNormalStrength ?? 2.8"
-                  @change="onNumberParam('gamePbrNormalStrength', $event)"
-                />
-              </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.normalStrength') }}</span>
+                      <b>{{ Number(node.params.gamePbrNormalStrength ?? 2.8).toFixed(1) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="8"
+                      step="0.1"
+                      :value="node.params.gamePbrNormalStrength ?? 2.8"
+                      @change="onNumberParam('gamePbrNormalStrength', $event)"
+                    />
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.roughnessContrast') }}</span>
-                  <b>{{ Number(node.params.gamePbrRoughnessContrast ?? 1.2).toFixed(2) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="0.2"
-                  max="3.0"
-                  step="0.05"
-                  :value="node.params.gamePbrRoughnessContrast ?? 1.2"
-                  @change="onNumberParam('gamePbrRoughnessContrast', $event)"
-                />
-              </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.roughnessContrast') }}</span>
+                      <b>{{ Number(node.params.gamePbrRoughnessContrast ?? 1.2).toFixed(2) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.2"
+                      max="3.0"
+                      step="0.05"
+                      :value="node.params.gamePbrRoughnessContrast ?? 1.2"
+                      @change="onNumberParam('gamePbrRoughnessContrast', $event)"
+                    />
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.aoStrength') }}</span>
-                  <b>{{ Number(node.params.gamePbrAoStrength ?? 0.85).toFixed(2) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="2.0"
-                  step="0.05"
-                  :value="node.params.gamePbrAoStrength ?? 0.85"
-                  @change="onNumberParam('gamePbrAoStrength', $event)"
-                />
-              </label>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.aoStrength') }}</span>
+                      <b>{{ Number(node.params.gamePbrAoStrength ?? 0.85).toFixed(2) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="2.0"
+                      step="0.05"
+                      :value="node.params.gamePbrAoStrength ?? 0.85"
+                      @change="onNumberParam('gamePbrAoStrength', $event)"
+                    />
+                  </label>
 
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.metallicScale') }}</span>
-                  <b>{{ Number(node.params.gamePbrMetallicScale ?? 0.25).toFixed(2) }}</b>
+                  <label class="slider-field">
+                    <div class="slider-head">
+                      <span>{{ t('gameNodes.pbrTile.metallicScale') }}</span>
+                      <b>{{ Number(node.params.gamePbrMetallicScale ?? 0.25).toFixed(2) }}</b>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="2.0"
+                      step="0.05"
+                      :value="node.params.gamePbrMetallicScale ?? 0.25"
+                      @change="onNumberParam('gamePbrMetallicScale', $event)"
+                    />
+                  </label>
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="2.0"
-                  step="0.05"
-                  :value="node.params.gamePbrMetallicScale ?? 0.25"
-                  @change="onNumberParam('gamePbrMetallicScale', $event)"
-                />
-              </label>
+              </details>
             </template>
 
-            <template v-if="node.typeId === 'game.spriteProp' || node.typeId === 'game.pbrTile'">
-              <label class="slider-field">
-                <div class="slider-head">
-                  <span>{{ t('gameNodes.pbrTile.maxHullVertices') }}</span>
-                  <b>{{ Number(node.params.gamePbrMaxHullVertices ?? 8) }}</b>
-                </div>
-                <input
-                  type="range"
-                  min="4"
-                  max="16"
-                  step="1"
-                  :value="node.params.gamePbrMaxHullVertices ?? 8"
-                  @change="onNumberParam('gamePbrMaxHullVertices', $event)"
-                />
-              </label>
+            <details
+              class="settings-group"
+              v-if="node.typeId === 'game.spriteProp' || node.typeId === 'game.pbrTile'"
+            >
+              <summary>{{ t('gameNodes.workbench.collision') }}</summary>
+              <div class="settings-content">
+                <label class="slider-field">
+                  <div class="slider-head">
+                    <span>{{ t('gameNodes.pbrTile.maxHullVertices') }}</span>
+                    <b>{{ Number(node.params.gamePbrMaxHullVertices ?? 8) }}</b>
+                  </div>
+                  <input
+                    type="range"
+                    min="4"
+                    max="16"
+                    step="1"
+                    :value="node.params.gamePbrMaxHullVertices ?? 8"
+                    @change="onNumberParam('gamePbrMaxHullVertices', $event)"
+                  />
+                </label>
 
-              <label class="field">
-                <span>{{ t('gameNodes.pbrTile.pivotMode') }}</span>
-                <select
-                  :value="node.params.gamePbrPivotMode ?? 'bottom_center'"
-                  @change="onStringParam('gamePbrPivotMode', $event)"
-                >
-                  <option value="bottom_center">
-                    {{ t('gameNodes.pbrTile.pivotBottomCenter') }}
-                  </option>
-                  <option value="center">{{ t('gameNodes.pbrTile.pivotCenter') }}</option>
-                  <option value="top_left">{{ t('gameNodes.pbrTile.pivotTopLeft') }}</option>
-                </select>
-              </label>
-            </template>
-
-            <template v-if="node.typeId === 'game.pbrTile'">
-              <div class="section-title">{{ t('gameNodes.pbrTile.nineSliceTitle') }}</div>
-              <div class="grid2">
                 <label class="field">
-                  <span>{{ t('gameNodes.pbrTile.sliceLeft') }}</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="44"
-                    :value="node.params.gameNineSliceLeft ?? pbrAutoNineSlice.borders.left"
-                    @change="onNumberParam('gameNineSliceLeft', $event)"
-                  />
-                </label>
-                <label class="field">
-                  <span>{{ t('gameNodes.pbrTile.sliceRight') }}</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="44"
-                    :value="node.params.gameNineSliceRight ?? pbrAutoNineSlice.borders.right"
-                    @change="onNumberParam('gameNineSliceRight', $event)"
-                  />
-                </label>
-                <label class="field">
-                  <span>{{ t('gameNodes.pbrTile.sliceTop') }}</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="44"
-                    :value="node.params.gameNineSliceTop ?? pbrAutoNineSlice.borders.top"
-                    @change="onNumberParam('gameNineSliceTop', $event)"
-                  />
-                </label>
-                <label class="field">
-                  <span>{{ t('gameNodes.pbrTile.sliceBottom') }}</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="44"
-                    :value="node.params.gameNineSliceBottom ?? pbrAutoNineSlice.borders.bottom"
-                    @change="onNumberParam('gameNineSliceBottom', $event)"
-                  />
+                  <span>{{ t('gameNodes.pbrTile.pivotMode') }}</span>
+                  <select
+                    :value="node.params.gamePbrPivotMode ?? 'bottom_center'"
+                    @change="onStringParam('gamePbrPivotMode', $event)"
+                  >
+                    <option value="bottom_center">
+                      {{ t('gameNodes.pbrTile.pivotBottomCenter') }}
+                    </option>
+                    <option value="center">{{ t('gameNodes.pbrTile.pivotCenter') }}</option>
+                    <option value="top_left">{{ t('gameNodes.pbrTile.pivotTopLeft') }}</option>
+                  </select>
                 </label>
               </div>
-              <button type="button" class="secondary-btn" @click="resetNineSliceBorders">
-                {{ t('gameNodes.pbrTile.resetNineSlice') }}
-              </button>
-            </template>
+            </details>
+
+            <details class="settings-group" v-if="node.typeId === 'game.pbrTile'">
+              <summary>{{ t('gameNodes.pbrTile.nineSliceTitle') }}</summary>
+              <div class="settings-content">
+                <div class="grid2">
+                  <label class="field">
+                    <span>{{ t('gameNodes.pbrTile.sliceLeft') }}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="44"
+                      :value="node.params.gameNineSliceLeft ?? pbrAutoNineSlice.borders.left"
+                      @change="onNumberParam('gameNineSliceLeft', $event)"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>{{ t('gameNodes.pbrTile.sliceRight') }}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="44"
+                      :value="node.params.gameNineSliceRight ?? pbrAutoNineSlice.borders.right"
+                      @change="onNumberParam('gameNineSliceRight', $event)"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>{{ t('gameNodes.pbrTile.sliceTop') }}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="44"
+                      :value="node.params.gameNineSliceTop ?? pbrAutoNineSlice.borders.top"
+                      @change="onNumberParam('gameNineSliceTop', $event)"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>{{ t('gameNodes.pbrTile.sliceBottom') }}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="44"
+                      :value="node.params.gameNineSliceBottom ?? pbrAutoNineSlice.borders.bottom"
+                      @change="onNumberParam('gameNineSliceBottom', $event)"
+                    />
+                  </label>
+                </div>
+                <button type="button" class="secondary-btn" @click="resetNineSliceBorders">
+                  {{ t('gameNodes.pbrTile.resetNineSlice') }}
+                </button>
+              </div>
+            </details>
 
             <template v-if="node.typeId === 'game.pbrTile'">
               <label class="check-row">
@@ -546,21 +634,20 @@
                 <span>{{ t('gameNodes.pbrTile.invertRoughness') }}</span>
               </label>
 
-              <label class="check-row">
+              <label v-if="pbrTab === 'grid'" class="check-row">
                 <input v-model="showSeamGrid" type="checkbox" />
                 <span>{{ t('gameNodes.workbench.showSeamGrid') }}</span>
               </label>
             </template>
 
-            <div v-if="node.params.gamePbrReport" class="report-chip">
-              {{ node.params.gamePbrReport }}
-            </div>
+            <details v-if="node.params.gamePbrReport" class="settings-group">
+              <summary>{{ t('gameNodes.workbench.lastRun') }}</summary>
+              <p class="hint">{{ node.params.gamePbrReport }}</p>
+            </details>
           </div>
 
           <!-- 2. game.audioDsp -->
           <div v-else-if="node.typeId === 'game.audioDsp'" class="param-card">
-            <div class="section-title">{{ t('gameNodes.audioDsp.sectionTitle') }}</div>
-
             <label class="field">
               <span>{{ t('gameNodes.audioDsp.mode') }}</span>
               <select
@@ -728,69 +815,72 @@
               </label>
             </template>
 
-            <label class="slider-field">
-              <div class="slider-head">
-                <span>{{ t('gameNodes.audioDsp.highPassHz') }}</span>
-                <b>{{ Number(node.params.gameAudioHighPassHz ?? 20) }} Hz</b>
+            <details class="settings-group">
+              <summary>{{ t('gameNodes.workbench.audioFilters') }}</summary>
+              <div class="settings-content">
+                <label class="slider-field">
+                  <div class="slider-head">
+                    <span>{{ t('gameNodes.audioDsp.highPassHz') }}</span>
+                    <b>{{ Number(node.params.gameAudioHighPassHz ?? 20) }} Hz</b>
+                  </div>
+                  <input
+                    type="range"
+                    min="20"
+                    max="1000"
+                    step="10"
+                    :value="node.params.gameAudioHighPassHz ?? 20"
+                    @change="onNumberParam('gameAudioHighPassHz', $event)"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <div class="slider-head">
+                    <span>{{ t('gameNodes.audioDsp.lowPassHz') }}</span>
+                    <b>{{ Number(node.params.gameAudioLowPassHz ?? 20000) }} Hz</b>
+                  </div>
+                  <input
+                    type="range"
+                    min="1200"
+                    max="20000"
+                    step="200"
+                    :value="node.params.gameAudioLowPassHz ?? 20000"
+                    @change="onNumberParam('gameAudioLowPassHz', $event)"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <div class="slider-head">
+                    <span>{{ t('gameNodes.audioDsp.releaseTighten') }}</span>
+                    <b>{{ Math.round(Number(node.params.gameAudioReleaseTighten ?? 0) * 100) }}%</b>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="0.85"
+                    step="0.05"
+                    :value="node.params.gameAudioReleaseTighten ?? 0"
+                    @change="onNumberParam('gameAudioReleaseTighten', $event)"
+                  />
+                </label>
+
+                <label class="check-row">
+                  <input
+                    type="checkbox"
+                    :checked="node.params.gameAudioNormalize !== false"
+                    @change="onBoolParam('gameAudioNormalize', $event)"
+                  />
+                  <span>{{ t('gameNodes.audioDsp.normalizeToggle') }}</span>
+                </label>
               </div>
-              <input
-                type="range"
-                min="20"
-                max="1000"
-                step="10"
-                :value="node.params.gameAudioHighPassHz ?? 20"
-                @change="onNumberParam('gameAudioHighPassHz', $event)"
-              />
-            </label>
-
-            <label class="slider-field">
-              <div class="slider-head">
-                <span>{{ t('gameNodes.audioDsp.lowPassHz') }}</span>
-                <b>{{ Number(node.params.gameAudioLowPassHz ?? 20000) }} Hz</b>
-              </div>
-              <input
-                type="range"
-                min="1200"
-                max="20000"
-                step="200"
-                :value="node.params.gameAudioLowPassHz ?? 20000"
-                @change="onNumberParam('gameAudioLowPassHz', $event)"
-              />
-            </label>
-
-            <label class="slider-field">
-              <div class="slider-head">
-                <span>{{ t('gameNodes.audioDsp.releaseTighten') }}</span>
-                <b>{{ Math.round(Number(node.params.gameAudioReleaseTighten ?? 0) * 100) }}%</b>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="0.85"
-                step="0.05"
-                :value="node.params.gameAudioReleaseTighten ?? 0"
-                @change="onNumberParam('gameAudioReleaseTighten', $event)"
-              />
-            </label>
-
-            <label class="check-row">
-              <input
-                type="checkbox"
-                :checked="node.params.gameAudioNormalize !== false"
-                @change="onBoolParam('gameAudioNormalize', $event)"
-              />
-              <span>{{ t('gameNodes.audioDsp.normalizeToggle') }}</span>
-            </label>
-
-            <div v-if="node.params.gameAudioReport" class="report-chip">
-              {{ node.params.gameAudioReport }}
-            </div>
+            </details>
+            <details v-if="node.params.gameAudioReport" class="settings-group">
+              <summary>{{ t('gameNodes.workbench.lastRun') }}</summary>
+              <p class="hint">{{ node.params.gameAudioReport }}</p>
+            </details>
           </div>
 
           <!-- 3. game.levelMap -->
           <div v-else-if="node.typeId === 'game.levelMap'" class="param-card">
-            <div class="section-title">{{ t('gameNodes.levelMap.sectionTitle') }}</div>
-
             <label class="field">
               <span>{{ t('gameNodes.levelMap.algorithm') }}</span>
               <select
@@ -845,7 +935,7 @@
                 />
               </label>
               <button type="button" class="dice-btn" @click="randomizeLevelSeed">
-                🎲 {{ t('gameNodes.levelMap.randomSeed') }}
+                {{ t('gameNodes.levelMap.randomSeed') }}
               </button>
             </div>
 
@@ -859,9 +949,10 @@
               <span>{{ t('gameNodes.levelMap.showWangBitmask') }}</span>
             </label>
 
-            <div v-if="node.params.gameLevelReport" class="report-chip">
-              {{ node.params.gameLevelReport }}
-            </div>
+            <details v-if="node.params.gameLevelReport" class="settings-group">
+              <summary>{{ t('gameNodes.workbench.lastRun') }}</summary>
+              <p class="hint">{{ node.params.gameLevelReport }}</p>
+            </details>
           </div>
 
           <!-- 4. game.economy: Machinations 游戏经济与数值平衡系统 -->
@@ -1061,15 +1152,6 @@
             "
           >
             <div class="stage-toolbar">
-              <span class="stage-title">
-                {{
-                  node.typeId === 'game.spriteProp'
-                    ? t('gameNodes.spriteProp.sectionTitle')
-                    : node.typeId === 'game.vfxAlpha'
-                      ? t('gameNodes.vfxAlpha.sectionTitle')
-                      : t('gameNodes.workbench.pbrPreviewTitle')
-                }}
-              </span>
               <div class="tab-pills">
                 <template v-if="node.typeId === 'game.pbrTile'">
                   <button
@@ -1166,16 +1248,32 @@
                       :class="{ active: vfxIsPlaying }"
                       @click="toggleVfxPlayback"
                     >
-                      {{ vfxIsPlaying ? '⏸ Pause' : '▶ Play' }}
+                      {{
+                        t(vfxIsPlaying ? 'gameNodes.workbench.pause' : 'gameNodes.workbench.play')
+                      }}
                     </button>
-                    <button type="button" class="secondary-btn" @click="stepVfxFrame(-1)">◀</button>
+                    <button
+                      type="button"
+                      class="secondary-btn"
+                      :aria-label="t('gameNodes.workbench.previousFrame')"
+                      @click="stepVfxFrame(-1)"
+                    >
+                      ◀
+                    </button>
                     <span class="spec-badge">
-                      Frame {{ vfxCurrentFrame + 1 }} / {{ vfxLivePipeline.frameCount }} ({{
+                      {{ vfxCurrentFrame + 1 }} / {{ vfxLivePipeline.frameCount }} ({{
                         vfxLivePipeline.fps
                       }}
                       FPS)
                     </span>
-                    <button type="button" class="secondary-btn" @click="stepVfxFrame(1)">▶</button>
+                    <button
+                      type="button"
+                      class="secondary-btn"
+                      :aria-label="t('gameNodes.workbench.nextFrame')"
+                      @click="stepVfxFrame(1)"
+                    >
+                      ▶
+                    </button>
                     <label class="inline-slider">
                       <span>{{ t('gameNodes.vfxAlpha.bulletTimeSpeedLabel') }}</span>
                       <input
@@ -1189,136 +1287,139 @@
                     </label>
                   </div>
 
-                  <div class="tab-pills">
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxPlayerBg === 'checker' }"
-                      @click="
-                        () => {
-                          vfxPlayerBg = 'checker'
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.playerBgChecker') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxPlayerBg === 'dark' }"
-                      @click="
-                        () => {
-                          vfxPlayerBg = 'dark'
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.playerBgDark') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxPlayerBg === 'light' }"
-                      @click="
-                        () => {
-                          vfxPlayerBg = 'light'
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.playerBgLight') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxBlendMode === 'source-over' }"
-                      @click="
-                        () => {
-                          vfxBlendMode = 'source-over'
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.blendAlpha') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxBlendMode === 'lighter' }"
-                      @click="
-                        () => {
-                          vfxBlendMode = 'lighter'
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.blendAdditive') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxEnableOpticalFlow }"
-                      @click="
-                        () => {
-                          vfxEnableOpticalFlow = !vfxEnableOpticalFlow
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.layerOpticalFlowToggle') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxEnableDecalLayer }"
-                      @click="
-                        () => {
-                          vfxEnableDecalLayer = !vfxEnableDecalLayer
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.layerDecalToggle') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxEnableSparksLayer }"
-                      @click="
-                        () => {
-                          vfxEnableSparksLayer = !vfxEnableSparksLayer
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.layerSparksToggle') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxEnableDistortionLayer }"
-                      @click="
-                        () => {
-                          vfxEnableDistortionLayer = !vfxEnableDistortionLayer
-                          renderVfxPlayerCanvas()
-                        }
-                      "
-                    >
-                      {{ t('gameNodes.vfxAlpha.layerDistortionToggle') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: vfxEnableAudioSync }"
-                      @click="vfxEnableAudioSync = !vfxEnableAudioSync"
-                    >
-                      {{ t('gameNodes.vfxAlpha.layerAudioSyncToggle') }}
-                    </button>
-                    <button type="button" class="action-btn" @click="triggerVfxHitTest">
-                      {{ t('gameNodes.vfxAlpha.triggerHitTestBtn') }}
-                    </button>
-                  </div>
+                  <button type="button" class="action-btn" @click="triggerVfxHitTest">
+                    {{ t('gameNodes.vfxAlpha.triggerHitTestBtn') }}
+                  </button>
+                  <details class="settings-group player-settings">
+                    <summary>{{ t('gameNodes.workbench.previewSettings') }}</summary>
+                    <div class="tab-pills">
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxPlayerBg === 'checker' }"
+                        @click="
+                          () => {
+                            vfxPlayerBg = 'checker'
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.playerBgChecker') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxPlayerBg === 'dark' }"
+                        @click="
+                          () => {
+                            vfxPlayerBg = 'dark'
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.playerBgDark') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxPlayerBg === 'light' }"
+                        @click="
+                          () => {
+                            vfxPlayerBg = 'light'
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.playerBgLight') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxBlendMode === 'source-over' }"
+                        @click="
+                          () => {
+                            vfxBlendMode = 'source-over'
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.blendAlpha') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxBlendMode === 'lighter' }"
+                        @click="
+                          () => {
+                            vfxBlendMode = 'lighter'
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.blendAdditive') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxEnableOpticalFlow }"
+                        @click="
+                          () => {
+                            vfxEnableOpticalFlow = !vfxEnableOpticalFlow
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.layerOpticalFlowToggle') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxEnableDecalLayer }"
+                        @click="
+                          () => {
+                            vfxEnableDecalLayer = !vfxEnableDecalLayer
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.layerDecalToggle') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxEnableSparksLayer }"
+                        @click="
+                          () => {
+                            vfxEnableSparksLayer = !vfxEnableSparksLayer
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.layerSparksToggle') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxEnableDistortionLayer }"
+                        @click="
+                          () => {
+                            vfxEnableDistortionLayer = !vfxEnableDistortionLayer
+                            renderVfxPlayerCanvas()
+                          }
+                        "
+                      >
+                        {{ t('gameNodes.vfxAlpha.layerDistortionToggle') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="tab-pill"
+                        :class="{ active: vfxEnableAudioSync }"
+                        @click="vfxEnableAudioSync = !vfxEnableAudioSync"
+                      >
+                        {{ t('gameNodes.vfxAlpha.layerAudioSyncToggle') }}
+                      </button>
+                    </div>
+                  </details>
                 </div>
 
                 <span class="hint">{{ t('gameNodes.vfxAlpha.slashDragHint') }}</span>
@@ -1336,15 +1437,18 @@
 
                 <div class="level-stats-bar">
                   <span>
-                    Grid: {{ vfxLivePipeline.cols }}×{{ vfxLivePipeline.rows }} ({{
+                    {{ vfxLivePipeline.cols }}×{{ vfxLivePipeline.rows }} ({{
                       vfxLivePipeline.sheetWidth
                     }}×{{ vfxLivePipeline.sheetHeight }}px)
                   </span>
                   <span>
-                    Clear Background: {{ (vfxLivePipeline.transparentRatio * 100).toFixed(1) }}%
+                    {{ t('gameNodes.workbench.transparentPixels') }}
+                    {{ (vfxLivePipeline.transparentRatio * 100).toFixed(1) }}%
                   </span>
-                  <span>Peak Alpha: {{ vfxLivePipeline.peakAlpha }} / 255</span>
-                  <span>Palette: {{ node.params.gameVfxPalette ?? 'original' }}</span>
+                  <span
+                    >{{ t('gameNodes.workbench.peakAlpha') }} {{ vfxLivePipeline.peakAlpha }} /
+                    255</span
+                  >
                 </div>
               </div>
 
@@ -3991,7 +4095,6 @@
           <!-- Stage 2: game.audioDsp -->
           <template v-else-if="node.typeId === 'game.audioDsp'">
             <div class="stage-toolbar">
-              <span class="stage-title">{{ t('gameNodes.workbench.audioPreviewTitle') }}</span>
               <div class="audition-controls">
                 <template v-if="(node.params.gameAudioDspMode ?? 'loop_bgm') === 'sfx_variants'">
                   <button type="button" class="secondary-btn" @click="triggerRapidFire('raw')">
@@ -4032,7 +4135,7 @@
                     {{
                       upstreamDecodedAudio
                         ? `${t('gameNodes.audioDsp.sourceUpstreamBadge')}${upstreamDecodedAudio.sourceLabel}`
-                        : `${t('gameNodes.audioDsp.sourceSynthBadge')}${node.params.gameAudioSynthPreset ?? 'sword_slash'}`
+                        : t('gameNodes.audioDsp.sourceSynthBadge')
                     }}
                   </span>
                 </div>
@@ -4042,11 +4145,14 @@
                     <span>{{ t('gameNodes.audioDsp.sourceWaveformLabel') }}</span>
                     <div class="waveform-metrics">
                       <span>{{ rawWaveformAnalysis.durationSec }}s</span>
-                      <span>Peak: {{ rawWaveformAnalysis.peakDb }} dB</span>
+                      <span
+                        >{{ t('gameNodes.workbench.peak') }}
+                        {{ rawWaveformAnalysis.peakDb }} dB</span
+                      >
                       <span v-if="(node.params.gameAudioDspMode ?? 'loop_bgm') === 'sfx_variants'">
-                        Trim: -{{ rawWaveformAnalysis.trimmedLeadMs }}ms / -{{
-                          rawWaveformAnalysis.trimmedTailMs
-                        }}ms
+                        {{ t('gameNodes.workbench.trim') }} −{{
+                          rawWaveformAnalysis.trimmedLeadMs
+                        }}ms / −{{ rawWaveformAnalysis.trimmedTailMs }}ms
                       </span>
                     </div>
                   </div>
@@ -4102,9 +4208,11 @@
                     <span>{{ t('gameNodes.audioDsp.processedWaveformLabel') }}</span>
                     <div class="waveform-metrics">
                       <span>{{ processedWaveformAnalysis.durationSec }}s</span>
-                      <span>Peak: {{ processedWaveformAnalysis.peakDb }} dB</span>
+                      <span
+                        >{{ t('gameNodes.workbench.peak') }}
+                        {{ processedWaveformAnalysis.peakDb }} dB</span
+                      >
                       <span>RMS: {{ processedWaveformAnalysis.rmsDb }} dB</span>
-                      <span>FX: {{ node.params.gameAudioEnvFx ?? 'none' }}</span>
                     </div>
                   </div>
                   <svg class="waveform-svg" viewBox="0 0 600 84" preserveAspectRatio="none">
@@ -4132,94 +4240,102 @@
               </div>
 
               <!-- 8-Band Octave Spectrum Analyzer & LUFS Loudness Meter + 3D Spatial Audition Deck -->
-              <div class="audio-pro-grid">
-                <div class="waveform-compare-card">
-                  <div class="waveform-lane-head">
-                    <span class="section-title">{{ t('gameNodes.audioDsp.spectrumTitle') }}</span>
-                    <div class="waveform-metrics">
-                      <span
-                        >LUFS: <b>{{ processedSpectrumAnalysis.lufsIntegrated }}</b></span
-                      >
-                      <span>
-                        {{ t('gameNodes.audioDsp.crestFactorLabel') }}:
-                        <b>{{ processedSpectrumAnalysis.crestFactorDb }} dB</b>
-                      </span>
-                    </div>
-                  </div>
-                  <div class="spectrum-bars-row">
-                    <div
-                      v-for="(band, idx) in processedSpectrumAnalysis.bands"
-                      :key="band.label"
-                      class="spectrum-col"
-                    >
-                      <div class="spectrum-bar-pair">
-                        <div
-                          class="spec-bar raw"
-                          :style="{
-                            height: `${Math.round((rawSpectrumAnalysis.bands[idx]?.level ?? 0.05) * 100)}%`
-                          }"
-                          :title="`Raw ${band.label}Hz: ${rawSpectrumAnalysis.bands[idx]?.db ?? -72} dB`"
-                        />
-                        <div
-                          class="spec-bar processed"
-                          :style="{ height: `${Math.round(band.level * 100)}%` }"
-                          :title="`Processed ${band.label}Hz: ${band.db} dB`"
-                        />
+              <details class="settings-group">
+                <summary>{{ t('gameNodes.workbench.audioAnalysis') }}</summary>
+                <div class="settings-content">
+                  <div class="audio-pro-grid">
+                    <div class="waveform-compare-card">
+                      <div class="waveform-lane-head">
+                        <span class="section-title">{{
+                          t('gameNodes.audioDsp.spectrumTitle')
+                        }}</span>
+                        <div class="waveform-metrics">
+                          <span
+                            >LUFS: <b>{{ processedSpectrumAnalysis.lufsIntegrated }}</b></span
+                          >
+                          <span>
+                            {{ t('gameNodes.audioDsp.crestFactorLabel') }}:
+                            <b>{{ processedSpectrumAnalysis.crestFactorDb }} dB</b>
+                          </span>
+                        </div>
                       </div>
-                      <span class="spec-freq-label">{{ band.label }}</span>
+                      <div class="spectrum-bars-row">
+                        <div
+                          v-for="(band, idx) in processedSpectrumAnalysis.bands"
+                          :key="band.label"
+                          class="spectrum-col"
+                        >
+                          <div class="spectrum-bar-pair">
+                            <div
+                              class="spec-bar raw"
+                              :style="{
+                                height: `${Math.round((rawSpectrumAnalysis.bands[idx]?.level ?? 0.05) * 100)}%`
+                              }"
+                              :title="`Raw ${band.label}Hz: ${rawSpectrumAnalysis.bands[idx]?.db ?? -72} dB`"
+                            />
+                            <div
+                              class="spec-bar processed"
+                              :style="{ height: `${Math.round(band.level * 100)}%` }"
+                              :title="`Processed ${band.label}Hz: ${band.db} dB`"
+                            />
+                          </div>
+                          <span class="spec-freq-label">{{ band.label }}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="waveform-compare-card">
+                      <div class="waveform-lane-head">
+                        <span class="section-title">{{
+                          t('gameNodes.audioDsp.spatialTitle')
+                        }}</span>
+                        <span class="spec-badge">
+                          {{ audioSpatialDistance }}m · Pan
+                          {{ audioSpatialPan >= 0 ? `+${audioSpatialPan}` : audioSpatialPan }} · Occ
+                          {{ Math.round(audioSpatialOcclusion * 100) }}%
+                        </span>
+                      </div>
+                      <div class="spatial-sliders">
+                        <label class="inline-slider">
+                          <span>{{ t('gameNodes.audioDsp.spatialDistance') }}</span>
+                          <input
+                            v-model.number="audioSpatialDistance"
+                            type="range"
+                            min="1"
+                            max="50"
+                            step="1"
+                          />
+                          <b>{{ audioSpatialDistance }}m</b>
+                        </label>
+                        <label class="inline-slider">
+                          <span>{{ t('gameNodes.audioDsp.spatialPan') }}</span>
+                          <input
+                            v-model.number="audioSpatialPan"
+                            type="range"
+                            min="-1"
+                            max="1"
+                            step="0.1"
+                          />
+                          <b>{{ audioSpatialPan.toFixed(1) }}</b>
+                        </label>
+                        <label class="inline-slider">
+                          <span>{{ t('gameNodes.audioDsp.spatialOcclusion') }}</span>
+                          <input
+                            v-model.number="audioSpatialOcclusion"
+                            type="range"
+                            min="0"
+                            max="0.95"
+                            step="0.05"
+                          />
+                          <b>{{ Math.round(audioSpatialOcclusion * 100) }}%</b>
+                        </label>
+                      </div>
                     </div>
                   </div>
                 </div>
-
-                <div class="waveform-compare-card">
-                  <div class="waveform-lane-head">
-                    <span class="section-title">{{ t('gameNodes.audioDsp.spatialTitle') }}</span>
-                    <span class="spec-badge">
-                      {{ audioSpatialDistance }}m · Pan
-                      {{ audioSpatialPan >= 0 ? `+${audioSpatialPan}` : audioSpatialPan }} · Occ
-                      {{ Math.round(audioSpatialOcclusion * 100) }}%
-                    </span>
-                  </div>
-                  <div class="spatial-sliders">
-                    <label class="inline-slider">
-                      <span>{{ t('gameNodes.audioDsp.spatialDistance') }}</span>
-                      <input
-                        v-model.number="audioSpatialDistance"
-                        type="range"
-                        min="1"
-                        max="50"
-                        step="1"
-                      />
-                      <b>{{ audioSpatialDistance }}m</b>
-                    </label>
-                    <label class="inline-slider">
-                      <span>{{ t('gameNodes.audioDsp.spatialPan') }}</span>
-                      <input
-                        v-model.number="audioSpatialPan"
-                        type="range"
-                        min="-1"
-                        max="1"
-                        step="0.1"
-                      />
-                      <b>{{ audioSpatialPan.toFixed(1) }}</b>
-                    </label>
-                    <label class="inline-slider">
-                      <span>{{ t('gameNodes.audioDsp.spatialOcclusion') }}</span>
-                      <input
-                        v-model.number="audioSpatialOcclusion"
-                        type="range"
-                        min="0"
-                        max="0.95"
-                        step="0.05"
-                      />
-                      <b>{{ Math.round(audioSpatialOcclusion * 100) }}%</b>
-                    </label>
-                  </div>
-                </div>
-              </div>
-
+              </details>
               <!-- SFX Variant Matrix Cards with Live Single-Variant Audition & Download -->
-              <div class="sfx-matrix-panel">
+              <div v-if="node.params.gameAudioDspMode === 'sfx_variants'" class="sfx-matrix-panel">
                 <div class="section-title">{{ t('gameNodes.workbench.sfxMatrixTitle') }}</div>
                 <div class="sfx-variant-cards">
                   <div v-for="v in sfxVariantsPlan" :key="v.variantId" class="sfx-card">
@@ -4257,38 +4373,41 @@
               </div>
 
               <!-- Engine Audio Randomizer Container Exporter -->
-              <div class="engine-export-panel">
-                <div class="engine-export-head">
-                  <span class="section-title">{{ t('gameNodes.audioDsp.engineExportTitle') }}</span>
-                  <div class="tab-pills">
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: audioEngineTab === 'godot' }"
-                      @click="audioEngineTab = 'godot'"
-                    >
-                      Godot 4 (.tres)
-                    </button>
-                    <button
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: audioEngineTab === 'unity' }"
-                      @click="audioEngineTab = 'unity'"
-                    >
-                      Unity (.json)
-                    </button>
-                    <button type="button" class="secondary-btn" @click="copyAudioEngineConfig">
-                      {{
-                        audioConfigCopied
-                          ? t('gameNodes.audioDsp.copiedHint')
-                          : t('gameNodes.audioDsp.copyConfigBtn')
-                      }}
-                    </button>
+              <details class="settings-group">
+                <summary>{{ t('gameNodes.workbench.engineExport') }}</summary>
+                <div class="settings-content">
+                  <div class="engine-export-panel">
+                    <div class="engine-export-head">
+                      <div class="tab-pills">
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          :class="{ active: audioEngineTab === 'godot' }"
+                          @click="audioEngineTab = 'godot'"
+                        >
+                          Godot 4 (.tres)
+                        </button>
+                        <button
+                          type="button"
+                          class="tab-pill"
+                          :class="{ active: audioEngineTab === 'unity' }"
+                          @click="audioEngineTab = 'unity'"
+                        >
+                          Unity (.json)
+                        </button>
+                        <button type="button" class="secondary-btn" @click="copyAudioEngineConfig">
+                          {{
+                            audioConfigCopied
+                              ? t('gameNodes.audioDsp.copiedHint')
+                              : t('gameNodes.audioDsp.copyConfigBtn')
+                          }}
+                        </button>
+                      </div>
+                    </div>
+                    <pre class="code-viewer compact">{{ activeAudioEngineExportCode }}</pre>
                   </div>
                 </div>
-                <pre class="code-viewer compact">{{ activeAudioEngineExportCode }}</pre>
-              </div>
-
+              </details>
               <div v-if="hostId" class="output-preview-wrap">
                 <GraphNodeOutputPreview :node="node" :host-id="hostId" />
               </div>
@@ -4298,7 +4417,6 @@
           <!-- Stage 3: game.levelMap -->
           <template v-else-if="node.typeId === 'game.levelMap'">
             <div class="stage-toolbar">
-              <span class="stage-title">{{ t('gameNodes.workbench.levelPreviewTitle') }}</span>
               <div class="tab-pills">
                 <span
                   class="spec-badge"
@@ -4337,18 +4455,15 @@
             <div class="stage-content">
               <div v-if="levelTab === 'map'" class="level-map-stage">
                 <div class="brush-toolbar">
-                  <span class="section-title">{{ t('gameNodes.levelMap.brushTitle') }}</span>
+                  <label class="brush-picker"
+                    >{{ t('gameNodes.levelMap.brushTitle') }}
+                    <select v-model="activeLevelBrush">
+                      <option v-for="brush in levelBrushOptions" :key="brush.id" :value="brush.id">
+                        {{ brush.label }}
+                      </option>
+                    </select>
+                  </label>
                   <div class="brush-pills">
-                    <button
-                      v-for="b in levelBrushOptions"
-                      :key="b.id"
-                      type="button"
-                      class="tab-pill"
-                      :class="{ active: activeLevelBrush === b.id }"
-                      @click="activeLevelBrush = b.id"
-                    >
-                      {{ b.label }}
-                    </button>
                     <button
                       type="button"
                       class="secondary-btn"
@@ -4412,8 +4527,12 @@
                 </div>
                 <div class="level-stats-bar">
                   <span>{{ liveLevelData.width }} × {{ liveLevelData.height }}</span>
-                  <span>Rooms: {{ liveLevelData.rooms.length }}</span>
-                  <span>Entities: {{ liveLevelData.entities.length }}</span>
+                  <span>{{
+                    t('gameNodes.workbench.rooms', { n: liveLevelData.rooms.length })
+                  }}</span>
+                  <span>{{
+                    t('gameNodes.workbench.entities', { n: liveLevelData.entities.length })
+                  }}</span>
                   <span>
                     {{
                       t('gameNodes.levelMap.walkableStat', {
@@ -4428,7 +4547,6 @@
                       })
                     }}
                   </span>
-                  <span>Seed: {{ liveLevelData.seed }}</span>
                 </div>
               </div>
               <pre v-else class="code-viewer">{{ liveLevelTmjJson }}</pre>
@@ -4899,32 +5017,6 @@
           </template>
         </main>
       </div>
-
-      <footer class="workbench-header">
-        <div class="header-left">
-          <span class="type-pill">{{ typeLabel }}</span>
-          <span class="spec-badge">{{ nodeBadge }}</span>
-          <input
-            v-model="localTitle"
-            type="text"
-            class="title-input"
-            :placeholder="typeLabel"
-            @change="persistTitle"
-          />
-        </div>
-
-        <div class="header-right">
-          <GraphNodeRunControl
-            :status="runStatus"
-            :is-running="isGraphRunning"
-            :blocked="blocked"
-            @toggle="onWorkbenchRunToggle"
-          />
-          <button type="button" class="done-btn" @click="onClose">
-            {{ t('gameNodes.workbench.doneBtn') }}
-          </button>
-        </div>
-      </footer>
     </template>
   </div>
   <div v-else class="dive-view empty-stage">
@@ -5089,44 +5181,26 @@ const effectiveImageAssetMode = computed(() => {
   return 'pbr_tile'
 })
 
-const nodeBadge = computed(() => {
-  switch (node.value?.typeId) {
-    case 'game.pbrTile':
-      return 'PBR + AutoTile'
-    case 'game.spriteProp':
-      return 'Stroke + Mips + Y-Sort'
-    case 'game.vfxAlpha':
-      return 'Flipbook + Alpha + LUT'
-    case 'game.audioDsp':
-      return (node.value.params.gameAudioDspMode ?? 'loop_bgm') === 'loop_bgm'
-        ? 'Loop BGM'
-        : `${node.value.params.gameAudioVariantCount ?? 4}× SFX`
-    case 'game.levelMap':
-      return `${node.value.params.gameLevelWidth ?? 32}×${node.value.params.gameLevelHeight ?? 20}`
-    case 'game.economy':
-      return `MC ${node.value.params.gameEconomyMonteCarloRuns ?? 40}×${node.value.params.gameEconomySteps ?? 50}t`
-    default:
-      return ''
-  }
-})
+const workbenchHeader = ref<HTMLElement | null>(null)
+const paramsVisible = ref(true)
+const compact = ref(false)
 
-const nodeHint = computed(() => {
-  switch (node.value?.typeId) {
-    case 'game.pbrTile':
-      return t('gameNodes.pbrTile.hint')
-    case 'game.spriteProp':
-      return t('gameNodes.spriteProp.hint')
-    case 'game.vfxAlpha':
-      return t('gameNodes.vfxAlpha.hint')
-    case 'game.audioDsp':
-      return t('gameNodes.audioDsp.hint')
-    case 'game.levelMap':
-      return t('gameNodes.levelMap.hint')
-    case 'game.economy':
-      return t('gameNodes.economy.hint')
-    default:
-      return ''
-  }
+function toggleParams(): void {
+  paramsVisible.value = !paramsVisible.value
+}
+function closeOverlay(): void {
+  if (compact.value) paramsVisible.value = false
+}
+watch(workbenchHeader, (root, _, onCleanup) => {
+  if (!root) return
+  const observer = new ResizeObserver(([entry]) => {
+    if (!entry) return
+    const narrow = entry.target.getBoundingClientRect().width < 760
+    if (narrow !== compact.value) paramsVisible.value = !narrow
+    compact.value = narrow
+  })
+  observer.observe(root)
+  onCleanup(() => observer.disconnect())
 })
 
 function patchParams(patch: Partial<GraphNodeParams>): void {
@@ -5160,7 +5234,7 @@ function randomizeLevelSeed(): void {
 }
 
 function onClose(): void {
-  editorDive?.popTo(-1)
+  if (editorDive) void editorDive.popTo(Math.max(-1, editorDive.frames.length - 2))
 }
 
 // --- 1. game.pbrTile stage state, 2.5D Point-Light PBR Shader & Physics/9-Slice Inspector ---
@@ -7815,10 +7889,6 @@ async function exportArtboardAsPng(): Promise<void> {
   downloadDataUrlFile(fullDataUrl, `${stem}_${res.width}x${res.height}.png`)
 }
 
-async function onWorkbenchRunToggle(): Promise<void> {
-  toggleRun()
-}
-
 const vfxLivePipeline = computed(() => {
   const current = node.value
   const frameCountRaw = Number(current?.params.gameVfxFrameCount ?? 8)
@@ -10203,6 +10273,8 @@ void [
 
 <style scoped>
 .game-workbench-dive {
+  --panel: var(--bg-panel);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -10211,137 +10283,167 @@ void [
   color: var(--text);
 }
 
-.workbench-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  height: 36px;
-  min-height: 36px;
-  max-height: 36px;
-  padding: 0 12px;
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  flex-shrink: 0;
-  overflow: hidden;
-}
-
-.header-left,
-.header-right {
+.workbench-header,
+.header-right,
+.back-btn,
+.sidebar-toggle,
+.brush-picker {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  flex-shrink: 0;
 }
-
-.workbench-header .spec-badge {
-  white-space: nowrap;
-  flex-shrink: 0;
+.workbench-header {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
 }
-
-.header-right :deep(.node-run-btn) {
+.header-right {
+  margin-left: auto;
+}
+.header-right :deep(.node-run-btn:not(.compact)) {
   width: auto;
-  height: 26px;
+  height: 30px;
   padding: 0 10px;
   border-radius: 6px;
-  font-size: 11px;
   white-space: nowrap;
 }
-
+.back-btn,
+.sidebar-toggle,
 .title-input {
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border: 1px solid transparent;
   color: var(--text);
-  font-size: 11px;
-  font-weight: 600;
-  min-width: 150px;
-}
-
-.type-pill {
-  font-size: 11px;
-  font-weight: 600;
-  height: 24px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--panel) 84%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  color: var(--text);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.tab-pill {
-  padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  background: transparent;
+  height: 30px;
+}
+.back-btn,
+.sidebar-toggle {
+  flex-shrink: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.sidebar-toggle {
+  color: var(--text-muted);
+}
+.sidebar-toggle[aria-expanded='true'] {
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+.title-input {
+  width: min(340px, 40%);
+  min-width: 0;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 6px;
+}
+.back-btn:hover,
+.sidebar-toggle:hover,
+.title-input:hover,
+.title-input:focus {
+  background: var(--bg-hover);
+}
+.tab-pill {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-muted);
   font-size: 12px;
-  white-space: nowrap;
   cursor: pointer;
 }
-
+.tab-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
 .tab-pill.active {
-  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
   font-weight: 600;
 }
-
-.done-btn {
-  height: 26px;
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
 .workbench-body {
+  display: grid;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 320px 1fr;
-  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
-
-.workbench-body.artboard-full-mode {
-  grid-template-columns: 1fr;
+.workbench-body.show-params:not(.compact) {
+  grid-template-columns: clamp(250px, 22%, 300px) minmax(0, 1fr);
 }
-
-.workbench-body.artboard-full-mode .workbench-stage {
-  height: 100%;
-  overflow: hidden;
-  padding: 4px 8px 6px;
-  gap: 4px;
+.workbench-sidebar {
+  padding: 16px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-panel);
+  overflow: auto;
+}
+.compact .workbench-sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 5;
+  width: min(280px, 90%);
   box-sizing: border-box;
 }
-
-.workbench-sidebar {
+.sidebar-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--overlay);
+  border: none;
+}
+.settings-group {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.settings-group summary {
+  cursor: pointer;
+  padding: 10px 0;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.settings-group summary:hover,
+.settings-group[open] summary {
+  color: var(--text);
+}
+.settings-group .hint {
+  overflow-wrap: anywhere;
+}
+.settings-content,
+.param-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
-  border-right: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  overflow-y: auto;
+  min-width: 0;
+  gap: 14px;
 }
-
-.sidebar-section-title,
+.param-card .settings-group + .settings-group {
+  margin-top: -10px;
+}
+.param-card .settings-group[open] {
+  padding-bottom: 10px;
+}
+.player-settings {
+  border: 0;
+}
+.player-settings summary {
+  padding: 6px;
+}
+.player-settings[open] {
+  flex-basis: 100%;
+}
+.player-settings .tab-pills {
+  justify-content: center;
+}
+.brush-picker {
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 .section-title {
   font-size: 11px;
   font-weight: 600;
@@ -10357,17 +10459,8 @@ void [
   line-height: 1.45;
 }
 
-.param-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--panel) 84%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-}
-
 .field {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -10375,7 +10468,12 @@ void [
 }
 
 .field input,
-.field select {
+.field select,
+.brush-picker select,
+.inline-slider select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
   padding: 6px 8px;
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
@@ -10386,7 +10484,7 @@ void [
 
 .grid2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -10418,6 +10516,10 @@ void [
   background: color-mix(in srgb, var(--panel) 88%, transparent);
 }
 
+.slider-head b {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .slider-field {
   display: flex;
   flex-direction: column;
@@ -10427,8 +10529,9 @@ void [
 
 .slider-head {
   display: flex;
+  gap: 8px;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .check-row {
@@ -10460,13 +10563,14 @@ void [
 }
 
 .workbench-stage {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 10px;
-  gap: 6px;
+  padding: 10px 16px;
+  gap: 16px;
 }
 
 .stage-toolbar {
@@ -10505,8 +10609,11 @@ void [
 
 .tile-grid-3x3 {
   display: grid;
-  grid-template-columns: repeat(3, 160px);
-  grid-template-rows: repeat(3, 160px);
+  width: min(480px, 100%);
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
@@ -10521,6 +10628,7 @@ void [
 }
 
 .pbr-light-controls {
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -10537,12 +10645,28 @@ void [
   align-items: center;
   gap: 8px;
   font-size: 12px;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.inline-slider input[type='range'] {
+  min-width: 60px;
+  width: clamp(80px, 16cqw, 140px);
+}
+
+.inline-slider select,
+.brush-picker select {
+  width: auto;
+}
+
+.light-sliders {
+  justify-content: center;
 }
 
 .pbr-light-canvas {
-  width: 480px;
-  height: 480px;
-  max-width: 100%;
+  width: min(480px, 100%, 60vh);
+  height: auto;
+  aspect-ratio: 1;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   cursor: crosshair;
@@ -10613,8 +10737,10 @@ void [
 }
 
 .tile-cell {
-  width: 160px;
-  height: 160px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   object-fit: cover;
   display: block;
 }
@@ -10622,7 +10748,7 @@ void [
 .pbr-channels-grid {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -10695,6 +10821,7 @@ void [
 
 .waveform-lane-head,
 .engine-export-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -10704,6 +10831,7 @@ void [
 }
 
 .waveform-metrics {
+  flex-wrap: wrap;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -10800,6 +10928,8 @@ void [
 
 .level-stats-bar {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 14px;
   font-size: 12px;
   color: var(--text-muted);
@@ -10957,11 +11087,12 @@ void [
 
 .audio-pro-grid {
   display: grid;
-  grid-template-columns: 1.25fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
   gap: 12px;
 }
 
 .spectrum-bars-row {
+  overflow-x: auto;
   display: grid;
   grid-template-columns: repeat(8, 1fr);
   gap: 8px;
@@ -11017,6 +11148,7 @@ void [
 }
 
 .level-canvas-container {
+  max-width: 100%;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -11051,6 +11183,10 @@ void [
   border-color: color-mix(in srgb, var(--danger, var(--accent)) 42%, transparent);
 }
 
+.brush-toolbar {
+  width: 100%;
+  justify-content: space-between;
+}
 .brush-toolbar,
 .brush-pills,
 .light-sliders {

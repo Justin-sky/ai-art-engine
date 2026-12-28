@@ -52,7 +52,11 @@ const heading = computed(() => {
   const first = steps.value[0]
   if (steps.value.length === 1) return first.label
   const kind = first.kind
-  if (kind && !failures.value && steps.value.every((step) => step.kind === kind))
+  if (
+    kind &&
+    (!failures.value || kind === 'shell') &&
+    steps.value.every((step) => step.kind === kind)
+  )
     return t('studio.chat.runStage.' + kind, { count: steps.value.length })
   return first.label + ' · ' + t('studio.chat.runStage.actions', { count: steps.value.length })
 })

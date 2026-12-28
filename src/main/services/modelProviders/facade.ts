@@ -146,6 +146,13 @@ const E_IMAGE_PROVIDER_FALLBACK = defErr<{
 )
 
 function isImageFailoverEligibleError(err: unknown): boolean {
+  // 未确认是否已计费的请求，即使错误包含网络故障信息也不可在备用通道再次提交。
+  if (
+    isAppError(err) &&
+    (err.code === 'provider.haryai.submit-unclear' ||
+      err.code === 'provider.atlascloud.submit-unclear')
+  )
+    return false
   const msg = err instanceof Error ? err.message : String(err ?? '')
   if (!msg) return false
   if (/Request was aborted|AbortError|ERR_CANCELED|\u8bf7\u6c42\u88ab\u4e2d\u65ad/i.test(msg)) {

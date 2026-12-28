@@ -10,13 +10,13 @@
  * 2. 【肉鸽全局战力包络线 vs 怪物膨胀墙 (Roguelike Power Envelope)】：
  *    - 模拟 1..N 层/波次中天胡(P90) / 均运(P50) / 非酋(P10) 构筑成长包络线 vs 关卡难度墙，
  *      自动标记「数值劝退墙」与「后期割草崩坏层」，并计算局外养成（Meta-Progression）通关局数。
- * 3. 【乘区公式边际收益与配表超模审计 (Multiplier Pipeline & Table Audit)】：
+ * 3. 【乘区公式边际收益与配表超模审计 (Multiplier Pipeline & Table Audit)】： // cjk-ok
  *    - 自定义属性与乘区阶段公式、自动计算每项属性的边际收益 ROI 与最优加点拐点轨迹，
  *      并对卡牌/随从/式神/武器配表进行费效比偏离审计（抓出超模卡与废卡）。
  * 4. 【多维概率、保底与御魂词条强化模拟器 (Gacha / Sub-stat / Draft Pool)】：
  *    - 抽卡大小保底与奥术之尘折算、阴阳师御魂/圣遗物 +15 满速词条强化期望体力、肉鸽商店 Reroll 凑羁绊成型率。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   analyzeMultiplierPipeline,
@@ -58,19 +58,26 @@ import {
   simulateMxBossIntentTimelineAndPollution,
   simulateMxJokerSlotOrderAndPlanetTable,
   simulateMxPvpMatchupAndNashEquilibrium,
+  synthesizeMxWorkbenchFromPrompt,
+  normalizeMxNumericalWorkbench,
   solveMxCombatTargetGoalSeek,
   solveMxEnvelopeTargetGoalSeek,
   solveMxSingleTurnLethalAndOrderSkill,
   type MxCombatKernelKind,
+  type MxDeckCardSpec,
+  type MxManaCurveCardSpec,
   type MxEnemyMechanismKind,
   type MxLootRollMode,
   type MxNumericalWorkbench,
   type MxRelicTriggerPreset,
   type MxWorkbenchPresetId
 } from '@shared/gameAssets'
+import { promptConfirm } from '../../../composables/useStudioPrompt'
+import { combatTurnSummary } from './numericalMetrics'
 import { useMxStudioStore } from './mxStudioStore'
 import MxCardDesignLabPanel from './MxCardDesignLabPanel.vue'
 
+const props = defineProps<{ standalone?: boolean }>()
 const { locale } = useI18n()
 const s = useMxStudioStore()
 
@@ -82,7 +89,29 @@ function L(zh: string, en: string): string {
 const activeSubTab = ref<'combat' | 'envelope' | 'multiplier' | 'loot' | 'card_lab'>('combat')
 const aiPromptBarOpen = ref(false)
 const wbExportMenuOpen = ref(false)
-const syncCanvasOnPreset = ref(true)
+const syncCanvasOnPreset = ref(false)
+const toolsOpen = ref(false)
+const tableOpen = ref(false)
+watch(
+  activeSubTab,
+  () => {
+    tableOpen.value = false
+  },
+  { flush: 'sync' }
+)
+const hasTable = computed(() => ['combat', 'envelope', 'multiplier'].includes(activeSubTab.value))
+const resultsLabel = computed(
+  () => (activeSubTab.value === 'multiplier' ? L('乘区公式', 'Formulas') : L('模拟曲线', 'Chart')) // cjk-ok
+) // cjk-ok
+const dataLabel = computed(
+  () =>
+    activeSubTab.value === 'combat'
+      ? L('战斗配表', 'Battle data') // cjk-ok
+      : activeSubTab.value === 'envelope'
+        ? L('关卡明细', 'Level data') // cjk-ok
+        : L('实体配表', 'Entities') // cjk-ok
+) // cjk-ok
+
 const liveFollowStep = ref(false)
 const selectedCanvasSourceNodeId = ref('')
 const selectedWorkbenchTargetAttr = ref('')
@@ -93,14 +122,41 @@ const selectedCanvasTargetNodeId = ref('')
 const bridgeFeedback = ref('')
 const oneSentencePrompt = ref('')
 
-function runOneSentenceWorkbench(): void {
+async function confirmReplacement(name: string): Promise<boolean> {
+  return promptConfirm({
+    title: name,
+    message: syncCanvasOnPreset.value
+      ? L(
+          '本次替换会覆盖当前模拟参数和机制画布。确定继续？', // cjk-ok
+          'Replace the simulation and the mechanics canvas?'
+        ) // cjk-ok
+      : L(
+          '本次替换会覆盖当前模拟参数和战斗配表。确定继续？', // cjk-ok
+          'Replace the current simulation settings and combat data?'
+        ), // cjk-ok
+    confirmLabel: L('替换', 'Replace') // cjk-ok
+  })
+}
+
+function replaceSimulation(next: MxNumericalWorkbench): void {
+  s.mutate((doc) => {
+    doc.workbench = { ...next, domainTables: doc.workbench?.domainTables }
+  })
+}
+
+async function runOneSentenceWorkbench(): Promise<void> {
   const prompt = oneSentencePrompt.value.trim()
   if (!prompt) return
   if (isMxDeltaPatchPrompt(prompt)) {
     runOneSentenceDeltaPatch()
     return
   }
-  const res = s.applyWorkbenchPrompt(prompt, syncCanvasOnPreset.value)
+  if (!(await confirmReplacement(uiText.value.oneSentenceBtn))) return
+  const res = props.standalone
+    ? synthesizeMxWorkbenchFromPrompt(prompt, wb.value.activePresetId)
+    : s.applyWorkbenchPrompt(prompt, syncCanvasOnPreset.value)
+  if (props.standalone) replaceSimulation(res)
+  activeUserPresetId.value = ''
   bridgeFeedback.value = L(
     `已根据「${prompt}」一键生成整套数值体系 (${res.activePresetId})`, // cjk-ok
     `Synthesized full numerical suite from "${prompt}" (${res.activePresetId})`
@@ -155,7 +211,7 @@ function restoreBaselineSnapshot(): void {
   if (!pinnedBaselineWb.value) return
   const snap = JSON.parse(JSON.stringify(pinnedBaselineWb.value))
   s.mutate((d) => {
-    d.workbench = snap
+    d.workbench = { ...snap, domainTables: d.workbench?.domainTables }
   }, 'wbRestoreBaseline')
   bridgeFeedback.value = L(
     '↺ 已回滚还原至 v1.0 基线快照', // cjk-ok
@@ -226,6 +282,7 @@ function copyNarrativeBriefToClipboard(): void {
 function jumpToShortDramaView(
   target: 'level_curve' | 'envelope_floors' | 'trump_cards' | 'climax_sim' | 'encounters'
 ): void {
+  toolsOpen.value = false
   if (target === 'level_curve') {
     activeSubTab.value = 'envelope'
     envelopeRightView.value = 'level_curve'
@@ -242,6 +299,7 @@ function jumpToShortDramaView(
     activeSubTab.value = 'loot'
     lootRightView.value = 'histogram'
   }
+  tableOpen.value = true
 }
 
 const canvasBridgeNodes = computed(() =>
@@ -330,10 +388,11 @@ function mutateWb(fn: (w: MxNumericalWorkbench) => void, key = 'wb'): void {
 
 function selectPreset(id: MxWorkbenchPresetId): void {
   activeUserPresetId.value = ''
-  s.applyWorkbenchPreset(id, syncCanvasOnPreset.value)
+  if (props.standalone) replaceSimulation(createMxWorkbenchPreset(id))
+  else s.applyWorkbenchPreset(id, syncCanvasOnPreset.value)
   bridgeFeedback.value = syncCanvasOnPreset.value
     ? L('已同步切换上方画布节点与下方数值模型', 'Synced top canvas topology & bottom workbench') // cjk-ok
-    : L('已切换下方数值预设', 'Switched workbench preset') // cjk-ok
+    : L('已切换数值预设', 'Switched workbench preset') // cjk-ok
 }
 
 function setCombatKernel(k: MxCombatKernelKind): void {
@@ -367,6 +426,8 @@ watch(
 )
 
 const combatRes = computed(() => runMxCombatKernelSimulation(wb.value.combatKernel))
+const missedTurnLabel = computed(() => D('未击杀', 'No kill', '未达高潮', 'Not reached')) // cjk-ok
+const combatTurns = computed(() => combatTurnSummary(combatRes.value, missedTurnLabel.value))
 const counterMatrixRes = computed(() => runMxEncounterCounterMatrix(debouncedCombatKernel.value))
 const deckRemovalRoiRes = computed(() => runMxDeckRemovalRoiAnalysis(debouncedCombatKernel.value))
 const archetypeMatrixRes = computed(() => runMxArchetypeBalanceMatrix(debouncedCombatKernel.value))
@@ -428,8 +489,24 @@ function setRelicTriggerPreset(preset: MxRelicTriggerPreset): void {
   }, 'wbRelicPreset')
 }
 
+const combatSuggestion = ref<ReturnType<typeof solveMxCombatTargetGoalSeek>>()
+const growthSuggestion = ref<ReturnType<typeof solveMxEnvelopeTargetGoalSeek>>()
+watch(
+  [wb, goalSeekWinRate, goalSeekClearRate, activeSubTab],
+  () => {
+    combatSuggestion.value = undefined
+    growthSuggestion.value = undefined
+  },
+  { deep: true }
+)
+
 function runCombatGoalSeek(): void {
-  const solved = solveMxCombatTargetGoalSeek(wb.value.combatKernel, goalSeekWinRate.value)
+  combatSuggestion.value = solveMxCombatTargetGoalSeek(wb.value.combatKernel, goalSeekWinRate.value)
+}
+
+function applyCombatGoalSeek(): void {
+  const solved = combatSuggestion.value
+  if (!solved) return
   mutateWb((w) => {
     if (w.combatKernel.kernel === 'deck_cycle') {
       w.combatKernel.enemyHp = solved.recommendedEnemyHp
@@ -439,21 +516,21 @@ function runCombatGoalSeek(): void {
       w.combatKernel.targetEnemyHp = solved.recommendedEnemyHp
     }
   }, 'wbCombatGoalSeek')
-  bridgeFeedback.value = L(
-    `🎯 逆向求解完成：目标胜率 ${solved.targetWinRatePct}% → 敌方血量 ${solved.previousEnemyHp} ➔ ${solved.recommendedEnemyHp} (实测胜率 ${solved.achievedWinRatePct}%, TTK ${solved.achievedTtkP50}T)`, // cjk-ok
-    `🎯 Goal-Seek solved: Target Win ${solved.targetWinRatePct}% → Enemy HP ${solved.previousEnemyHp} ➔ ${solved.recommendedEnemyHp} (Actual ${solved.achievedWinRatePct}%, TTK ${solved.achievedTtkP50}T)`
-  )
 }
 
 function runEnvelopeGoalSeek(): void {
-  const solved = solveMxEnvelopeTargetGoalSeek(wb.value.roguelikeEnvelope, goalSeekClearRate.value)
+  growthSuggestion.value = solveMxEnvelopeTargetGoalSeek(
+    wb.value.roguelikeEnvelope,
+    goalSeekClearRate.value
+  )
+}
+
+function applyEnvelopeGoalSeek(): void {
+  const solved = growthSuggestion.value
+  if (!solved) return
   mutateWb((w) => {
     w.roguelikeEnvelope.enemyGrowthRate = solved.recommendedGrowthRate
   }, 'wbEnvelopeGoalSeek')
-  bridgeFeedback.value = L(
-    `🎯 逆向求解完成：目标首通率 ${solved.targetClearRatePct}% → 怪物膨胀率 ${solved.previousGrowthRate}x ➔ ${solved.recommendedGrowthRate}x (实测首通 ${solved.achievedClearRatePct}%)`, // cjk-ok
-    `🎯 Goal-Seek solved: Target Clear ${solved.targetClearRatePct}% → Enemy Growth ${solved.previousGrowthRate}x ➔ ${solved.recommendedGrowthRate}x (Actual ${solved.achievedClearRatePct}%)`
-  )
 }
 
 function exportFullGameDataTables(): void {
@@ -630,8 +707,14 @@ const currentPresetTooltip = computed(() => {
   return isZh.value ? pr.descZh : pr.descEn
 })
 
-function onPresetDropdownChange(e: Event): void {
-  const val = (e.target as HTMLSelectElement).value
+async function onPresetDropdownChange(e: Event): Promise<void> {
+  const select = e.target as HTMLSelectElement
+  const val = select.value
+  const name = select.selectedOptions[0]?.text ?? uiText.value.presetLabel
+  select.value = activeUserPresetId.value
+    ? `user:${activeUserPresetId.value}`
+    : wb.value.activePresetId
+  if (!(await confirmReplacement(name))) return
   if (val.startsWith('user:')) {
     const uid = val.slice(5)
     const found = savedUserPresets.value.find((p) => p.id === uid)
@@ -659,7 +742,8 @@ function persistUserPresets(): void {
   }
 }
 
-function initBlankCustomWorkbench(): void {
+async function initBlankCustomWorkbench(): Promise<void> {
+  if (!(await confirmReplacement(uiText.value.newBlankBtn))) return
   mutateWb((w) => {
     w.multiplier.title = L('我的原创数值体系', 'My Custom Numerical System') // cjk-ok
     w.multiplier.attributes = [
@@ -788,10 +872,7 @@ function saveCurrentAsUserPreset(): void {
 
 function loadUserPreset(preset: MxSavedUserPreset): void {
   activeUserPresetId.value = preset.id
-  mutateWb((w) => {
-    const clone = JSON.parse(JSON.stringify(preset.workbench)) as MxNumericalWorkbench
-    Object.assign(w, clone)
-  }, `loadUserPreset:${preset.id}`)
+  replaceSimulation(normalizeMxNumericalWorkbench(JSON.parse(JSON.stringify(preset.workbench))))
   bridgeFeedback.value = L(
     `已加载自定义预设「${preset.name}」`,
     `Loaded custom preset "${preset.name}"`
@@ -836,14 +917,14 @@ function onJsonFileChange(ev: Event): void {
   const file = input.files?.[0]
   if (!file) return
   const reader = new FileReader()
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
       const parsed = JSON.parse(String(reader.result ?? ''))
       const incoming = (parsed?.workbench ?? parsed) as MxNumericalWorkbench
       if (incoming && incoming.multiplier && incoming.combatKernel && incoming.roguelikeEnvelope) {
-        mutateWb((w) => {
-          Object.assign(w, incoming)
-        }, 'importWbJson')
+        if (!(await confirmReplacement(file.name))) return
+        replaceSimulation(normalizeMxNumericalWorkbench(incoming))
+        activeUserPresetId.value = ''
         bridgeFeedback.value = L(
           '📥 已成功导入自定义数值体系 JSON 工程',
           '📥 Imported custom workbench JSON project'
@@ -859,7 +940,7 @@ function onJsonFileChange(ev: Event): void {
 interface MxBaselineSnapshot {
   pinnedAt: string
   winRatePct: number
-  ttkP50: number
+  ttkP50: number | null
   firstRunClearRatePct: number
   metaRunsTo50PctClear: number
   finalOutput: number
@@ -874,7 +955,7 @@ function pinBaselineSnapshot(): void {
   baselineSnap.value = {
     pinnedAt: new Date().toLocaleTimeString(),
     winRatePct: combatRes.value.winRatePct,
-    ttkP50: combatRes.value.ttkP50,
+    ttkP50: combatTurns.value.median,
     firstRunClearRatePct: envelopeRes.value.firstRunClearRatePct,
     metaRunsTo50PctClear: envelopeRes.value.metaRunsTo50PctClear,
     finalOutput: multRes.value.finalOutput,
@@ -986,21 +1067,20 @@ function isDeckColBool(col: string): boolean {
   return Boolean(DECK_BUILTIN_COL_META[col]?.isBool)
 }
 
-function getDeckCardColVal(card: Record<string, any>, col: string): number {
-  if (col in DECK_BUILTIN_COL_META) {
+function getDeckCardColVal(card: MxDeckCardSpec, col: string): number {
+  if (Object.prototype.hasOwnProperty.call(DECK_BUILTIN_COL_META, col)) {
     if (col === 'hits') return Number(card.hits ?? 1)
-    return Number(card[col] ?? 0)
+    return Number(card[col as keyof MxDeckCardSpec] ?? 0)
   }
   return Number(card.customStats?.[col] ?? 0)
 }
 
 function setDeckCardColVal(cardId: string, col: string, val: number | boolean): void {
   mutateWb((w) => {
-    const target = w.combatKernel.deckCards.find((x) => x.id === cardId) as
-      Record<string, any> | undefined
+    const target = w.combatKernel.deckCards.find((x) => x.id === cardId)
     if (!target) return
-    if (col in DECK_BUILTIN_COL_META) {
-      target[col] = val
+    if (Object.prototype.hasOwnProperty.call(DECK_BUILTIN_COL_META, col)) {
+      Object.assign(target, { [col]: val })
     } else {
       if (!target.customStats) target.customStats = {}
       target.customStats[col] = Number(val) || 0
@@ -1055,20 +1135,19 @@ function isManaColBool(col: string): boolean {
   return Boolean(MANA_BUILTIN_COL_META[col]?.isBool)
 }
 
-function getManaCardColVal(card: Record<string, any>, col: string): number {
-  if (col in MANA_BUILTIN_COL_META) {
-    return Number(card[col] ?? 0)
+function getManaCardColVal(card: MxManaCurveCardSpec, col: string): number {
+  if (Object.prototype.hasOwnProperty.call(MANA_BUILTIN_COL_META, col)) {
+    return Number(card[col as keyof MxManaCurveCardSpec] ?? 0)
   }
   return Number(card.customStats?.[col] ?? 0)
 }
 
 function setManaCardColVal(cardId: string, col: string, val: number | boolean): void {
   mutateWb((w) => {
-    const target = w.combatKernel.manaCurveDeck.find((x) => x.id === cardId) as
-      Record<string, any> | undefined
+    const target = w.combatKernel.manaCurveDeck.find((x) => x.id === cardId)
     if (!target) return
-    if (col in MANA_BUILTIN_COL_META) {
-      target[col] = val
+    if (Object.prototype.hasOwnProperty.call(MANA_BUILTIN_COL_META, col)) {
+      Object.assign(target, { [col]: val })
     } else {
       if (!target.customStats) target.customStats = {}
       target.customStats[col] = Number(val) || 0
@@ -1595,8 +1674,8 @@ function exportTableCsv(target: 'deck' | 'mana' | 'action' | 'audit'): void {
         String(c.count),
         ...cols.map((col) =>
           isDeckColBool(col)
-            ? String(Boolean((c as Record<string, any>)[col]))
-            : String(getDeckCardColVal(c as Record<string, any>, col))
+            ? String(Boolean(getDeckCardColVal(c, col)))
+            : String(getDeckCardColVal(c, col))
         )
       ])
     })
@@ -1610,8 +1689,8 @@ function exportTableCsv(target: 'deck' | 'mana' | 'action' | 'audit'): void {
         String(c.count),
         ...cols.map((col) =>
           isManaColBool(col)
-            ? String(Boolean((c as Record<string, any>)[col]))
-            : String(getManaCardColVal(c as Record<string, any>, col))
+            ? String(Boolean(getManaCardColVal(c, col)))
+            : String(getManaCardColVal(c, col))
         )
       ])
     })
@@ -1769,7 +1848,7 @@ function onCsvFileChange(ev: Event): void {
           w.combatKernel.deckActiveColumns = colIndices.map((c) => c.col)
         }
         w.combatKernel.deckCards = dataRows.map((r, rIdx) => {
-          const card: Record<string, any> = {
+          const card: MxDeckCardSpec & { customStats: Record<string, number> } = {
             id: `csv_dcard_${Date.now()}_${rIdx}`,
             name: r[nameIdx] || `Card ${rIdx + 1}`,
             cost: Math.max(0, Number(r[costIdx]) || 0),
@@ -1788,14 +1867,14 @@ function onCsvFileChange(ev: Event): void {
           for (const ci of colIndices) {
             const rawVal = r[ci.idx] ?? '0'
             if (isDeckColBool(ci.col)) {
-              card[ci.col] = rawVal === 'true' || rawVal === '1'
-            } else if (ci.col in DECK_BUILTIN_COL_META) {
-              card[ci.col] = Number(rawVal) || 0
+              Object.assign(card, { [ci.col]: rawVal === 'true' || rawVal === '1' })
+            } else if (Object.prototype.hasOwnProperty.call(DECK_BUILTIN_COL_META, ci.col)) {
+              Object.assign(card, { [ci.col]: Number(rawVal) || 0 })
             } else {
               card.customStats[ci.col] = Number(rawVal) || 0
             }
           }
-          return card as any
+          return card
         })
       }, 'importDeckCsv')
     } else {
@@ -1815,7 +1894,7 @@ function onCsvFileChange(ev: Event): void {
           w.combatKernel.manaActiveColumns = colIndices.map((c) => c.col)
         }
         w.combatKernel.manaCurveDeck = dataRows.map((r, rIdx) => {
-          const card: Record<string, any> = {
+          const card: MxManaCurveCardSpec & { customStats: Record<string, number> } = {
             id: `csv_mcard_${Date.now()}_${rIdx}`,
             name: r[nameIdx] || `Card ${rIdx + 1}`,
             manaCost: Math.max(0, Number(r[costIdx]) || 0),
@@ -1830,14 +1909,14 @@ function onCsvFileChange(ev: Event): void {
           for (const ci of colIndices) {
             const rawVal = r[ci.idx] ?? '0'
             if (isManaColBool(ci.col)) {
-              card[ci.col] = rawVal === 'true' || rawVal === '1'
-            } else if (ci.col in MANA_BUILTIN_COL_META) {
-              card[ci.col] = Number(rawVal) || 0
+              Object.assign(card, { [ci.col]: rawVal === 'true' || rawVal === '1' })
+            } else if (Object.prototype.hasOwnProperty.call(MANA_BUILTIN_COL_META, ci.col)) {
+              Object.assign(card, { [ci.col]: Number(rawVal) || 0 })
             } else {
               card.customStats[ci.col] = Number(rawVal) || 0
             }
           }
-          return card as any
+          return card
         })
       }, 'importManaCsv')
     }
@@ -2015,6 +2094,7 @@ async function runHighPrecisionStressAudit(): Promise<void> {
     ...wb.value.combatKernel,
     runs: 1500
   })
+  const highTurns = combatTurnSummary(highCombat, missedTurnLabel.value)
   stressAuditProgress.value = 45
   await new Promise((r) => setTimeout(r, 18))
 
@@ -2040,8 +2120,8 @@ async function runHighPrecisionStressAudit(): Promise<void> {
   }, 'highPrecisionStressAudit')
 
   bridgeFeedback.value = L(
-    `🔬 1500局高精度压力审计完成：胜率 ${highCombat.winRatePct}% (TTK P50=${highCombat.ttkP50}T) | 首通率 ${highEnv.firstRunClearRatePct}% | 毕业消耗 P50=${highLoot.costP50}`, // cjk-ok
-    `🔬 1,500-Run Stress Audit Done: Win ${highCombat.winRatePct}% (TTK=${highCombat.ttkP50}T) | Clear ${highEnv.firstRunClearRatePct}% | Loot Cost P50=${highLoot.costP50}`
+    `1500 局模拟 · 胜率 ${highCombat.winRatePct}%（P50 ${highTurns.shortLabel}） · 首通率 ${highEnv.firstRunClearRatePct}% · 毕业消耗 P50 ${highLoot.costP50}`, // cjk-ok
+    `1,500 runs · Win ${highCombat.winRatePct}% (P50 ${highTurns.shortLabel}) · Clear ${highEnv.firstRunClearRatePct}% · Loot cost P50 ${highLoot.costP50}`
   )
   await new Promise((r) => setTimeout(r, 160))
   stressAuditRunning.value = false
@@ -2067,10 +2147,13 @@ function onCombatSvgClick(): void {
   const pts = combatRes.value.turnSeries
   if (idx === null || !pts[idx]) return
   selectedCombatTurn.value = pts[idx]!.turn
+  tableOpen.value = true
   if (wb.value.combatKernel.kernel === 'deck_cycle') {
     deckRightView.value = 'battle_log'
   } else if (wb.value.combatKernel.kernel === 'mana_tempo') {
     manaRightView.value = 'battle_log'
+  } else {
+    actionBarRightView.value = 'timeline'
   }
 }
 
@@ -2108,6 +2191,8 @@ function onEnvelopeSvgClick(): void {
   const pts = envelopeRes.value.floorSeries
   if (idx === null || !pts[idx]) return
   selectedEnvelopeFloor.value = pts[idx]!.floor
+  envelopeRightView.value = 'floors'
+  tableOpen.value = true
 }
 
 const hoveredEnvelopePoint = computed(() => {
@@ -2125,12 +2210,84 @@ const hoveredEnvelopePoint = computed(() => {
   }
 })
 
+let feedbackTimer: ReturnType<typeof setTimeout> | undefined
+watch(bridgeFeedback, (message) => {
+  clearTimeout(feedbackTimer)
+  if (message)
+    feedbackTimer = setTimeout(() => {
+      bridgeFeedback.value = ''
+    }, 4400)
+})
+onBeforeUnmount(() => {
+  clearTimeout(feedbackTimer)
+  if (matrixDebounceTimer) clearTimeout(matrixDebounceTimer)
+  if (snapshotDiffTimer) clearTimeout(snapshotDiffTimer)
+})
+
+const zhKpiLabels: Record<string, string> = {
+  'Avg HP Lost': '平均损失生命', // cjk-ok
+  'Energy Util %': '能量利用率 %', // cjk-ok
+  'Deck Cycle Turns': '牌库循环回合', // cjk-ok
+  'Curve-Out Rate %': '按费出牌率 %', // cjk-ok
+  'Mana Float %': '法力闲置率 %', // cjk-ok
+  'Turn 5 Board Stats': '第 5 回合场面战力', // cjk-ok
+  'Orb Sufficiency %': '鬼火充足率 %', // cjk-ok
+  'Safe 2nd SPD >=': '安全二速 ≥', // cjk-ok
+  'Cycle Burst DMG': '单轮爆发伤害' // cjk-ok
+}
+
+function kpiLabel(label: string): string {
+  return isZh.value ? (zhKpiLabels[label] ?? label) : label
+}
+
 const uiText = computed(() => ({
-  presetLabel: L('旗舰数值预设:', 'Genre Preset:'), // cjk-ok
-  presetGroupBuiltin: L('官方旗舰预设 (6大经典品类)', 'Built-in Flagship Presets'), // cjk-ok
+  cascade: L('同步全流程', 'Full Cascade'), // cjk-ok
+  bridgeOut: L('乘区产出', 'Pipeline Output'), // cjk-ok
+  bridgeWin: L('模拟胜率%', 'Win Rate %'), // cjk-ok
+  bridgeTtk: L('击杀回合TTK', 'TTK P50'), // cjk-ok
+  bridgeCost: L('期望消耗', 'Expected Cost'), // cjk-ok
+  bridgeClear: L('首局通关率%', '1st Clear %'), // cjk-ok
+  bossMechanism: L('敌方机制', 'Boss Mechanism'), // cjk-ok
+  standardBoss: L('标准单体', 'Standard Boss'), // cjk-ok
+  runUnit: isZh.value ? '局' : 'runs', // cjk-ok
+  lineup: L('式神/角色阵容表', 'Unit Lineup'), // cjk-ok
+  timeline: L('行动排轴日志', 'Action Timeline'), // cjk-ok
+  importCsv: isZh.value ? '导入 CSV' : 'Import CSV', // cjk-ok
+  exportCsv: isZh.value ? '导出 CSV' : 'Export CSV', // cjk-ok
+  manaDeck: L('法力曲线卡组表', 'Mana Curve Deck'), // cjk-ok
+  statRoi: L('属性乘区与边际收益 (ROI)', 'Stat Multipliers & ROI'), // cjk-ok
+  balance: L('自动配平', 'Balance'), // cjk-ok
+  shortPreset: {
+    slay_the_spire_dbg: L('构筑牌组 · DBG', 'Deck builder · DBG'), // cjk-ok
+    hearthstone_tcg: L('法力曲线 · TCG', 'Mana curve · TCG'), // cjk-ok
+    onmyoji_atb: L('行动条 · ATB', 'Action bar · ATB'), // cjk-ok
+    balatro_roguelike: L('筹码与倍率', 'Chips & multipliers'), // cjk-ok
+    survivor_brotato: L('波次生存', 'Wave survival'), // cjk-ok
+    short_drama_progression: L('叙事成长', 'Story progression') // cjk-ok
+  },
+  moreTools: L('工具', 'Tools'), // cjk-ok
+  parameters: L('模拟参数', 'Parameters'), // cjk-ok
+  simulationResult: L('模拟结果', 'Results'), // cjk-ok
+  combatPrimary:
+    wb.value.combatKernel.kernel === 'mana_tempo'
+      ? L('场面战力', 'Board power') // cjk-ok
+      : L('伤害', 'Damage'), // cjk-ok
+  combatSecondary:
+    wb.value.combatKernel.kernel === 'mana_tempo'
+      ? L('按费出牌率', 'On curve') // cjk-ok
+      : wb.value.combatKernel.kernel === 'action_bar'
+        ? L('击杀率', 'Kill rate') // cjk-ok
+        : L('平均格挡', 'Avg. block'), // cjk-ok
+  growthPrimary: L('玩家战力', 'Player power'), // cjk-ok
+  growthSecondary: L('敌方战力', 'Enemy power'), // cjk-ok
+  seekApply: L('应用建议', 'Apply'), // cjk-ok
+  seekPreview: L('预计', 'Estimate'), // cjk-ok
+  seekDismiss: L('取消', 'Dismiss'), // cjk-ok
+  presetLabel: L('预设', 'Preset'), // cjk-ok
+  presetGroupBuiltin: L('内置预设', 'Built-in presets'), // cjk-ok
   presetGroupUser: L('★ 我的自建预设', '★ My Custom Presets'), // cjk-ok
   deleteUserPresetTip: L('删除当前选中的自建预设', 'Delete selected custom preset'), // cjk-ok
-  newBlankBtn: L('从零自建空白体系', 'New Blank System'), // cjk-ok
+  newBlankBtn: L('新建自定义模型', 'New model'), // cjk-ok
   newBlankTip: L(
     '清空预置数据，从零搭建你自己的原创游戏数值体系', // cjk-ok
     'Start a clean blank custom numerical system from scratch'
@@ -2184,8 +2341,8 @@ const uiText = computed(() => ({
     'Click point to highlight episode act'
   ), // cjk-ok
   tabCombat: D(
-    '① 战斗调度内核', // cjk-ok
-    '1. Combat Kernels',
+    '战斗', // cjk-ok
+    'Combat',
     '① 名场面打脸推演', // cjk-ok
     '1. Climax Face-Slap Sim'
   ), // cjk-ok
@@ -2196,8 +2353,8 @@ const uiText = computed(() => ({
     '1. Climax Confrontation Kernels (Trump Reveal / Tension Curve / Multi-Role Axis)'
   ),
   tabEnvelope: D(
-    '② 肉鸽战力包络', // cjk-ok
-    '2. Roguelike Envelope',
+    '成长', // cjk-ok
+    'Progression',
     `② ${wb.value.roguelikeEnvelope.levelMax || 200}章战力与卡点包络`, // cjk-ok
     `2. ${wb.value.roguelikeEnvelope.levelMax || 200}-Ch Power & Cliffhangers`
   ), // cjk-ok
@@ -2208,8 +2365,8 @@ const uiText = computed(() => ({
     `2. ${wb.value.roguelikeEnvelope.levelMax || 200}-Ch Protagonist Growth vs. Villain Scaling Wall & Paywall Cliffhangers`
   ),
   tabMultiplier: D(
-    '③ 乘区与配表审计', // cjk-ok
-    '3. Multiplier & Audit',
+    '乘区', // cjk-ok
+    'Modifiers',
     '③ 角色乘区与底牌审计', // cjk-ok
     '3. Character Multiplier & Trumps'
   ), // cjk-ok
@@ -2220,8 +2377,8 @@ const uiText = computed(() => ({
     '3. Protagonist Growth Multiplier Formula & Trump Card Audit'
   ),
   tabLoot: D(
-    '④ 抽卡保底与词条', // cjk-ok
-    '4. Gacha & Sub-stats',
+    '掉落', // cjk-ok
+    'Loot',
     '④ 奇遇人脉与付费转化', // cjk-ok
     '4. Encounters, Backing & Paywall'
   ), // cjk-ok
@@ -2237,31 +2394,32 @@ const uiText = computed(() => ({
     'Write WinRate, TTK, FinalOutput, ExpectedCost & ClearRate into Macro Diagram Params'
   ),
   kernelDeck: D(
-    '牌库洗抽内核 (杀戮尖塔 DBG)', // cjk-ok
-    'Deck-Cycle (Slay the Spire DBG)',
+    '牌库循环', // cjk-ok
+    'Deck cycle',
     '底牌亮出内核 (名场面反转链)', // cjk-ok
     'Trump-Card Reveal Kernel'
   ), // cjk-ok
   kernelMana: D(
-    '法力曲线内核 (炉石传说 TCG)', // cjk-ok
-    'Mana-Tempo (Hearthstone TCG)',
+    '法力曲线', // cjk-ok
+    'Mana curve',
     '情绪蓄能内核 (铺垫→高潮节奏)', // cjk-ok
     'Tension-Curve Pacing Kernel'
   ), // cjk-ok
   kernelAction: D(
-    '行动条+鬼火内核 (阴阳师/星铁 ATB)', // cjk-ok
-    'Action-Bar & Orbs (Onmyoji ATB)',
+    '行动条', // cjk-ok
+    'Action bar',
     '群像交锋出手轴 (多方势力博弈)', // cjk-ok
     'Multi-Faction Turn Axis'
   ), // cjk-ok
-  winRate: D('模拟胜率 / 斩杀率', 'Win / Lethal Rate', '名场面反转打脸率', 'Climax Reversal Win%'), // cjk-ok
+  winRate: D('胜率', 'Win rate', '名场面反转打脸率', 'Climax Reversal Win%'), // cjk-ok
+  turnRangeHint: L('括号内为 P10 至 P90 的范围', 'P10 to P90 range in parentheses'), // cjk-ok
   ttkP50: D(
-    '击杀回合 P50 (P10~P90)', // cjk-ok
-    'TTK Turn P50 (P10~P90)',
+    '击杀回合 P50', // cjk-ok
+    'TTK P50',
     '高潮爆发幕数 P50 (P10~P90)', // cjk-ok
     'Climax Act P50 (P10~P90)'
   ), // cjk-ok
-  enemyHp: D('目标敌人生命值', 'Enemy HP', '反派嚣张气焰/威压值', 'Villain Arrogance HP'), // cjk-ok
+  enemyHp: D('敌方生命', 'Enemy HP', '反派嚣张气焰/威压值', 'Villain Arrogance HP'), // cjk-ok
   energyTurn: D('每回合能量', 'Energy / Turn', '每幕铺垫行动点', 'Setup Points / Act'), // cjk-ok
   drawTurn: D('每回合抽牌', 'Draw / Turn', '每幕可用底牌数', 'Trump Cards / Act'), // cjk-ok
   enemyDmg: D('敌人基础伤害', 'Enemy Base DMG', '反派每幕羞辱打压值', 'Villain Suppression / Act'), // cjk-ok
@@ -2445,7 +2603,7 @@ const uiText = computed(() => ({
     'Chain Encounter'
   ), // cjk-ok
   relicAll: D('全遗物协同开启', 'All Relics Active', '天命主角全光环开启', 'Full Protagonist Aura'), // cjk-ok
-  goalSeekTitle: L('逆向目标求解 (CRN二分)', 'Reverse Goal-Seek'), // cjk-ok
+  goalSeekTitle: L('按目标调参', 'Tune to target'), // cjk-ok
   targetWinPct: D('目标胜率%', 'Target Win%', '目标打脸爽度%', 'Target Win%'), // cjk-ok
   solveEnemyHp: D('反推敌方血量', 'Solve Enemy HP', '反推反派威压值', 'Solve Villain HP'), // cjk-ok
   targetClearPct: D('目标首通率%', 'Target Clear%', '目标一气呵成率%', 'Target Pass%'), // cjk-ok
@@ -2853,8 +3011,8 @@ const uiText = computed(() => ({
   ), // cjk-ok
   tabDesignLab: L('效果引擎·AI战斗·经济闭环·校准', 'Effect Engine · AI · Economy · Calibration'), // cjk-ok
   tabCardLabMain: D(
-    '⑤ 卡牌与单局实验室', // cjk-ok
-    '5. Card & Run Lab',
+    '卡牌', // cjk-ok
+    'Card lab',
     '⑤ 剧情连招与爽点实验室', // cjk-ok
     '5. Plot Combo & Climax Lab'
   ), // cjk-ok
@@ -2864,8 +3022,8 @@ const uiText = computed(() => ({
     `⑤ 剧情连招与爽点实验室 (底牌脚本 · 最佳打脸顺序求解 · ${wb.value.roguelikeEnvelope.levelMax || 200}章经济闭环 · 自动配平)`, // cjk-ok
     `5. Plot Combo & Climax Lab (Trump DSL · Optimal Slap Solver · ${wb.value.roguelikeEnvelope.levelMax || 200}-Ch Economy)`
   ),
-  aiPromptToggleBtn: L('🪄 AI 一句话生成/改表', '🪄 AI Prompt / Patch'), // cjk-ok
-  presetExportMenuBtn: L('📦 预设与导出', '📦 Presets & Export'), // cjk-ok
+  aiPromptToggleBtn: L('指令调参', 'Prompt'), // cjk-ok
+  presetExportMenuBtn: L('导入与导出', 'Import / Export'), // cjk-ok
   syncCanvasShortLbl: L('切预设同步画布', 'Sync Canvas'), // cjk-ok
   savePresetShortBtn: L('存为预设', 'Save'), // cjk-ok
   exportDataBundleMenuBtn: L('导出配表工程包 (JSON+CSV)', 'Export Data Tables (JSON+CSV)'), // cjk-ok
@@ -2997,20 +3155,20 @@ const uiText = computed(() => ({
     class="mx-wb-panel"
     :class="{ 'is-full-screen': s.mode.value === 'workbench' }"
     @click="wbExportMenuOpen = false"
+    @keydown.esc="wbExportMenuOpen ? (wbExportMenuOpen = false) : (toolsOpen = false)"
   >
-    <!-- 顶部旗舰预设切换栏 + 子工作台标签 + 同步按钮 -->
     <header class="mx-wb-header">
       <div class="mx-wb-presets">
-        <span class="mx-wb-preset-lbl">{{ uiText.presetLabel }}</span>
         <select
           class="mx-wb-select mx-wb-preset-select"
           :value="activeUserPresetId ? `user:${activeUserPresetId}` : wb.activePresetId"
+          :aria-label="uiText.presetLabel"
           :title="currentPresetTooltip"
           @change="onPresetDropdownChange"
         >
           <optgroup :label="uiText.presetGroupBuiltin">
             <option v-for="pr in MX_WORKBENCH_PRESETS" :key="pr.id" :value="pr.id">
-              {{ isZh ? pr.nameZh : pr.nameEn }}
+              {{ uiText.shortPreset[pr.id] }}
             </option>
           </optgroup>
           <optgroup v-if="savedUserPresets.length > 0" :label="uiText.presetGroupUser">
@@ -3020,6 +3178,91 @@ const uiText = computed(() => ({
           </optgroup>
         </select>
 
+        <div class="mx-wb-subtabs">
+          <button
+            type="button"
+            class="mx-wb-subtab"
+            :class="{ 'is-active': activeSubTab === 'combat' }"
+            :title="uiText.tabCombatTip"
+            @click="activeSubTab = 'combat'"
+          >
+            {{ uiText.tabCombat }}
+          </button>
+          <button
+            type="button"
+            class="mx-wb-subtab"
+            :class="{ 'is-active': activeSubTab === 'envelope' }"
+            :title="uiText.tabEnvelopeTip"
+            @click="activeSubTab = 'envelope'"
+          >
+            {{ uiText.tabEnvelope }}
+          </button>
+          <button
+            type="button"
+            class="mx-wb-subtab"
+            :class="{ 'is-active': activeSubTab === 'multiplier' }"
+            :title="uiText.tabMultiplierTip"
+            @click="activeSubTab = 'multiplier'"
+          >
+            {{ uiText.tabMultiplier }}
+          </button>
+          <button
+            type="button"
+            class="mx-wb-subtab"
+            :class="{ 'is-active': activeSubTab === 'loot' }"
+            :title="uiText.tabLootTip"
+            @click="activeSubTab = 'loot'"
+          >
+            {{ uiText.tabLoot }}
+          </button>
+          <button
+            type="button"
+            class="mx-wb-subtab"
+            :class="{ 'is-active': activeSubTab === 'card_lab' }"
+            :title="uiText.tabCardLabMainTip"
+            @click="activeSubTab = 'card_lab'"
+          >
+            {{ uiText.tabCardLabMain }}
+          </button>
+        </div>
+        <div class="mx-wb-views">
+          <div v-if="hasTable" class="mx-wb-result-switch">
+            <button
+              type="button"
+              class="mx-wb-mini-btn"
+              :aria-pressed="!tableOpen"
+              @click="tableOpen = false"
+            >
+              {{ resultsLabel }}
+            </button>
+            <button
+              type="button"
+              class="mx-wb-mini-btn"
+              :aria-pressed="tableOpen"
+              @click="tableOpen = true"
+            >
+              {{ dataLabel }}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="mx-wb-mini-btn"
+            :aria-expanded="toolsOpen"
+            @click="toolsOpen = !toolsOpen"
+          >
+            {{ uiText.moreTools }} {{ toolsOpen ? '▴' : '▾' }}
+          </button>
+        </div>
+        <input
+          ref="jsonFileInputRef"
+          type="file"
+          accept=".json"
+          style="display: none"
+          @change="onJsonFileChange"
+        />
+      </div>
+
+      <div v-if="toolsOpen" class="mx-wb-tools">
         <button
           v-if="activeUserPresetId"
           type="button"
@@ -3036,7 +3279,7 @@ const uiText = computed(() => ({
           :title="uiText.newBlankTip"
           @click="initBlankCustomWorkbench"
         >
-          ✨ {{ uiText.newBlankBtn }}
+          {{ uiText.newBlankBtn }}
         </button>
 
         <div class="mx-wb-presets-right">
@@ -3055,10 +3298,11 @@ const uiText = computed(() => ({
             :class="{ 'is-accent': bridgeBarOpen }"
             @click="bridgeBarOpen = !bridgeBarOpen"
           >
-            🔗 {{ uiText.bridgeToggleBtn }} {{ bridgeBarOpen ? '▴' : '▾' }}
+            {{ uiText.bridgeToggleBtn }} {{ bridgeBarOpen ? '▴' : '▾' }}
           </button>
 
           <label
+            v-if="!standalone"
             class="mx-wb-bridge-chk"
             :title="
               L(
@@ -3076,27 +3320,203 @@ const uiText = computed(() => ({
             type="button"
             class="mx-wb-mini-btn"
             :class="{ 'is-accent': s.mode.value === 'workbench' }"
+            v-if="!standalone"
             @click="toggleFullWorkbenchMode"
           >
             ⛶ {{ s.mode.value === 'workbench' ? uiText.splitScreenBtn : uiText.fullScreenBtn }}
           </button>
-
-          <span v-if="!bridgeBarOpen && bridgeFeedback" class="mx-wb-bridge-feedback">
-            ✓ {{ bridgeFeedback }}
-          </span>
         </div>
 
+        <div class="mx-wb-header-actions">
+          <button
+            type="button"
+            class="mx-wb-mini-btn"
+            :class="{ 'is-accent': Boolean(baselineSnap) }"
+            :title="
+              L(
+                '锁定当前各项指标为基准快照，修改任意数值后自动显示红绿 Δ 差值',
+                'Pin current metrics as baseline snapshot to show live Δ deltas'
+              )
+            "
+            @click="pinBaselineSnapshot"
+          >
+            <!-- cjk-ok -->
+            {{
+              baselineSnap
+                ? L(`更新基准 (${baselineSnap.pinnedAt})`, `Re-pin (${baselineSnap.pinnedAt})`)
+                : L('锁定基准对比', 'Pin Baseline')
+            }}
+            <!-- cjk-ok -->
+          </button>
+          <button
+            v-if="baselineSnap"
+            type="button"
+            class="mx-wb-mini-btn"
+            :title="L('清除 A/B 基准对比', 'Clear baseline')"
+            @click="clearBaselineSnapshot"
+          >
+            ×
+          </button>
+          <!-- cjk-ok -->
+          <button
+            type="button"
+            class="mx-wb-cascade-btn"
+            :title="
+              L(
+                '一键贯通：③卡牌配表 → ①战斗模拟 → ②肉鸽初始战力与词条率 → 上方画布节点',
+                '1-Click Cascade: 3. Card Table → 1. Combat Sim → 2. Roguelike Power → Macro Canvas'
+              )
+            "
+            @click="runFullPipelineCascade"
+          >
+            <!-- cjk-ok -->
+            {{ uiText.cascade }}
+          </button>
+          <button
+            type="button"
+            class="mx-wb-mini-btn"
+            :class="{ 'is-accent': stressAuditRunning }"
+            :disabled="stressAuditRunning"
+            @click="runHighPrecisionStressAudit"
+          >
+            {{
+              stressAuditRunning
+                ? `${uiText.stressAuditRunningBtn} ${stressAuditProgress}%`
+                : uiText.stressAuditBtn
+            }}
+          </button>
+
+          <div class="mx-wb-export-wrap" @click.stop>
+            <button
+              type="button"
+              class="mx-wb-mini-btn"
+              :class="{ 'is-accent': wbExportMenuOpen }"
+              @click="wbExportMenuOpen = !wbExportMenuOpen"
+            >
+              {{ uiText.presetExportMenuBtn }} ▾
+            </button>
+            <div v-if="wbExportMenuOpen" class="mx-wb-export-menu">
+              <div class="mx-wb-export-row">
+                <input
+                  type="text"
+                  class="mx-wb-cell-input"
+                  style="flex: 1; text-align: left"
+                  :value="wb.multiplier.title"
+                  :placeholder="L('输入体系名称...', 'System name...')"
+                  @input="
+                    mutateWb(
+                      (w) => (w.multiplier.title = ($event.target as HTMLInputElement).value)
+                    )
+                  "
+                />
+                <!-- cjk-ok -->
+                <button
+                  type="button"
+                  class="mx-wb-mini-btn is-accent"
+                  @click="
+                    () => {
+                      saveCurrentAsUserPreset()
+                      wbExportMenuOpen = false
+                    }
+                  "
+                >
+                  {{ uiText.savePresetShortBtn }}
+                </button>
+              </div>
+              <hr />
+              <button
+                type="button"
+                @click="
+                  () => {
+                    exportFullGameDataTables()
+                    wbExportMenuOpen = false
+                  }
+                "
+              >
+                {{ uiText.exportDataBundleMenuBtn }}
+              </button>
+              <button
+                type="button"
+                @click="
+                  () => {
+                    exportCommercialQaReport()
+                    wbExportMenuOpen = false
+                  }
+                "
+              >
+                {{ uiText.exportQaReportBtn }}
+              </button>
+              <button
+                type="button"
+                @click="
+                  () => {
+                    exportRuntimeEngineCode('unity_cs')
+                    wbExportMenuOpen = false
+                  }
+                "
+              >
+                {{ uiText.exportUnityCsBtn }}
+              </button>
+              <button
+                type="button"
+                @click="
+                  () => {
+                    exportRuntimeEngineCode('godot_gd')
+                    wbExportMenuOpen = false
+                  }
+                "
+              >
+                {{ uiText.exportGodotGdBtn }}
+              </button>
+              <hr />
+              <button
+                type="button"
+                @click="
+                  () => {
+                    triggerWorkbenchJsonImport()
+                    wbExportMenuOpen = false
+                  }
+                "
+              >
+                {{ uiText.importWorkbenchJsonBtn }}
+              </button>
+              <button
+                type="button"
+                @click="
+                  () => {
+                    exportWorkbenchJson()
+                    wbExportMenuOpen = false
+                  }
+                "
+              >
+                {{ uiText.exportWorkbenchJsonBtn }}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="mx-wb-sync-btn"
+            :title="uiText.syncTip"
+            v-if="!standalone"
+            @click="syncToMacroGraph"
+          >
+            {{ uiText.syncBtn }}
+          </button>
+        </div>
+      </div>
+      <div hidden>
         <input
-          ref="jsonFileInputRef"
+          ref="csvFileInputRef"
           type="file"
-          accept=".json"
+          accept=".csv,.txt,.tsv"
           style="display: none"
-          @change="onJsonFileChange"
+          @change="onCsvFileChange"
         />
       </div>
 
       <!-- ═════════════ AI 一句话生成 / 增量微调折叠栏 ═════════════ -->
-      <div v-if="aiPromptBarOpen" class="mx-wb-bridge-bar">
+      <div v-if="toolsOpen && aiPromptBarOpen" class="mx-wb-bridge-bar">
         <div class="mx-wb-bridge-group" style="flex: 1">
           <span class="mx-wb-bridge-tag is-in">🪄 AI</span>
           <input
@@ -3172,7 +3592,7 @@ const uiText = computed(() => ({
       </div>
 
       <!-- ═════════════ 画布资源节点 ↔ 数值工作台 双向实时绑定栏（可折叠） ═════════════ -->
-      <div v-if="bridgeBarOpen" class="mx-wb-bridge-bar">
+      <div v-if="toolsOpen && bridgeBarOpen" class="mx-wb-bridge-bar">
         <div class="mx-wb-bridge-group">
           <span class="mx-wb-bridge-tag is-in">
             {{ L('① 画布节点 → 数值属性:', '1. Canvas Node → Stat:') }}
@@ -3209,23 +3629,23 @@ const uiText = computed(() => ({
           </span>
           <select v-model="selectedWorkbenchOutputKey" class="mx-wb-select">
             <option value="damage">
-              💥 {{ L('乘区产出', 'Pipeline Output') }} ({{ multRes.finalOutput }})
+              {{ uiText.bridgeOut }} ({{ multRes.finalOutput }})
               <!-- cjk-ok -->
             </option>
             <option value="winRate">
-              ⚔ {{ L('模拟胜率%', 'Win Rate %') }} ({{ combatRes.winRatePct }}%)
+              {{ uiText.bridgeWin }} ({{ combatRes.winRatePct }}%)
               <!-- cjk-ok -->
             </option>
             <option value="ttk">
-              ⏱ {{ L('击杀回合TTK', 'TTK P50') }} ({{ combatRes.ttkP50 }}T)
+              {{ uiText.bridgeTtk }} ({{ combatTurns.shortLabel }})
               <!-- cjk-ok -->
             </option>
             <option value="lootCost">
-              🎲 {{ L('期望消耗', 'Expected Cost') }} ({{ lootRes.costP50 }})
+              {{ uiText.bridgeCost }} ({{ lootRes.costP50 }})
               <!-- cjk-ok -->
             </option>
             <option value="clearRate">
-              📈 {{ L('首局通关率%', '1st Clear %') }} ({{ envelopeRes.firstRunClearRatePct }}%)
+              {{ uiText.bridgeClear }} ({{ envelopeRes.firstRunClearRatePct }}%)
               <!-- cjk-ok -->
             </option>
           </select>
@@ -3244,248 +3664,14 @@ const uiText = computed(() => ({
             <!-- cjk-ok -->
           </button>
         </div>
-
-        <span v-if="bridgeFeedback" class="mx-wb-bridge-feedback"> ✓ {{ bridgeFeedback }} </span>
       </div>
 
-      <div class="mx-wb-subtabs">
-        <button
-          type="button"
-          class="mx-wb-subtab"
-          :class="{ 'is-active': activeSubTab === 'combat' }"
-          :title="uiText.tabCombatTip"
-          @click="activeSubTab = 'combat'"
-        >
-          {{ uiText.tabCombat }}
-        </button>
-        <button
-          type="button"
-          class="mx-wb-subtab"
-          :class="{ 'is-active': activeSubTab === 'envelope' }"
-          :title="uiText.tabEnvelopeTip"
-          @click="activeSubTab = 'envelope'"
-        >
-          {{ uiText.tabEnvelope }}
-        </button>
-        <button
-          type="button"
-          class="mx-wb-subtab"
-          :class="{ 'is-active': activeSubTab === 'multiplier' }"
-          :title="uiText.tabMultiplierTip"
-          @click="activeSubTab = 'multiplier'"
-        >
-          {{ uiText.tabMultiplier }}
-        </button>
-        <button
-          type="button"
-          class="mx-wb-subtab"
-          :class="{ 'is-active': activeSubTab === 'loot' }"
-          :title="uiText.tabLootTip"
-          @click="activeSubTab = 'loot'"
-        >
-          {{ uiText.tabLoot }}
-        </button>
-        <button
-          type="button"
-          class="mx-wb-subtab"
-          :class="{ 'is-active': activeSubTab === 'card_lab' }"
-          :title="uiText.tabCardLabMainTip"
-          @click="activeSubTab = 'card_lab'"
-        >
-          🧪 {{ uiText.tabCardLabMain }}
-        </button>
-
-        <div class="mx-wb-header-actions">
-          <button
-            type="button"
-            class="mx-wb-mini-btn"
-            :class="{ 'is-accent': Boolean(baselineSnap) }"
-            :title="
-              L(
-                '锁定当前各项指标为基准快照，修改任意数值后自动显示红绿 Δ 差值',
-                'Pin current metrics as baseline snapshot to show live Δ deltas'
-              )
-            "
-            @click="pinBaselineSnapshot"
-          >
-            <!-- cjk-ok -->
-            📌
-            {{
-              baselineSnap
-                ? L(`更新基准 (${baselineSnap.pinnedAt})`, `Re-pin (${baselineSnap.pinnedAt})`)
-                : L('锁定基准对比', 'Pin Baseline')
-            }}
-            <!-- cjk-ok -->
-          </button>
-          <button
-            v-if="baselineSnap"
-            type="button"
-            class="mx-wb-mini-btn"
-            :title="L('清除 A/B 基准对比', 'Clear baseline')"
-            @click="clearBaselineSnapshot"
-          >
-            ×
-          </button>
-          <!-- cjk-ok -->
-          <button
-            type="button"
-            class="mx-wb-cascade-btn"
-            :title="
-              L(
-                '一键贯通：③卡牌配表 → ①战斗模拟 → ②肉鸽初始战力与词条率 → 上方画布节点',
-                '1-Click Cascade: 3. Card Table → 1. Combat Sim → 2. Roguelike Power → Macro Canvas'
-              )
-            "
-            @click="runFullPipelineCascade"
-          >
-            <!-- cjk-ok -->
-            ⚡ {{ L('全链路贯通', 'Full Cascade') }}
-            <!-- cjk-ok -->
-          </button>
-          <button
-            type="button"
-            class="mx-wb-mini-btn"
-            :class="{ 'is-accent': stressAuditRunning }"
-            :disabled="stressAuditRunning"
-            @click="runHighPrecisionStressAudit"
-          >
-            🔬
-            {{
-              stressAuditRunning
-                ? `${uiText.stressAuditRunningBtn} ${stressAuditProgress}%`
-                : uiText.stressAuditBtn
-            }}
-          </button>
-
-          <div class="mx-wb-export-wrap" @click.stop>
-            <button
-              type="button"
-              class="mx-wb-mini-btn"
-              :class="{ 'is-accent': wbExportMenuOpen }"
-              @click="wbExportMenuOpen = !wbExportMenuOpen"
-            >
-              {{ uiText.presetExportMenuBtn }} ▾
-            </button>
-            <div v-if="wbExportMenuOpen" class="mx-wb-export-menu">
-              <div class="mx-wb-export-row">
-                <input
-                  type="text"
-                  class="mx-wb-cell-input"
-                  style="flex: 1; text-align: left"
-                  :value="wb.multiplier.title"
-                  :placeholder="L('输入体系名称...', 'System name...')"
-                  @input="
-                    mutateWb(
-                      (w) => (w.multiplier.title = ($event.target as HTMLInputElement).value)
-                    )
-                  "
-                />
-                <!-- cjk-ok -->
-                <button
-                  type="button"
-                  class="mx-wb-mini-btn is-accent"
-                  @click="
-                    () => {
-                      saveCurrentAsUserPreset()
-                      wbExportMenuOpen = false
-                    }
-                  "
-                >
-                  💾 {{ uiText.savePresetShortBtn }}
-                </button>
-              </div>
-              <hr />
-              <button
-                type="button"
-                @click="
-                  () => {
-                    exportFullGameDataTables()
-                    wbExportMenuOpen = false
-                  }
-                "
-              >
-                📦 {{ uiText.exportDataBundleMenuBtn }}
-              </button>
-              <button
-                type="button"
-                @click="
-                  () => {
-                    exportCommercialQaReport()
-                    wbExportMenuOpen = false
-                  }
-                "
-              >
-                📋 {{ uiText.exportQaReportBtn }}
-              </button>
-              <button
-                type="button"
-                @click="
-                  () => {
-                    exportRuntimeEngineCode('unity_cs')
-                    wbExportMenuOpen = false
-                  }
-                "
-              >
-                🎮 {{ uiText.exportUnityCsBtn }}
-              </button>
-              <button
-                type="button"
-                @click="
-                  () => {
-                    exportRuntimeEngineCode('godot_gd')
-                    wbExportMenuOpen = false
-                  }
-                "
-              >
-                🤖 {{ uiText.exportGodotGdBtn }}
-              </button>
-              <hr />
-              <button
-                type="button"
-                @click="
-                  () => {
-                    triggerWorkbenchJsonImport()
-                    wbExportMenuOpen = false
-                  }
-                "
-              >
-                📥 {{ uiText.importWorkbenchJsonBtn }}
-              </button>
-              <button
-                type="button"
-                @click="
-                  () => {
-                    exportWorkbenchJson()
-                    wbExportMenuOpen = false
-                  }
-                "
-              >
-                📤 {{ uiText.exportWorkbenchJsonBtn }}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            class="mx-wb-sync-btn"
-            :title="uiText.syncTip"
-            @click="syncToMacroGraph"
-          >
-            {{ uiText.syncBtn }}
-          </button>
-        </div>
-        <input
-          ref="csvFileInputRef"
-          type="file"
-          accept=".csv,.txt,.tsv"
-          style="display: none"
-          @change="onCsvFileChange"
-        />
-      </div>
-
+      <span v-if="bridgeFeedback" role="status" class="mx-wb-bridge-feedback">{{
+        bridgeFeedback
+      }}</span>
       <!-- ═════════════ 短剧 80 集角色成长与爽点数值导览栏 (Short-Drama Progression Guide Bar) ═════════════ -->
       <div
-        v-if="isShortDramaMode"
+        v-if="toolsOpen && isShortDramaMode"
         class="mx-wb-bridge-bar"
         style="background: rgba(168, 85, 247, 0.08); border-color: rgba(168, 85, 247, 0.35)"
       >
@@ -3497,7 +3683,7 @@ const uiText = computed(() => ({
               color: color-mix(in srgb, #9333ea 78%, var(--text));
             "
           >
-            🎬 {{ uiText.dramaViewTag }}
+            {{ uiText.dramaViewTag }}
           </span>
           <button
             type="button"
@@ -3507,7 +3693,7 @@ const uiText = computed(() => ({
             }"
             @click="jumpToShortDramaView('level_curve')"
           >
-            📈 {{ uiText.dramaBtnLadder }}
+            {{ uiText.dramaBtnLadder }}
           </button>
           <button
             type="button"
@@ -3517,7 +3703,7 @@ const uiText = computed(() => ({
             }"
             @click="jumpToShortDramaView('envelope_floors')"
           >
-            🏰 {{ uiText.dramaBtnWall }}
+            {{ uiText.dramaBtnWall }}
           </button>
           <button
             type="button"
@@ -3527,7 +3713,7 @@ const uiText = computed(() => ({
             }"
             @click="jumpToShortDramaView('trump_cards')"
           >
-            🃏 {{ uiText.dramaBtnTrumps }}
+            {{ uiText.dramaBtnTrumps }}
           </button>
           <button
             type="button"
@@ -3537,7 +3723,7 @@ const uiText = computed(() => ({
             }"
             @click="jumpToShortDramaView('climax_sim')"
           >
-            ⚔ {{ uiText.dramaBtnClimaxSim }}
+            {{ uiText.dramaBtnClimaxSim }}
           </button>
           <button
             type="button"
@@ -3545,7 +3731,7 @@ const uiText = computed(() => ({
             :class="{ 'is-accent': activeSubTab === 'loot' && lootRightView === 'histogram' }"
             @click="jumpToShortDramaView('encounters')"
           >
-            🤝 {{ uiText.dramaBtnEncounters }}
+            {{ uiText.dramaBtnEncounters }}
           </button>
 
           <span
@@ -3587,7 +3773,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': narrativeBriefPreviewOpen }"
               @click="narrativeBriefPreviewOpen = !narrativeBriefPreviewOpen"
             >
-              📖 {{ uiText.dramaPreviewBriefBtn }}
+              {{ uiText.dramaPreviewBriefBtn }}
               {{ narrativeBriefPreviewOpen ? '▴' : '▾' }}
             </button>
             <button
@@ -3595,7 +3781,7 @@ const uiText = computed(() => ({
               class="mx-wb-mini-btn is-accent"
               @click="copyNarrativeBriefToClipboard"
             >
-              📋 {{ uiText.dramaCopyBriefBtn }}
+              {{ uiText.dramaCopyBriefBtn }}
             </button>
           </span>
         </div>
@@ -3623,6 +3809,7 @@ const uiText = computed(() => ({
     <!-- ═════════════ SUB-TAB 1: 三大微观战斗调度内核 (尖塔 / 炉石 / 阴阳师) ═════════════ -->
     <div v-if="activeSubTab === 'combat'" class="mx-wb-body">
       <div class="mx-wb-left-col">
+        <h3 class="mx-wb-heading">{{ uiText.parameters }}</h3>
         <div class="mx-wb-mode-bar">
           <button
             type="button"
@@ -3630,7 +3817,7 @@ const uiText = computed(() => ({
             :class="{ 'is-active': wb.combatKernel.kernel === 'deck_cycle' }"
             @click="setCombatKernel('deck_cycle')"
           >
-            🃏 {{ uiText.kernelDeck }}
+            {{ uiText.kernelDeck }}
           </button>
           <button
             type="button"
@@ -3638,7 +3825,7 @@ const uiText = computed(() => ({
             :class="{ 'is-active': wb.combatKernel.kernel === 'mana_tempo' }"
             @click="setCombatKernel('mana_tempo')"
           >
-            💎 {{ uiText.kernelMana }}
+            {{ uiText.kernelMana }}
           </button>
           <button
             type="button"
@@ -3646,7 +3833,7 @@ const uiText = computed(() => ({
             :class="{ 'is-active': wb.combatKernel.kernel === 'action_bar' }"
             @click="setCombatKernel('action_bar')"
           >
-            ⚡ {{ uiText.kernelAction }}
+            {{ uiText.kernelAction }}
           </button>
           <span
             v-if="
@@ -3659,7 +3846,7 @@ const uiText = computed(() => ({
             class="mx-wb-tag is-good"
             :title="uiText.effectEngineBadgeTip"
           >
-            🧪 {{ uiText.effectEngineBadge }} ({{ wb.combatKernel.playPolicy ?? 'greedy' }})
+            {{ uiText.effectEngineBadge }} ({{ wb.combatKernel.playPolicy ?? 'greedy' }})
           </span>
         </div>
 
@@ -3726,7 +3913,7 @@ const uiText = computed(() => ({
             />
           </label>
           <label class="mx-wb-field">
-            <span>{{ L('Boss机制检定', 'Boss Mechanism') }}</span>
+            <span>{{ uiText.bossMechanism }}</span>
             <!-- cjk-ok -->
             <select
               class="mx-wb-select"
@@ -3737,7 +3924,7 @@ const uiText = computed(() => ({
                 )
               "
             >
-              <option value="standard">{{ L('标准单体木桩', 'Standard Boss') }}</option>
+              <option value="standard">{{ uiText.standardBoss }}</option>
               <!-- cjk-ok -->
               <option value="aoe_swarm">{{ L('多怪群攻 (AOE)', 'Multi-Mob Swarm') }}</option>
               <!-- cjk-ok -->
@@ -3886,24 +4073,56 @@ const uiText = computed(() => ({
         </div>
 
         <!-- 逆向目标求解器（Reverse Goal-Seek） -->
-        <div class="mx-wb-table-toolbar" style="margin-bottom: 4px">
-          <span class="mx-wb-tbl-title">🎯 {{ uiText.goalSeekTitle }}</span>
-          <div class="mx-wb-toolbar-btns">
-            <span style="font-size: 10px; color: var(--text-muted)">{{ uiText.targetWinPct }}</span>
-            <input
-              v-model.number="goalSeekWinRate"
-              type="number"
-              min="5"
-              max="98"
-              class="mx-wb-cell-input is-narrow"
-            />
-            <button type="button" class="mx-wb-mini-btn is-accent" @click="runCombatGoalSeek">
-              ⚡ {{ uiText.solveEnemyHp }}
+        <details class="mx-wb-goal">
+          <summary>{{ uiText.goalSeekTitle }}</summary>
+          <div class="mx-wb-table-toolbar" style="margin-bottom: 4px">
+            <div class="mx-wb-toolbar-btns">
+              <span style="font-size: 10px; color: var(--text-muted)">{{
+                uiText.targetWinPct
+              }}</span>
+              <input
+                v-model.number="goalSeekWinRate"
+                :aria-label="uiText.targetWinPct"
+                type="number"
+                min="5"
+                max="98"
+                class="mx-wb-cell-input is-narrow"
+              />
+              <button
+                type="button"
+                class="mx-wb-mini-btn is-accent"
+                :disabled="
+                  !Number.isFinite(goalSeekWinRate) || goalSeekWinRate < 5 || goalSeekWinRate > 98
+                "
+                @click="runCombatGoalSeek"
+              >
+                {{ uiText.solveEnemyHp }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="combatSuggestion" class="mx-wb-proposal">
+            <span
+              >{{ uiText.enemyHp }} {{ combatSuggestion.previousEnemyHp }} →
+              <strong>{{ combatSuggestion.recommendedEnemyHp }}</strong></span
+            >
+            <span>{{ uiText.seekPreview }} {{ combatSuggestion.achievedWinRatePct }}%</span>
+            <button type="button" class="mx-wb-mini-btn is-accent" @click="applyCombatGoalSeek">
+              {{ uiText.seekApply }}
+            </button>
+            <button type="button" class="mx-wb-mini-btn" @click="combatSuggestion = undefined">
+              {{ uiText.seekDismiss }}
             </button>
           </div>
-        </div>
+        </details>
+      </div>
 
-        <!-- KPI 摘要卡片 -->
+      <!-- 中间 SVG 曲线图（支持悬停十字准星与点击跳转战报回合） -->
+      <div v-if="!tableOpen" class="mx-wb-results">
+        <h3 class="mx-wb-heading">
+          {{ uiText.simulationResult }}
+          <span>{{ combatRes.runs }} {{ uiText.runUnit }}</span>
+        </h3>
         <div class="mx-wb-kpi-strip">
           <div class="mx-wb-kpi-box">
             <span class="mx-wb-kpi-lbl">{{ uiText.winRate }}</span>
@@ -3914,16 +4133,18 @@ const uiText = computed(() => ({
                 class="mx-wb-delta"
                 :class="deltaClass(combatRes.winRatePct, baselineSnap.winRatePct)"
               >
-                {{ fmtDelta(combatRes.winRatePct, baselineSnap.winRatePct, '%') }}
+                {{ fmtDelta(combatRes.winRatePct, baselineSnap.winRatePct, ' pp') }}
               </span>
             </strong>
           </div>
           <div class="mx-wb-kpi-box">
-            <span class="mx-wb-kpi-lbl">{{ uiText.ttkP50 }}</span>
+            <span class="mx-wb-kpi-lbl" :title="uiText.turnRangeHint">
+              {{ uiText.ttkP50 }}
+            </span>
             <strong class="mx-wb-kpi-val">
-              {{ combatRes.ttkP50 }} ({{ combatRes.ttkP10 }}~{{ combatRes.ttkP90 }})
+              {{ combatTurns.label }}
               <span
-                v-if="baselineSnap"
+                v-if="baselineSnap?.ttkP50 != null && combatTurns.median != null"
                 class="mx-wb-delta"
                 :class="deltaClass(combatRes.ttkP50, baselineSnap.ttkP50, true)"
               >
@@ -3932,119 +4153,132 @@ const uiText = computed(() => ({
             </strong>
           </div>
           <div class="mx-wb-kpi-box">
-            <span class="mx-wb-kpi-lbl">{{ combatRes.kpi1Label }}</span>
+            <span class="mx-wb-kpi-lbl">{{ kpiLabel(combatRes.kpi1Label) }}</span>
             <strong class="mx-wb-kpi-val">{{ combatRes.kpi1Value }}</strong>
           </div>
           <div class="mx-wb-kpi-box">
-            <span class="mx-wb-kpi-lbl">{{ combatRes.kpi2Label }}</span>
+            <span class="mx-wb-kpi-lbl">{{ kpiLabel(combatRes.kpi2Label) }}</span>
             <strong class="mx-wb-kpi-val">{{ combatRes.kpi2Value }}</strong>
           </div>
           <div class="mx-wb-kpi-box">
-            <span class="mx-wb-kpi-lbl">{{ combatRes.kpi3Label }}</span>
+            <span class="mx-wb-kpi-lbl">{{ kpiLabel(combatRes.kpi3Label) }}</span>
             <strong class="mx-wb-kpi-val">{{ combatRes.kpi3Value }}</strong>
           </div>
         </div>
 
         <div v-if="combatRes.speedTuneAdvisory" class="mx-wb-advisory">
-          ⚡ {{ combatRes.speedTuneAdvisory }}
+          {{ combatRes.speedTuneAdvisory }}
         </div>
-      </div>
-
-      <!-- 中间 SVG 曲线图（支持悬停十字准星与点击跳转战报回合） -->
-      <div class="mx-wb-chart-box" :title="uiText.chartClickHint">
-        <div v-if="hoveredCombatPoint" class="mx-wb-chart-tooltip">
-          <strong>T{{ hoveredCombatPoint.pt.turn }}</strong>
-          <span>
-            P50: {{ hoveredCombatPoint.pt.primaryP50 }} ({{ hoveredCombatPoint.pt.primaryP10 }}~{{
-              hoveredCombatPoint.pt.primaryP90
-            }})
-          </span>
-          <span>Sec: {{ hoveredCombatPoint.pt.secondaryMean }}</span>
-          <span>Kill%: {{ hoveredCombatPoint.pt.ratePct }}%</span>
+        <div class="mx-wb-legend">
+          <span>{{ uiText.combatPrimary }} · P50</span>
+          <span>P10 – P90</span>
+          <span
+            >{{ uiText.combatSecondary
+            }}{{ wb.combatKernel.kernel === 'deck_cycle' ? '' : ' %' }}</span
+          >
         </div>
-        <svg
-          :viewBox="`0 0 ${SVG_W} ${SVG_H}`"
-          class="mx-wb-svg is-interactive"
-          @mousemove="onCombatSvgMove"
-          @mouseleave="hoverCombatTurnIdx = null"
-          @click="onCombatSvgClick"
-        >
-          <line
-            :x1="PAD_L"
-            :y1="SVG_H - PAD_B"
-            :x2="SVG_W - PAD_R"
-            :y2="SVG_H - PAD_B"
-            stroke="var(--border)"
-          />
-          <path :d="combatBandPath" fill="#3b82f6" fill-opacity="0.18" />
-          <polyline :points="combatP50Line" fill="none" stroke="#3b82f6" stroke-width="2.2" />
-          <polyline
-            :points="combatSecondaryLine"
-            fill="none"
-            stroke="#10b981"
-            stroke-width="1.6"
-            stroke-dasharray="3 3"
-          />
-          <g v-if="hoveredCombatPoint">
+        <div class="mx-wb-chart-box" :title="uiText.chartClickHint">
+          <div v-if="hoveredCombatPoint" class="mx-wb-chart-tooltip">
+            <strong>T{{ hoveredCombatPoint.pt.turn }}</strong>
+            <span>
+              P50: {{ hoveredCombatPoint.pt.primaryP50 }} ({{ hoveredCombatPoint.pt.primaryP10 }}~{{
+                hoveredCombatPoint.pt.primaryP90
+              }})
+            </span>
+            <span
+              >{{ uiText.combatSecondary }} {{ hoveredCombatPoint.pt.secondaryMean
+              }}{{ wb.combatKernel.kernel === 'deck_cycle' ? '' : '%' }}</span
+            >
+            <span v-if="wb.combatKernel.kernel === 'deck_cycle'"
+              >{{ uiText.winRate }} {{ hoveredCombatPoint.pt.ratePct }}%</span
+            >
+          </div>
+          <svg
+            :viewBox="`0 0 ${SVG_W} ${SVG_H}`"
+            class="mx-wb-svg is-interactive"
+            role="img"
+            :aria-label="uiText.combatPrimary"
+            @mousemove="onCombatSvgMove"
+            @mouseleave="hoverCombatTurnIdx = null"
+            @click="onCombatSvgClick"
+          >
             <line
-              :x1="hoveredCombatPoint.x"
-              :y1="PAD_T"
-              :x2="hoveredCombatPoint.x"
+              :x1="PAD_L"
+              :y1="SVG_H - PAD_B"
+              :x2="SVG_W - PAD_R"
               :y2="SVG_H - PAD_B"
-              stroke="var(--accent)"
-              stroke-width="1"
-              stroke-dasharray="2 2"
+              stroke="var(--border)"
             />
-            <circle
-              :cx="hoveredCombatPoint.x"
-              :cy="hoveredCombatPoint.yP50"
-              r="3.5"
-              fill="#3b82f6"
-              stroke="#fff"
-              stroke-width="1"
+            <path :d="combatBandPath" fill="#3b82f6" fill-opacity="0.18" />
+            <polyline :points="combatP50Line" fill="none" stroke="#3b82f6" stroke-width="2.2" />
+            <polyline
+              :points="combatSecondaryLine"
+              fill="none"
+              stroke="#10b981"
+              stroke-width="1.6"
+              stroke-dasharray="3 3"
             />
-            <circle
-              :cx="hoveredCombatPoint.x"
-              :cy="hoveredCombatPoint.ySec"
-              r="3"
-              fill="#10b981"
-              stroke="#fff"
-              stroke-width="1"
-            />
-          </g>
-          <text
-            :x="PAD_L - 4"
-            :y="PAD_T + 8"
-            text-anchor="end"
-            font-size="9"
-            fill="var(--text-muted)"
-          >
-            {{ combatChartBounds.max }}
-          </text>
-          <text
-            :x="PAD_L - 4"
-            :y="SVG_H - PAD_B"
-            text-anchor="end"
-            font-size="9"
-            fill="var(--text-muted)"
-          >
-            0
-          </text>
-          <text :x="PAD_L" :y="SVG_H - 5" font-size="9" fill="var(--text-muted)">T1</text>
-          <text
-            :x="SVG_W - PAD_R"
-            :y="SVG_H - 5"
-            text-anchor="end"
-            font-size="9"
-            fill="var(--text-muted)"
-          >
-            T{{ combatRes.turnSeries.length }}
-          </text>
-        </svg>
+            <g v-if="hoveredCombatPoint">
+              <line
+                :x1="hoveredCombatPoint.x"
+                :y1="PAD_T"
+                :x2="hoveredCombatPoint.x"
+                :y2="SVG_H - PAD_B"
+                stroke="var(--accent)"
+                stroke-width="1"
+                stroke-dasharray="2 2"
+              />
+              <circle
+                :cx="hoveredCombatPoint.x"
+                :cy="hoveredCombatPoint.yP50"
+                r="3.5"
+                fill="#3b82f6"
+                stroke="#fff"
+                stroke-width="1"
+              />
+              <circle
+                :cx="hoveredCombatPoint.x"
+                :cy="hoveredCombatPoint.ySec"
+                r="3"
+                fill="#10b981"
+                stroke="#fff"
+                stroke-width="1"
+              />
+            </g>
+            <text
+              :x="PAD_L - 4"
+              :y="PAD_T + 8"
+              text-anchor="end"
+              font-size="9"
+              fill="var(--text-muted)"
+            >
+              {{ combatChartBounds.max }}
+            </text>
+            <text
+              :x="PAD_L - 4"
+              :y="SVG_H - PAD_B"
+              text-anchor="end"
+              font-size="9"
+              fill="var(--text-muted)"
+            >
+              0
+            </text>
+            <text :x="PAD_L" :y="SVG_H - 5" font-size="9" fill="var(--text-muted)">T1</text>
+            <text
+              :x="SVG_W - PAD_R"
+              :y="SVG_H - 5"
+              text-anchor="end"
+              font-size="9"
+              fill="var(--text-muted)"
+            >
+              T{{ combatRes.turnSeries.length }}
+            </text>
+          </svg>
+        </div>
       </div>
 
       <!-- 右侧配表/排轴明细表 -->
-      <div class="mx-wb-table-box">
+      <div v-else class="mx-wb-table-box">
         <div v-if="wb.combatKernel.kernel === 'action_bar'">
           <div class="mx-wb-table-toolbar">
             <div class="mx-wb-toolbar-btns">
@@ -4054,8 +4288,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': actionBarRightView === 'units' }"
                 @click="actionBarRightView = 'units'"
               >
-                ⚡ {{ L('式神/角色阵容表', 'Unit Lineup') }}
-                <!-- cjk-ok -->
+                {{ uiText.lineup }}
               </button>
               <button
                 type="button"
@@ -4063,8 +4296,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': actionBarRightView === 'timeline' }"
                 @click="actionBarRightView = 'timeline'"
               >
-                📜 {{ L('行动排轴日志', 'Action Timeline') }}
-                <!-- cjk-ok -->
+                {{ uiText.timeline }}
               </button>
               <button
                 type="button"
@@ -4072,7 +4304,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': actionBarRightView === 'tornado' }"
                 @click="actionBarRightView = 'tornado'"
               >
-                🌪 {{ uiText.tabTornado }}
+                {{ uiText.tabTornado }}
               </button>
             </div>
             <div v-if="actionBarRightView === 'units'" class="mx-wb-toolbar-btns">
@@ -4086,7 +4318,7 @@ const uiText = computed(() => ({
                 :title="L('导入 CSV / Excel 制表符文件', 'Import CSV / TSV')"
                 @click="triggerCsvImport('action')"
               >
-                📥 CSV
+                {{ uiText.importCsv }}
               </button>
               <!-- cjk-ok -->
               <button
@@ -4095,7 +4327,7 @@ const uiText = computed(() => ({
                 :title="L('导出 CSV 文件并复制到剪贴板', 'Export CSV & copy')"
                 @click="exportTableCsv('action')"
               >
-                📤 CSV
+                {{ uiText.exportCsv }}
               </button>
               <!-- cjk-ok -->
             </div>
@@ -4348,7 +4580,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': deckRightView === 'cards' }"
                 @click="deckRightView = 'cards'"
               >
-                🃏 {{ uiText.tabDeckDesigner }}
+                {{ uiText.tabDeckDesigner }}
               </button>
               <button
                 type="button"
@@ -4356,7 +4588,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': deckRightView === 'counter_matrix' }"
                 @click="deckRightView = 'counter_matrix'"
               >
-                🛡 {{ uiText.tabCounterMatrix }}
+                {{ uiText.tabCounterMatrix }}
               </button>
               <button
                 type="button"
@@ -4364,7 +4596,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': deckRightView === 'removal_roi' }"
                 @click="deckRightView = 'removal_roi'"
               >
-                ✂ {{ uiText.tabRemovalRoi }}
+                {{ uiText.tabRemovalRoi }}
               </button>
               <button
                 type="button"
@@ -4372,7 +4604,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': deckRightView === 'archetype_meta' }"
                 @click="deckRightView = 'archetype_meta'"
               >
-                ⚖ {{ uiText.tabArchetypeMeta }}
+                {{ uiText.tabArchetypeMeta }}
               </button>
               <button
                 type="button"
@@ -4380,7 +4612,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': deckRightView === 'battle_log' }"
                 @click="deckRightView = 'battle_log'"
               >
-                📜 {{ uiText.tabBattleLog }}
+                {{ uiText.tabBattleLog }}
               </button>
               <button
                 type="button"
@@ -4388,7 +4620,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': deckRightView === 'card_telemetry' }"
                 @click="deckRightView = 'card_telemetry'"
               >
-                📊 {{ uiText.tabCardTelemetry }}
+                {{ uiText.tabCardTelemetry }}
               </button>
               <button
                 type="button"
@@ -4396,7 +4628,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': deckRightView === 'tornado' }"
                 @click="deckRightView = 'tornado'"
               >
-                🌪 {{ uiText.tabTornado }}
+                {{ uiText.tabTornado }}
               </button>
             </div>
             <div v-if="deckRightView === 'cards'" class="mx-wb-toolbar-btns">
@@ -4431,7 +4663,7 @@ const uiText = computed(() => ({
                 :title="L('导入 CSV / Excel 制表符文件', 'Import CSV / TSV')"
                 @click="triggerCsvImport('deck')"
               >
-                📥 CSV
+                {{ uiText.importCsv }}
               </button>
               <!-- cjk-ok -->
               <button
@@ -4440,7 +4672,7 @@ const uiText = computed(() => ({
                 :title="L('导出 CSV 文件并复制到剪贴板', 'Export CSV & copy')"
                 @click="exportTableCsv('deck')"
               >
-                📤 CSV
+                {{ uiText.exportCsv }}
               </button>
               <!-- cjk-ok -->
             </div>
@@ -4526,7 +4758,7 @@ const uiText = computed(() => ({
                   <input
                     v-if="isDeckColBool(col)"
                     type="checkbox"
-                    :checked="Boolean((c as Record<string, any>)[col])"
+                    :checked="Boolean(getDeckCardColVal(c, col))"
                     @change="
                       setDeckCardColVal(c.id, col, ($event.target as HTMLInputElement).checked)
                     "
@@ -4952,8 +5184,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': manaRightView === 'cards' }"
                 @click="manaRightView = 'cards'"
               >
-                💎 {{ L('法力曲线卡组表', 'Mana Curve Deck') }}
-                <!-- cjk-ok -->
+                {{ uiText.manaDeck }}
               </button>
               <button
                 type="button"
@@ -4961,7 +5192,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': manaRightView === 'battle_log' }"
                 @click="manaRightView = 'battle_log'"
               >
-                📜 {{ uiText.tabBattleLog }}
+                {{ uiText.tabBattleLog }}
               </button>
               <button
                 type="button"
@@ -4969,7 +5200,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': manaRightView === 'card_telemetry' }"
                 @click="manaRightView = 'card_telemetry'"
               >
-                📊 {{ uiText.tabCardTelemetry }}
+                {{ uiText.tabCardTelemetry }}
               </button>
               <button
                 type="button"
@@ -4977,7 +5208,7 @@ const uiText = computed(() => ({
                 :class="{ 'is-accent': manaRightView === 'tornado' }"
                 @click="manaRightView = 'tornado'"
               >
-                🌪 {{ uiText.tabTornado }}
+                {{ uiText.tabTornado }}
               </button>
             </div>
             <div v-if="manaRightView === 'cards'" class="mx-wb-toolbar-btns">
@@ -5012,7 +5243,7 @@ const uiText = computed(() => ({
                 :title="L('导入 CSV / Excel 制表符文件', 'Import CSV / TSV')"
                 @click="triggerCsvImport('mana')"
               >
-                📥 CSV
+                {{ uiText.importCsv }}
               </button>
               <!-- cjk-ok -->
               <button
@@ -5021,7 +5252,7 @@ const uiText = computed(() => ({
                 :title="L('导出 CSV 文件并复制到剪贴板', 'Export CSV & copy')"
                 @click="exportTableCsv('mana')"
               >
-                📤 CSV
+                {{ uiText.exportCsv }}
               </button>
               <!-- cjk-ok -->
             </div>
@@ -5107,7 +5338,7 @@ const uiText = computed(() => ({
                   <input
                     v-if="isManaColBool(col)"
                     type="checkbox"
-                    :checked="Boolean((c as Record<string, any>)[col])"
+                    :checked="Boolean(getManaCardColVal(c, col))"
                     @change="
                       setManaCardColVal(c.id, col, ($event.target as HTMLInputElement).checked)
                     "
@@ -5296,6 +5527,7 @@ const uiText = computed(() => ({
     <!-- ═════════════ SUB-TAB 2: 肉鸽战力包络线 vs 关卡难度膨胀墙 ═════════════ -->
     <div v-else-if="activeSubTab === 'envelope'" class="mx-wb-body">
       <div class="mx-wb-left-col">
+        <h3 class="mx-wb-heading">{{ uiText.parameters }}</h3>
         <div class="mx-wb-param-grid">
           <label class="mx-wb-field">
             <span>{{ uiText.floorCount }}</span>
@@ -5467,25 +5699,58 @@ const uiText = computed(() => ({
         </div>
 
         <!-- 肉鸽包络逆向目标求解器 -->
-        <div class="mx-wb-table-toolbar" style="margin-bottom: 4px">
-          <span class="mx-wb-tbl-title">🎯 {{ uiText.goalSeekTitle }}</span>
-          <div class="mx-wb-toolbar-btns">
-            <span style="font-size: 10px; color: var(--text-muted)">{{
-              uiText.targetClearPct
-            }}</span>
-            <input
-              v-model.number="goalSeekClearRate"
-              type="number"
-              min="5"
-              max="95"
-              class="mx-wb-cell-input is-narrow"
-            />
-            <button type="button" class="mx-wb-mini-btn is-accent" @click="runEnvelopeGoalSeek">
-              ⚡ {{ uiText.solveGrowthRate }}
+        <details class="mx-wb-goal">
+          <summary>{{ uiText.goalSeekTitle }}</summary>
+          <div class="mx-wb-table-toolbar" style="margin-bottom: 4px">
+            <div class="mx-wb-toolbar-btns">
+              <span style="font-size: 10px; color: var(--text-muted)">{{
+                uiText.targetClearPct
+              }}</span>
+              <input
+                v-model.number="goalSeekClearRate"
+                :aria-label="uiText.targetClearPct"
+                type="number"
+                min="2"
+                max="95"
+                class="mx-wb-cell-input is-narrow"
+              />
+              <button
+                type="button"
+                class="mx-wb-mini-btn is-accent"
+                :disabled="
+                  !Number.isFinite(goalSeekClearRate) ||
+                  goalSeekClearRate < 2 ||
+                  goalSeekClearRate > 95
+                "
+                @click="runEnvelopeGoalSeek"
+              >
+                {{ uiText.solveGrowthRate }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="growthSuggestion" class="mx-wb-proposal">
+            <span
+              >{{ uiText.enemyGrowth }} {{ growthSuggestion.previousGrowthRate }} →
+              <strong>{{ growthSuggestion.recommendedGrowthRate }}</strong></span
+            >
+            <span>{{ uiText.seekPreview }} {{ growthSuggestion.achievedClearRatePct }}%</span>
+            <button type="button" class="mx-wb-mini-btn is-accent" @click="applyEnvelopeGoalSeek">
+              {{ uiText.seekApply }}
+            </button>
+            <button type="button" class="mx-wb-mini-btn" @click="growthSuggestion = undefined">
+              {{ uiText.seekDismiss }}
             </button>
           </div>
-        </div>
+        </details>
+      </div>
 
+      <!-- 中间剪刀差包络图（蓝色带：玩家 P10~P90 战力；红虚线：怪物难度膨胀墙；支持悬停十字准星与点击高亮楼层） -->
+      <div v-if="!tableOpen" class="mx-wb-results">
+        <h3 class="mx-wb-heading">
+          {{ uiText.simulationResult }}
+          <span>{{ wb.roguelikeEnvelope.runs }} {{ uiText.runUnit }}</span>
+        </h3>
         <div class="mx-wb-kpi-strip">
           <div class="mx-wb-kpi-box">
             <span class="mx-wb-kpi-lbl">{{ uiText.firstClear }}</span>
@@ -5507,7 +5772,7 @@ const uiText = computed(() => ({
           <div class="mx-wb-kpi-box">
             <span class="mx-wb-kpi-lbl">{{ uiText.metaRuns }}</span>
             <strong class="mx-wb-kpi-val">
-              {{ envelopeRes.metaRunsTo50PctClear }} runs
+              {{ envelopeRes.metaRunsTo50PctClear }} {{ uiText.runUnit }}
               <span
                 v-if="baselineSnap"
                 class="mx-wb-delta"
@@ -5556,93 +5821,104 @@ const uiText = computed(() => ({
             </strong>
           </div>
         </div>
-      </div>
-
-      <!-- 中间剪刀差包络图（蓝色带：玩家 P10~P90 战力；红虚线：怪物难度膨胀墙；支持悬停十字准星与点击高亮楼层） -->
-      <div class="mx-wb-chart-box" :title="uiText.chartClickHint">
-        <div v-if="hoveredEnvelopePoint" class="mx-wb-chart-tooltip">
-          <strong>F{{ hoveredEnvelopePoint.pt.floor }}</strong>
-          <span>
-            Player P50: {{ hoveredEnvelopePoint.pt.playerP50 }} ({{
-              hoveredEnvelopePoint.pt.playerP10
-            }}~{{ hoveredEnvelopePoint.pt.playerP90 }})
-          </span>
-          <span>Enemy: {{ hoveredEnvelopePoint.pt.enemyPower }}</span>
-          <span>Surv: {{ hoveredEnvelopePoint.pt.survivalRatePct }}%</span>
+        <div class="mx-wb-legend">
+          <span>{{ uiText.growthPrimary }} · P50</span>
+          <span>P10 – P90</span>
+          <span class="is-enemy">{{ uiText.growthSecondary }}</span>
         </div>
-        <svg
-          :viewBox="`0 0 ${SVG_W} ${SVG_H}`"
-          class="mx-wb-svg is-interactive"
-          @mousemove="onEnvelopeSvgMove"
-          @mouseleave="hoverEnvelopeFloorIdx = null"
-          @click="onEnvelopeSvgClick"
-        >
-          <line
-            :x1="PAD_L"
-            :y1="SVG_H - PAD_B"
-            :x2="SVG_W - PAD_R"
-            :y2="SVG_H - PAD_B"
-            stroke="var(--border)"
-          />
-          <path :d="envelopeBandPath" fill="#2563eb" fill-opacity="0.2" />
-          <polyline
-            :points="envelopePlayerP50Line"
-            fill="none"
-            stroke="#2563eb"
-            stroke-width="2.2"
-          />
-          <polyline
-            :points="envelopeEnemyLine"
-            fill="none"
-            stroke="#dc2626"
-            stroke-width="2"
-            stroke-dasharray="4 3"
-          />
-          <g v-if="hoveredEnvelopePoint">
-            <line
-              :x1="hoveredEnvelopePoint.x"
-              :y1="PAD_T"
-              :x2="hoveredEnvelopePoint.x"
-              :y2="SVG_H - PAD_B"
-              stroke="var(--accent)"
-              stroke-width="1"
-              stroke-dasharray="2 2"
-            />
-            <circle
-              :cx="hoveredEnvelopePoint.x"
-              :cy="hoveredEnvelopePoint.yPlayer"
-              r="3.5"
-              fill="#2563eb"
-              stroke="#fff"
-              stroke-width="1"
-            />
-            <circle
-              :cx="hoveredEnvelopePoint.x"
-              :cy="hoveredEnvelopePoint.yEnemy"
-              r="3"
-              fill="#dc2626"
-              stroke="#fff"
-              stroke-width="1"
-            />
-          </g>
-          <text
-            :x="PAD_L - 4"
-            :y="PAD_T + 8"
-            text-anchor="end"
-            font-size="9"
-            fill="var(--text-muted)"
+        <div class="mx-wb-chart-box" :title="uiText.chartClickHint">
+          <div v-if="hoveredEnvelopePoint" class="mx-wb-chart-tooltip">
+            <strong>F{{ hoveredEnvelopePoint.pt.floor }}</strong>
+            <span>
+              Player P50: {{ hoveredEnvelopePoint.pt.playerP50 }} ({{
+                hoveredEnvelopePoint.pt.playerP10
+              }}~{{ hoveredEnvelopePoint.pt.playerP90 }})
+            </span>
+            <span>Enemy: {{ hoveredEnvelopePoint.pt.enemyPower }}</span>
+            <span>Surv: {{ hoveredEnvelopePoint.pt.survivalRatePct }}%</span>
+          </div>
+          <svg
+            :viewBox="`0 0 ${SVG_W} ${SVG_H}`"
+            class="mx-wb-svg is-interactive"
+            role="img"
+            :aria-label="uiText.growthPrimary"
+            @mousemove="onEnvelopeSvgMove"
+            @mouseleave="hoverEnvelopeFloorIdx = null"
+            @click="onEnvelopeSvgClick"
           >
-            {{ envelopeMaxPower }}
-          </text>
-          <text :x="PAD_L" :y="SVG_H - 5" font-size="9" fill="#2563eb">■ Player P10-P90</text>
-          <text :x="SVG_W - PAD_R" :y="SVG_H - 5" text-anchor="end" font-size="9" fill="#dc2626">
-            --- Enemy Wall
-          </text>
-        </svg>
+            <line
+              :x1="PAD_L"
+              :y1="SVG_H - PAD_B"
+              :x2="SVG_W - PAD_R"
+              :y2="SVG_H - PAD_B"
+              stroke="var(--border)"
+            />
+            <path :d="envelopeBandPath" fill="#2563eb" fill-opacity="0.2" />
+            <polyline
+              :points="envelopePlayerP50Line"
+              fill="none"
+              stroke="#2563eb"
+              stroke-width="2.2"
+            />
+            <polyline
+              :points="envelopeEnemyLine"
+              fill="none"
+              stroke="#dc2626"
+              stroke-width="2"
+              stroke-dasharray="4 3"
+            />
+            <g v-if="hoveredEnvelopePoint">
+              <line
+                :x1="hoveredEnvelopePoint.x"
+                :y1="PAD_T"
+                :x2="hoveredEnvelopePoint.x"
+                :y2="SVG_H - PAD_B"
+                stroke="var(--accent)"
+                stroke-width="1"
+                stroke-dasharray="2 2"
+              />
+              <circle
+                :cx="hoveredEnvelopePoint.x"
+                :cy="hoveredEnvelopePoint.yPlayer"
+                r="3.5"
+                fill="#2563eb"
+                stroke="#fff"
+                stroke-width="1"
+              />
+              <circle
+                :cx="hoveredEnvelopePoint.x"
+                :cy="hoveredEnvelopePoint.yEnemy"
+                r="3"
+                fill="#dc2626"
+                stroke="#fff"
+                stroke-width="1"
+              />
+            </g>
+            <text
+              :x="PAD_L - 4"
+              :y="PAD_T + 8"
+              text-anchor="end"
+              font-size="9"
+              fill="var(--text-muted)"
+            >
+              {{ envelopeMaxPower }}
+            </text>
+            <text :x="PAD_L" :y="SVG_H - 5" font-size="9" fill="var(--text-muted)">F1</text>
+            <text
+              :x="SVG_W - PAD_R"
+              :y="SVG_H - 5"
+              text-anchor="end"
+              font-size="9"
+              fill="var(--text-muted)"
+            >
+              F{{ envelopeRes.floorSeries.length }}
+            </text>
+          </svg>
+        </div>
       </div>
 
       <!-- 右侧逐层对比表 / A0~A20 进阶终局阶梯矩阵 -->
-      <div class="mx-wb-table-box">
+      <div v-else class="mx-wb-table-box">
         <div class="mx-wb-table-toolbar">
           <div class="mx-wb-toolbar-btns">
             <button
@@ -5651,7 +5927,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': envelopeRightView === 'floors' }"
               @click="envelopeRightView = 'floors'"
             >
-              🏰 {{ uiText.tabEnvelopeFloors }}
+              {{ uiText.tabEnvelopeFloors }}
             </button>
             <button
               type="button"
@@ -5659,7 +5935,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': envelopeRightView === 'ascension_ladder' }"
               @click="envelopeRightView = 'ascension_ladder'"
             >
-              🔥 {{ uiText.tabAscensionLadder }}
+              {{ uiText.tabAscensionLadder }}
             </button>
             <button
               type="button"
@@ -5667,7 +5943,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': envelopeRightView === 'level_curve' }"
               @click="envelopeRightView = 'level_curve'"
             >
-              📈 {{ uiText.tabLevelCurve }}
+              {{ uiText.tabLevelCurve }}
             </button>
           </div>
         </div>
@@ -5990,11 +6266,10 @@ const uiText = computed(() => ({
       </div>
 
       <!-- 中间：各属性边际收益率对比与乘区阶段编辑表 -->
-      <div class="mx-wb-table-box">
+      <div v-if="!tableOpen" class="mx-wb-table-box">
         <div class="mx-wb-table-toolbar">
           <span class="mx-wb-tbl-title">
-            📈 {{ L('属性乘区与边际收益 (ROI)', 'Stat Multipliers & ROI') }}
-            <!-- cjk-ok -->
+            {{ uiText.statRoi }}
           </span>
           <div class="mx-wb-toolbar-btns">
             <input
@@ -6147,7 +6422,7 @@ const uiText = computed(() => ({
       </div>
 
       <!-- 右侧：卡牌/随从/式神配表超模审计与交互设计表 / 小丑槽位顺序与行星牌表 -->
-      <div class="mx-wb-table-box" style="flex: 1.45">
+      <div v-else class="mx-wb-table-box" style="flex: 1.45">
         <div class="mx-wb-table-toolbar">
           <div class="mx-wb-toolbar-btns">
             <button
@@ -6156,7 +6431,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'entities' }"
               @click="multiplierRightView = 'entities'"
             >
-              📋 {{ uiText.tabEntityTable }}
+              {{ uiText.tabEntityTable }}
             </button>
             <button
               type="button"
@@ -6164,7 +6439,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'card_gallery' }"
               @click="multiplierRightView = 'card_gallery'"
             >
-              🎴 {{ uiText.tabCardGallery }}
+              {{ uiText.tabCardGallery }}
             </button>
             <button
               type="button"
@@ -6172,7 +6447,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'upgrade_doctor' }"
               @click="multiplierRightView = 'upgrade_doctor'"
             >
-              🔨 {{ uiText.tabUpgradeDoctor }}
+              {{ uiText.tabUpgradeDoctor }}
             </button>
             <button
               type="button"
@@ -6180,7 +6455,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'tactical_lab' }"
               @click="multiplierRightView = 'tactical_lab'"
             >
-              🎲 {{ uiText.tabTacticalLab }}
+              {{ uiText.tabTacticalLab }}
             </button>
             <button
               type="button"
@@ -6188,7 +6463,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'design_lab' }"
               @click="activeSubTab = 'card_lab'"
             >
-              🧪 {{ uiText.tabDesignLab }} ↗
+              {{ uiText.tabDesignLab }} ↗
             </button>
             <button
               type="button"
@@ -6196,7 +6471,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'synergy_nash' }"
               @click="multiplierRightView = 'synergy_nash'"
             >
-              🔗 {{ uiText.tabSynergyNash }}
+              {{ uiText.tabSynergyNash }}
             </button>
             <button
               type="button"
@@ -6204,7 +6479,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'joker_planet' }"
               @click="multiplierRightView = 'joker_planet'"
             >
-              🃏 {{ uiText.tabJokerPlanet }}
+              {{ uiText.tabJokerPlanet }}
             </button>
             <button
               type="button"
@@ -6212,7 +6487,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': multiplierRightView === 'extended_card_genres' }"
               @click="multiplierRightView = 'extended_card_genres'"
             >
-              ♟️ {{ uiText.tabExtendedGenres }}
+              {{ uiText.tabExtendedGenres }}
             </button>
           </div>
           <div class="mx-wb-toolbar-btns">
@@ -6222,8 +6497,8 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': autoSyncAuditToCombat }"
               @click="autoSyncAuditToCombat = !autoSyncAuditToCombat"
             >
-              ⚡ {{ uiText.autoSyncCombatLbl }} ({{ combatRes.winRatePct }}% /
-              {{ combatRes.ttkP50 }}T)
+              {{ uiText.autoSyncCombatLbl }} ({{ combatRes.winRatePct }}% /
+              {{ combatTurns.shortLabel }})
             </button>
             <button
               v-if="multiplierRightView === 'joker_planet'"
@@ -6267,8 +6542,7 @@ const uiText = computed(() => ({
                 class="mx-wb-mini-btn is-accent"
                 @click="autoBalanceAllEntities"
               >
-                ⚖ {{ L('自动配平', 'Balance') }}
-                <!-- cjk-ok -->
+                {{ uiText.balance }}
               </button>
               <button
                 type="button"
@@ -6284,7 +6558,7 @@ const uiText = computed(() => ({
                 :title="L('导入 CSV / Excel 制表符文件', 'Import CSV / TSV')"
                 @click="triggerCsvImport('audit')"
               >
-                📥 CSV
+                {{ uiText.importCsv }}
               </button>
               <!-- cjk-ok -->
               <button
@@ -6293,7 +6567,7 @@ const uiText = computed(() => ({
                 :title="L('导出 CSV 文件并复制到剪贴板', 'Export CSV & copy')"
                 @click="exportTableCsv('audit')"
               >
-                📤 CSV
+                {{ uiText.exportCsv }}
               </button>
               <!-- cjk-ok -->
             </template>
@@ -6535,7 +6809,7 @@ const uiText = computed(() => ({
         <div v-else-if="multiplierRightView === 'upgrade_doctor'">
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px; flex-wrap: wrap; gap: 6px">
             <span class="mx-wb-tbl-title">
-              🔨 {{ uiText.upgradeTableTitle }} · Top:
+              {{ uiText.upgradeTableTitle }} · Top:
               <strong class="mx-mono" style="color: #10b981">
                 {{ upgradeDeckDoctorRes.upgradeRows[0]?.upgradedName ?? '-' }}
               </strong>
@@ -6600,7 +6874,7 @@ const uiText = computed(() => ({
 
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px; flex-wrap: wrap; gap: 6px">
             <span class="mx-wb-tbl-title">
-              📊 {{ uiText.deckDoctorTitle }} · Avg Cost:
+              {{ uiText.deckDoctorTitle }} · Avg Cost:
               <strong class="mx-mono">{{ upgradeDeckDoctorRes.averageCost }}</strong>
               · Health:
               <strong
@@ -6667,7 +6941,7 @@ const uiText = computed(() => ({
         <div v-else-if="multiplierRightView === 'tactical_lab'">
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px; flex-wrap: wrap; gap: 6px">
             <span class="mx-wb-tbl-title">
-              🎲 {{ uiText.hypergeomTitle }} · Deck:
+              {{ uiText.hypergeomTitle }} · Deck:
               <strong class="mx-mono">{{ hypergeomRes.deckSize }}</strong>
               · Combo ({{ hypergeomRes.comboPairLabel }}): T1
               <strong class="mx-mono">{{ hypergeomRes.comboT1ProbPct }}%</strong> / T3
@@ -6713,7 +6987,7 @@ const uiText = computed(() => ({
 
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px; flex-wrap: wrap; gap: 6px">
             <span class="mx-wb-tbl-title">
-              🧩 {{ uiText.lethalTitle }} · {{ uiText.naiveOrderLbl }}
+              {{ uiText.lethalTitle }} · {{ uiText.naiveOrderLbl }}
               <strong class="mx-mono">{{ lethalPuzzleRes.naiveOrderDamage }}</strong>
               · {{ uiText.optimalOrderLbl }}
               <strong class="mx-mono" style="color: #10b981">{{
@@ -6746,7 +7020,7 @@ const uiText = computed(() => ({
 
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px; flex-wrap: wrap; gap: 6px">
             <span class="mx-wb-tbl-title">
-              👹 {{ uiText.bossIntentTitle }} · Spike Death:
+              {{ uiText.bossIntentTitle }} · Spike Death:
               <strong
                 class="mx-mono"
                 :style="{ color: bossIntentRes.spikeDeathProbPct >= 35 ? '#ef4444' : '#10b981' }"
@@ -6804,7 +7078,7 @@ const uiText = computed(() => ({
         <div v-else-if="multiplierRightView === 'synergy_nash'">
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px; flex-wrap: wrap; gap: 6px">
             <span class="mx-wb-tbl-title">
-              🔗 {{ uiText.synergyLoopTitle }} · OTK Risk:
+              {{ uiText.synergyLoopTitle }} · OTK Risk:
               <strong
                 class="mx-mono"
                 :style="{ color: synergyLoopRes.otkRiskScore >= 50 ? '#ef4444' : '#10b981' }"
@@ -6870,7 +7144,7 @@ const uiText = computed(() => ({
 
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px">
             <span class="mx-wb-tbl-title">
-              ⚔️ {{ uiText.pvpNashTitle }} · Health:
+              {{ uiText.pvpNashTitle }} · Health:
               <strong class="mx-mono" style="color: #10b981"
                 >{{ pvpNashRes.rpsCycleHealthScore }}/100</strong
               >
@@ -6973,7 +7247,7 @@ const uiText = computed(() => ({
                 <td>
                   <strong>{{ isZh ? p.handNameZh : p.handNameEn }}</strong>
                   <span class="mx-wb-tag is-good" style="margin-left: 4px">
-                    🪐 {{ isZh ? p.planetNameZh : p.planetNameEn }}
+                    {{ isZh ? p.planetNameZh : p.planetNameEn }}
                   </span>
                 </td>
                 <td class="mx-mono">
@@ -7079,7 +7353,7 @@ const uiText = computed(() => ({
 
           <div class="mx-wb-table-toolbar" style="margin-bottom: 4px">
             <span class="mx-wb-tbl-title">
-              ⚡ {{ uiText.snapTitlePrefix }} {{ extendedCardGenresRes.snapWin2Of3RatePct
+              {{ uiText.snapTitlePrefix }} {{ extendedCardGenresRes.snapWin2Of3RatePct
               }}{{ uiText.snapTitleSuffix }}
             </span>
           </div>
@@ -7177,7 +7451,7 @@ const uiText = computed(() => ({
             :class="{ 'is-active': wb.lootRoll.mode === 'gacha_pity' }"
             @click="setLootMode('gacha_pity')"
           >
-            🎴 {{ uiText.modeGacha }}
+            {{ uiText.modeGacha }}
           </button>
           <button
             type="button"
@@ -7185,7 +7459,7 @@ const uiText = computed(() => ({
             :class="{ 'is-active': wb.lootRoll.mode === 'substat_enhance' }"
             @click="setLootMode('substat_enhance')"
           >
-            🔮 {{ uiText.modeSubstat }}
+            {{ uiText.modeSubstat }}
           </button>
           <button
             type="button"
@@ -7193,7 +7467,7 @@ const uiText = computed(() => ({
             :class="{ 'is-active': wb.lootRoll.mode === 'roguelike_draft' }"
             @click="setLootMode('roguelike_draft')"
           >
-            🎲 {{ uiText.modeDraft }}
+            {{ uiText.modeDraft }}
           </button>
         </div>
 
@@ -7497,7 +7771,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': lootRightView === 'histogram' }"
               @click="lootRightView = 'histogram'"
             >
-              📊 {{ uiText.tabLootHistogram }}
+              {{ uiText.tabLootHistogram }}
             </button>
             <button
               type="button"
@@ -7505,7 +7779,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': lootRightView === 'dilution' }"
               @click="lootRightView = 'dilution'"
             >
-              🧪 {{ uiText.tabLootDilution }}
+              {{ uiText.tabLootDilution }}
             </button>
             <button
               type="button"
@@ -7513,7 +7787,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': lootRightView === 'commercial_cohorts' }"
               @click="lootRightView = 'commercial_cohorts'"
             >
-              💰 {{ uiText.tabCommercialCohort }}
+              {{ uiText.tabCommercialCohort }}
             </button>
             <button
               type="button"
@@ -7521,7 +7795,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': lootRightView === 'equipment_matrix' }"
               @click="lootRightView = 'equipment_matrix'"
             >
-              🔨 {{ uiText.tabEquipMatrix }}
+              {{ uiText.tabEquipMatrix }}
             </button>
             <button
               type="button"
@@ -7529,7 +7803,7 @@ const uiText = computed(() => ({
               :class="{ 'is-accent': lootRightView === 'battle_pass_iap' }"
               @click="lootRightView = 'battle_pass_iap'"
             >
-              🎟️ {{ uiText.tabBattlePassIap }}
+              {{ uiText.tabBattlePassIap }}
             </button>
           </div>
         </div>
@@ -7870,10 +8144,13 @@ const uiText = computed(() => ({
 
 <style scoped>
 .mx-wb-panel {
+  container: workbench / inline-size;
+  position: relative;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
-  overflow: hidden;
+  overflow: auto;
   font-size: 11px;
 }
 
@@ -7881,28 +8158,53 @@ const uiText = computed(() => ({
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 6px 10px;
+  padding: 7px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
   flex-shrink: 0;
 }
 
 .mx-wb-presets,
-.mx-wb-subtabs {
+.mx-wb-subtabs,
+.mx-wb-tools,
+.mx-wb-presets-right,
+.mx-wb-views,
+.mx-wb-result-switch {
   display: flex;
-  align-items: center;
-  gap: 5px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
-
-.mx-wb-presets-right {
+.mx-wb-presets {
+  gap: 14px;
+}
+.mx-wb-views {
   margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
 }
-
+.mx-wb-tools {
+  padding: 6px 0 0;
+  border-top: 1px solid var(--border);
+}
+.mx-wb-result-switch {
+  background: var(--bg);
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.mx-wb-result-switch .mx-wb-mini-btn {
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.mx-wb-result-switch .mx-wb-mini-btn[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--bg-elevated);
+}
 .mx-wb-export-wrap {
   position: relative;
 }
@@ -8004,13 +8306,13 @@ const uiText = computed(() => ({
 }
 
 .mx-wb-preset-select {
-  max-width: 340px;
-  min-width: 220px;
-  height: 24px;
-  font-weight: 600;
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elevated));
+  width: clamp(150px, 23cqi, 320px);
+  max-width: 100%;
+  height: 28px;
   cursor: pointer;
+  border-radius: 6px;
+  font-weight: 500;
+  text-overflow: ellipsis;
 }
 
 .mx-wb-mini-btn {
@@ -8046,10 +8348,19 @@ const uiText = computed(() => ({
 }
 
 .mx-wb-bridge-feedback {
-  font-size: 10px;
-  font-weight: 600;
-  color: color-mix(in srgb, #16a34a 78%, var(--text));
-  margin-left: auto;
+  pointer-events: none;
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  z-index: 5;
 }
 
 .mx-wb-preset-lbl {
@@ -8100,26 +8411,154 @@ const uiText = computed(() => ({
 
 .mx-wb-body {
   flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 10px;
-  padding: 8px 10px;
+  display: grid;
+  min-height: 150px;
+  grid-template-columns: clamp(288px, 32%, 420px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   overflow: auto;
 }
 
+.mx-wb-subtab {
+  font-size: 12px;
+  padding: 6px 10px;
+  border: none;
+  background: none;
+}
+.mx-wb-subtab.is-active {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elevated));
+}
+.mx-wb-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--text);
+}
+.mx-wb-heading span {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.mx-wb-results {
+  container: results / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  min-width: 0;
+  overflow: auto;
+}
+.mx-wb-legend,
+.mx-wb-legend span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+.mx-wb-legend {
+  gap: 16px;
+}
+.mx-wb-legend span::before {
+  content: '';
+  width: 14px;
+  border-top: 2px solid #3b82f6;
+}
+.mx-wb-legend span:nth-child(2)::before {
+  border-top: 9px solid rgba(59, 130, 246, 0.23);
+}
+.mx-wb-legend span:last-child::before {
+  border-top: 2px dashed #10b981;
+}
+.mx-wb-legend span.is-enemy::before {
+  border-color: #dc2626;
+}
+.mx-wb-goal {
+  border-top: 1px solid var(--border);
+}
+.mx-wb-goal summary {
+  color: var(--text);
+  cursor: pointer;
+  padding: 12px 0;
+  font-size: 12px;
+}
+.mx-wb-goal .mx-wb-table-toolbar {
+  position: static;
+  background: none;
+  padding: 0 0 10px;
+}
+.mx-wb-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  color: var(--text);
+}
+
 .mx-wb-body.is-full-lab {
+  display: flex;
   flex-direction: column;
   padding: 8px 12px;
 }
 
 .mx-wb-left-col {
-  flex: 1.25;
-  min-width: 290px;
+  padding: 18px 16px;
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg-elevated);
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 15px;
 }
-
+.mx-wb-left-col .mx-wb-field {
+  min-width: 0;
+  gap: 6px;
+  font-size: 11px;
+}
+.mx-wb-left-col .mx-wb-input,
+.mx-wb-left-col .mx-wb-field .mx-wb-select {
+  height: 30px;
+  font-size: 12px;
+  border-radius: 5px;
+  min-width: 0;
+  background: var(--bg);
+  max-width: 100%;
+}
+.mx-wb-left-col .mx-wb-input:focus,
+.mx-wb-left-col .mx-wb-field .mx-wb-select:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+@container workbench (max-width:690px) {
+  .mx-wb-body:not(.is-full-lab) {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .mx-wb-left-col {
+    flex: none;
+    overflow: visible;
+    padding: 12px;
+    gap: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mx-wb-body .mx-wb-results {
+    flex: none;
+    overflow: visible;
+    padding: 12px;
+  }
+  .mx-wb-body .mx-wb-table-box {
+    flex: none;
+    min-height: 310px;
+  }
+  .mx-wb-views {
+    margin-left: 0;
+  }
+}
 .mx-wb-mode-bar {
   display: flex;
   gap: 5px;
@@ -8128,8 +8567,8 @@ const uiText = computed(() => ({
 
 .mx-wb-param-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 5px;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 12px;
 }
 
 .mx-wb-formula-row {
@@ -8163,8 +8602,9 @@ const uiText = computed(() => ({
 
 .mx-wb-kpi-box {
   flex: 1;
-  min-width: 82px;
-  padding: 4px 7px;
+  min-width: 100px;
+  gap: 6px;
+  padding: 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-elevated);
@@ -8172,13 +8612,34 @@ const uiText = computed(() => ({
   flex-direction: column;
 }
 
+.mx-wb-results .mx-wb-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.mx-wb-results .mx-wb-kpi-box {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container results (max-width:650px) {
+  .mx-wb-results .mx-wb-kpi-strip {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .mx-wb-results .mx-wb-kpi-box {
+    grid-column: span 2;
+  }
+  .mx-wb-results .mx-wb-kpi-box:nth-child(-n + 2) {
+    grid-column: span 3;
+  }
+}
+
 .mx-wb-kpi-lbl {
-  font-size: 9px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
 .mx-wb-kpi-val {
-  font-size: 12px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
@@ -8201,8 +8662,9 @@ const uiText = computed(() => ({
 
 .mx-wb-chart-box {
   position: relative;
-  flex: 1.05;
-  min-width: 240px;
+  flex: 0 0 auto;
+  min-height: 160px;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-elevated);
@@ -8233,8 +8695,8 @@ const uiText = computed(() => ({
 
 .mx-wb-svg {
   width: 100%;
-  height: 100%;
-  max-height: 145px;
+  height: auto;
+  max-height: 240px;
 }
 
 .mx-wb-svg.is-interactive {
@@ -8246,8 +8708,8 @@ const uiText = computed(() => ({
 }
 
 .mx-wb-table-box {
-  flex: 1.15;
-  min-width: 250px;
+  min-width: 0;
+  margin: 12px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-elevated);

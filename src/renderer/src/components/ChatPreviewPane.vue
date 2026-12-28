@@ -11,6 +11,9 @@ import {
 } from 'vue'
 import { gameEntryPath } from '../features/chat/gameWorkspace'
 import type { AgentPlan } from '@shared/agents'
+import type { AgentWorkflow, WorkflowPatch } from '@shared/agentWorkflow'
+import type { ChatModelChoice } from '../features/chat/modelThinking'
+import { workflowLabels } from '../i18n/locales/chatWorkflowPane'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { usePreviewSplit } from '../features/chat/previewFiles'
 import {
@@ -34,6 +37,7 @@ import ChatFileTree from './ChatFileTree.vue'
 import ModelPreview from './ModelPreview.vue'
 
 const ChatGameWorkspace = defineAsyncComponent(() => import('./ChatGameWorkspace.vue'))
+const ChatWorkflowPane = defineAsyncComponent(() => import('./ChatWorkflowPane.vue'))
 const props = defineProps<{
   visible: boolean
   width: number
@@ -41,6 +45,10 @@ const props = defineProps<{
   workspaceName: string
   sessionId?: string
   agents?: AgentPlan
+  workflow?: AgentWorkflow
+  workflowModels?: ChatModelChoice[]
+  agentModels?: Partial<Record<import('@shared/agents').ExternalAgentId, string[]>>
+  workflowBusy?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -48,14 +56,24 @@ const emit = defineEmits<{
   reveal: [file: ChatPreviewFile]
   prompt: [text: string]
   develop: [text: string]
+  workflowControl: [
+    action: 'start' | 'pause' | 'resume' | 'stop' | 'retry' | 'redo',
+    nodeId?: string
+  ]
+  workflowTemplates: []
+  workflowHandoff: [id: string]
+  workflowOutput: [path: string]
+  workflowEdit: [id: string, patch: WorkflowPatch]
 }>()
-const { t } = useStudioI18n()
+const { t, locale } = useStudioI18n()
+const labels = computed(() => workflowLabels(locale.value))
 const project = useProjectStore()
 const {
   tabs,
   active,
   openFile,
   openGame: showGame,
+  openWorkflow: showWorkflow,
   openChanges: showChanges,
   chooseMatch,
   closeTab,
@@ -81,6 +99,31 @@ const game = ref<InstanceType<typeof ChatGameWorkspace>>()
 const gameRequest = shallowRef<{ path: string }>()
 const gameTab = computed(() => tabs.some((tab) => tab.content.kind === 'game'))
 const gameActive = computed(() => active.value?.content.kind === 'game')
+const workflowActive = computed(() => active.value?.content.kind === 'workflow')
+const workflowPane = ref<InstanceType<typeof ChatWorkflowPane>>()
+const workflowDirty = computed(() => !!workflowPane.value?.workflowDirty)
+const workflowTab = computed(() => tabs.find((item) => item.content.kind === 'workflow'))
+const workflowLog = ref(false)
+const workflowFiles = ref(false)
+function openWorkflowLog(): void {
+  workflowFiles.value = false
+  workflowLog.value = true
+}
+function openWorkflow(): void {
+  showWorkflow(labels.value.workflow)
+  workflowLog.value = false
+  workflowFiles.value = false
+}
+watch(
+  () => props.workflow?.id,
+  (id) => {
+    workflowLog.value = false
+    if (!id && workflowTab.value) closeTab(workflowTab.value)
+  }
+)
+watch([workflowActive, () => props.visible], () => {
+  workflowFiles.value = false
+})
 // A game tab binds its target to the session. Switching to source must not silently change the task.
 const gameContext = computed(() => (gameTab.value ? game.value?.context : undefined))
 const bindingKey = 'studio.game.bound.' + JSON.stringify([props.workspace, props.sessionId])
@@ -124,20 +167,39 @@ defineExpose({
   openChanges,
   hasTabs,
   openGame,
+  openWorkflow,
+  workflowActive,
+  workflowDirty,
   gameActive,
   gameContext,
   gameBuilt,
   beforeGameTask,
   consumeFeedback
 })
-const { showFiles, split, fileColumn, toggleFiles, resizeFiles, resetFiles, saveSplit } =
-  usePreviewSplit(props, active, () => gameActive.value)
+const {
+  showFiles: documentFiles,
+  split: documentSplit,
+  fileColumn,
+  toggleFiles: toggleDocumentFiles,
+  resizeFiles,
+  resetFiles,
+  saveSplit
+} = usePreviewSplit(props, active, () => gameActive.value)
+
+// Keep the entire canvas available. Browsing files here must not change the saved document split.
+const showFiles = computed(() => (workflowActive.value ? workflowFiles.value : documentFiles.value))
+const split = computed(() => !workflowActive.value && documentSplit.value)
+function toggleFiles(): void {
+  if (workflowActive.value) workflowFiles.value = !workflowFiles.value
+  else toggleDocumentFiles()
+}
 
 function closeFiles(): void {
   if (active.value) toggleFiles()
   else emit('close')
 }
 function selectTab(tab: (typeof tabs)[number]): void {
+  if (tab.content.kind === 'workflow') workflowLog.value = false
   if (showFiles.value && !split.value) toggleFiles()
   active.value = tab
 }
@@ -310,30 +372,81 @@ async function copyCode(event: MouseEvent): Promise<void> {
           v-for="tab in tabs"
           :key="tab.key"
           class="preview-tab"
-          :class="{ 'is-active': active === tab }"
-          @click.middle.prevent="closeTab(tab)"
+          :class="{
+            'is-active': active === tab && !(workflowActive && (workflowLog || workflowFiles))
+          }"
+          @click.middle.prevent="
+            (tab.content.kind !== 'workflow' || !workflowDirty) && closeTab(tab)
+          "
         >
           <button
             type="button"
             class="preview-tab-name"
-            :title="tab.file.path"
-            :aria-pressed="active === tab"
+            :title="tab.content.kind === 'workflow' ? labels.workflow : tab.file.path"
+            :aria-pressed="active === tab && !(workflowActive && (workflowLog || workflowFiles))"
             @click="selectTab(tab)"
           >
-            {{ tab.name }}
+            <svg
+              v-if="tab.content.kind === 'workflow'"
+              class="workflow-icon"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+            >
+              <circle cx="5" cy="4" r="2" />
+              <circle cx="5" cy="16" r="2" />
+              <circle cx="15" cy="7" r="2" />
+              <path d="M5 6v8m0-1c0-4 10 1 10-4" />
+            </svg>
+            {{ tab.content.kind === 'workflow' ? labels.workflow : tab.name }}
           </button>
           <button
             type="button"
             class="icon-button close-tab"
-            :title="t('studio.chat.previewPane.closeTab', { name: tab.name })"
+            :disabled="tab.content.kind === 'workflow' && workflowDirty"
+            :title="
+              tab.content.kind === 'workflow' && workflowDirty
+                ? labels.dirty
+                : t('studio.chat.previewPane.closeTab', { name: tab.name })
+            "
             @click="closeTab(tab)"
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
           </button>
         </div>
+        <template v-if="workflowActive">
+          <button
+            v-if="workspace"
+            type="button"
+            class="workflow-tab"
+            :class="{ 'is-active': workflowFiles }"
+            :title="labels.files"
+            :aria-pressed="workflowFiles"
+            @click="toggleFiles"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path
+                d="M2 16V4a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"
+              />
+            </svg>
+            {{ labels.files }}
+          </button>
+          <button
+            type="button"
+            class="workflow-tab"
+            :class="{ 'is-active': workflowLog && !workflowFiles }"
+            :title="labels.log"
+            :aria-pressed="workflowLog && !workflowFiles"
+            @click="openWorkflowLog"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 2h8l4 4v12H4ZM11 2v5h5M7 10h6m-6 4h5" />
+            </svg>
+            {{ labels.log }}
+          </button>
+        </template>
       </div>
       <button
-        v-if="workspace"
+        v-if="workspace && !workflowActive"
         type="button"
         class="icon-button preview-files-toggle"
         :aria-expanded="showFiles"
@@ -350,7 +463,10 @@ async function copyCode(event: MouseEvent): Promise<void> {
         </svg>
       </button>
     </header>
-    <div v-if="active && active.content.kind !== 'changes' && !gameActive" class="preview-path">
+    <div
+      v-if="active && active.content.kind !== 'changes' && !gameActive && !workflowActive"
+      class="preview-path"
+    >
       <span :title="active.file.path"
         ><bdi>{{ active.file.path }}</bdi></span
       >
@@ -422,8 +538,26 @@ async function copyCode(event: MouseEvent): Promise<void> {
       @develop="emit('develop', $event)"
       @changed="tree?.refresh()"
     />
+    <ChatWorkflowPane
+      v-if="workflow && workflowTab"
+      v-show="content?.kind === 'workflow' && !workflowFiles"
+      ref="workflowPane"
+      :key="workflow.id"
+      :workflow="workflow"
+      :visible="content?.kind === 'workflow' && !workflowFiles"
+      :models="workflowModels"
+      :agent-models="agentModels"
+      :busy="workflowBusy"
+      :log="workflowLog"
+      @diagram="workflowLog = false"
+      @control="(action, id) => emit('workflowControl', action, id)"
+      @templates="emit('workflowTemplates')"
+      @handoff="emit('workflowHandoff', $event)"
+      @open-output="emit('workflowOutput', $event)"
+      @edit="(id, patch) => emit('workflowEdit', id, patch)"
+    />
     <div
-      v-if="active && content && content.kind !== 'game'"
+      v-if="active && content && content.kind !== 'game' && content.kind !== 'workflow'"
       :key="active.key"
       class="preview-body"
       :inert="showFiles && !split"
@@ -584,7 +718,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
       :file="
         gameActive
           ? game?.selectedFile
-          : active?.content.kind === 'changes'
+          : active?.content.kind === 'changes' || workflowActive
             ? undefined
             : active?.file
       "
@@ -665,6 +799,25 @@ async function copyCode(event: MouseEvent): Promise<void> {
   color: var(--text);
 }
 .preview-tab.is-active {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.workflow-icon {
+  vertical-align: -3px;
+  margin-right: 5px;
+}
+.preview-header .workflow-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+}
+.workflow-tab:hover,
+.workflow-tab.is-active {
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+.workflow-tab.is-active {
   box-shadow: inset 0 -2px var(--accent);
 }
 button {
