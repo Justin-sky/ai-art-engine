@@ -141,6 +141,16 @@ it('rejects a nested folder alias', async ({ skip }) => {
   await expect(nativeProject({ ...unity(), path: 'redirect' })).rejects.toThrow('NATIVE_PROJECT')
 })
 
+// The report path exists as soon as writeFile opens it, before the job publishes its result.
+function waitForReport(id: string, reportDir: string) {
+  return vi.waitFor(async () => {
+    const result = await gameNativeJob({ id, operation: 'status' })
+    expect(result.status).not.toBe('running')
+    expect(existsSync(join(reportDir, 'report.json'))).toBe(true)
+    return result
+  })
+}
+
 it('emits line targets for compiler errors and reattaches to the latest job', async () => {
   vi.stubEnv('NATIVE_TEST_API_KEY', 'dummy')
   vi.stubEnv('ELECTRON_RUN_AS_NODE', '1')
@@ -164,8 +174,7 @@ it('emits line targets for compiler errors and reattaches to the latest job', as
   )
   expect((await gameNativeJob({ id, operation: 'status' })).log).toContain('error CS0103')
   proc.emit('close', 0)
-  await vi.waitFor(() => expect(existsSync(join(run!.reportDir, 'report.json'))).toBe(true))
-  const result = await gameNativeJob({ id, operation: 'status' })
+  const result = await waitForReport(id, run!.reportDir)
   expect(result.status).toBe('failed')
   expect(result.locations).toEqual([{ path: 'My Game/Assets/Logic/Battle.cs', line: 27 }])
   await gameNativeJob({ id, operation: 'reveal' })
@@ -180,8 +189,7 @@ it('stops only the requested process and waits for actual exit', async () => {
   await gameNativeJob({ id, operation: 'cancel' })
   expect(fixture.terminate).toHaveBeenCalledWith(proc)
   proc.emit('close', null)
-  await vi.waitFor(() => expect(existsSync(join(run!.reportDir, 'report.json'))).toBe(true))
-  expect((await gameNativeJob({ id, operation: 'status' })).status).toBe('cancelled')
+  expect((await waitForReport(id, run!.reportDir)).status).toBe('cancelled')
 })
 
 it('does not report a silent compilation as successful or lose earlier compiler diagnostics', async () => {
@@ -276,8 +284,7 @@ it('keeps Unity cancellable while a valid report is available during editor shut
   })
   await gameNativeJob({ id, operation: 'cancel' })
   proc.emit('close', null)
-  await vi.waitFor(() => expect(existsSync(join(reportDir, 'report.json'))).toBe(true))
-  expect(await gameNativeJob({ id, operation: 'status' })).toMatchObject({
+  expect(await waitForReport(id, reportDir)).toMatchObject({
     status: 'cancelled',
     tests: { passed: 1 }
   })

@@ -118,9 +118,9 @@ function goalCall(action: 'update' | 'complete' | 'pause', summary?: string, con
   })
 }
 
-function waitForIdle() {
+function waitForIdle(timeout = 5_000) {
   return vi.waitFor(async () => expect((await service.getHarnessStatus()).running).toBe(false), {
-    timeout: 5_000
+    timeout
   })
 }
 
@@ -514,7 +514,8 @@ describe('Pi 最终回复与事件顺序', () => {
     await service.runHarnessTask(start)
     await waitForIdle()
     expect(notes().filter((e) => e.text)).toMatchObject([{ text: '已核对目录' }])
-    expect(JSON.stringify(desktop.events)).not.toContain('private')
+    // The workspace itself can live under /private/var on macOS. Check the hidden payloads.
+    expect(JSON.stringify(desktop.events)).not.toMatch(/private update|private finish|<\/?think>/)
     expect(desktop.events.indexOf(notes()[0])).toBeGreaterThan(
       desktop.events.findIndex(
         (e) => e.type === 'tool' && e.name === 'goal_manage' && e.state === 'done'
@@ -1525,7 +1526,8 @@ describe('Explicit agent delegation', () => {
         })
       ).started
     ).toBe(true)
-    await waitForIdle()
+    // Wait for all three sequential workflow steps, including the isolated handoff.
+    await waitForIdle(15_000)
     expect(run).toHaveBeenCalledOnce()
     expect(run.mock.calls[0][0]).toMatchObject({ id: 'codex', model: 'coding', locked: true })
     expect(run.mock.calls[0][0].prompt).toContain('Saved manifest.json')

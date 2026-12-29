@@ -58,7 +58,7 @@ Every inventory slot is full. You have nine potions in a stack that holds ten. I
 | **Work on two changes at once**               | Open two chats in the same local Git project. Each chat gets a [separate worktree](./docs/PI_AGENT.md#会话工作树) on its first writable task. All steps in that chat share it. Review changes and select **Merge into project**. Conflicts pause the merge.                                                                                   |
 | **Follow up from your phone**                 | Link Feishu, WeCom, QQ, Telegram or Discord under [Settings → Bot integrations](./docs/BOTS.md). Enable notifications and remote sessions separately. Use direct messages to check progress, send tasks or stop a run. Approve writes on the desktop.                                                                                         |
 
-[Download the desktop app](https://github.com/Justin-sky/ai-art-engine/releases/latest) · [10.0.1 release notes](./CHANGELOG.md#1001--2026-12-29) · [Self-hosted Agent Server and mobile console](./docs/AGENT_SERVER.md)
+[Download the desktop app](https://github.com/Justin-sky/ai-art-engine/releases/latest) · [10.0.2 release notes](./CHANGELOG.md#1002--2026-12-29) · [Self-hosted Agent Server and mobile console](./docs/AGENT_SERVER.md)
 
 ## 🌠 From a request to an editable project
 
