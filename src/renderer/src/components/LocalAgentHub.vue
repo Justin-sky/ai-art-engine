@@ -32,7 +32,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   close: []
-  templates: []
   apply: [flow: AgentWorkflow]
   detected: [row: AgentAccountStatus]
 }>()
@@ -102,7 +101,7 @@ const currentModel = computed(
 const missing = computed(
   () => agent.value !== 'pi' && (!props.workspace || selected.value?.available === false)
 )
-function transfer(id: AccountAgentId, modelId = '') {
+function transfer(id: AccountAgentId | 'pi', modelId = '') {
   if (id === 'gemini') return
   agent.value = id
   handoff.value = true
@@ -251,22 +250,28 @@ const hints: Record<AccountAgentId, string> = {
     <dialog
       ref="dialog"
       class="agent-hub"
-      :aria-label="l.title"
+      :aria-label="handoff ? l.handoff : l.title"
       @cancel.prevent="emit('close')"
       @click.self="emit('close')"
     >
       <section class="wrap">
         <header>
-          <b>{{ l.title }}</b>
+          <button
+            v-if="handoff"
+            type="button"
+            class="back"
+            :aria-label="l.view"
+            :title="l.view"
+            @click="handoff = false"
+          >
+            ←
+          </button>
+          <b>{{ handoff ? l.handoff : l.title }}</b>
+          <span v-if="!handoff">{{ l.clients }}</span>
           <button type="button" class="close" :aria-label="l.close" @click="emit('close')">
             ×
           </button>
         </header>
-        <nav>
-          <button :aria-pressed="!handoff" @click="handoff = false">{{ l.clients }}</button>
-          <button :aria-pressed="handoff" @click="handoff = true">{{ l.handoff }}</button>
-          <button @click="emit('templates')">{{ l.templates }}</button>
-        </nav>
         <section v-if="!handoff" class="body">
           <div class="intro">
             <span>{{ l.check }}</span
@@ -425,6 +430,9 @@ const hints: Record<AccountAgentId, string> = {
               </template>
             </div>
           </article>
+          <footer>
+            <button type="button" class="pass-pi" @click="transfer('pi')">{{ l.passPi }} →</button>
+          </footer>
         </section>
         <form v-else class="body" @submit.prevent="create">
           <div class="inputs">
@@ -533,7 +541,6 @@ const hints: Record<AccountAgentId, string> = {
   max-height: 90vh;
 }
 header,
-nav,
 .line,
 .intro,
 footer,
@@ -543,16 +550,12 @@ footer,
   gap: 8px;
   align-items: center;
 }
-header,
 .intro {
   justify-content: space-between;
 }
 header {
-  padding: 14px 20px 8px;
+  padding: 12px 20px;
   font-size: 16px;
-}
-nav {
-  padding: 0 18px;
   border-bottom: 1px solid var(--border);
 }
 button {
@@ -572,15 +575,8 @@ button:disabled {
   opacity: 0.55;
   cursor: default;
 }
-nav button {
-  padding: 10px 6px;
-  color: var(--text-muted);
-  border-radius: 0;
-  border-bottom: 2px solid transparent;
-}
-nav button[aria-pressed='true'] {
-  color: var(--accent);
-  border-bottom-color: currentColor;
+.pass-pi {
+  color: var(--accent-fg);
 }
 .body {
   padding: 16px 20px;
@@ -744,6 +740,10 @@ button.send {
   padding: 7px 14px;
 }
 .close {
+  margin-left: auto;
+}
+.close,
+.back {
   font-size: 20px;
   line-height: 1;
 }
@@ -757,10 +757,6 @@ button.send {
   }
   .body {
     padding: 12px;
-  }
-  nav {
-    gap: 2px;
-    overflow: auto;
   }
 }
 </style>

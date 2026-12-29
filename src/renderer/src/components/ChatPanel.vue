@@ -8659,7 +8659,6 @@ onBeforeUnmount(() => {
       :busy="running || !!previewPane?.workflowDirty"
       @detected="onAgentDetected"
       @close="agentHub = undefined"
-      @templates="agentHub = 'templates'"
       @apply="applyAgentDraft"
     />
     <WorkflowTemplates
