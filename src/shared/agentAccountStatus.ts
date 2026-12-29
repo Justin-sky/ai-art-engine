@@ -1,3 +1,5 @@
+import { sanitizeToolCardText } from './piToolCard'
+
 // Gemini CLI can be inspected without being enabled as a workflow executor.
 export const accountAgentIds = ['codex', 'claude', 'antigravity', 'gemini', 'opencode'] as const
 export type AccountAgentId = (typeof accountAgentIds)[number]
@@ -27,4 +29,24 @@ export interface AgentAccountStatus {
   quota: 'available' | 'unsupported' | 'ineligible' | 'unavailable' | 'timeout'
   windows: AgentQuotaWindow[]
   checkedAt: number
+}
+
+/** Apply the same display rules to live probes and restored client metadata. */
+export function agentAccountLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  const text = value.trim()
+  if (/^[\p{L}\p{N}][\p{L}\p{N} _./+()-]{0,63}$/u.test(text) && sanitizeToolCardText(text) === text)
+    return text
+  return undefined
+}
+
+export function isAgentModelId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value !== 'default' &&
+    /^\w[\w./:@+-]{0,127}$/.test(value) &&
+    !value.includes('://') &&
+    !value.split('/').includes('..') &&
+    sanitizeToolCardText(value) === value
+  )
 }

@@ -380,6 +380,17 @@ describe('/skills 斜杠指令', () => {
 })
 
 describe('模型上下文环与本机 Agent 入口', () => {
+  it('本机客户端列表只展示模型，交接表单仅从已有工作流节点打开', () => {
+    const hub = read('src/renderer/src/components/LocalAgentHub.vue')
+    const clients = hub.slice(hub.indexOf('<section v-if="!workflow"'), hub.indexOf('<form'))
+    expect(clients).toContain('v-for="id in accountAgentIds"')
+    expect(clients).toContain('v-for="m in rows[id]?.models"')
+    expect(clients).not.toMatch(/transfer\(|class="send"|pass-pi|@click="create"/)
+    expect(hub).toContain('<form v-else class="body" @submit.prevent="create">')
+    expect(CHAT).toContain('@workflow-handoff="openAgentHub"')
+    expect(CHAT).toContain('return w && n ? { ...w, nodes: [n] } : undefined')
+  })
+
   it('二者仍在可换行工具栏的同一组中', () => {
     const start = CHAT.indexOf('class="toolbar-end"')
     const group = CHAT.slice(start, CHAT.indexOf('class="mention-chips"', start))

@@ -508,6 +508,7 @@ export class PiTurnGovernance {
   private allowedSkillTools: string[]
   private readonly interactive: boolean
   private readonly allowWorkflowDraft: boolean
+  private workflowDrafted = false
   private readonly sessionId?: string
   private readonly askUserBroker: PiAskUserBroker
   private readonly approvalBroker: PiApprovalBroker
@@ -570,7 +571,11 @@ export class PiTurnGovernance {
   }
 
   canCreateWorkflow(): boolean {
-    return this.allowWorkflowDraft && this.mode === 'craft'
+    return this.allowWorkflowDraft && this.mode === 'craft' && !this.workflowDrafted
+  }
+
+  markWorkflowDrafted(): void {
+    this.workflowDrafted = true
   }
 
   /** 过滤当前模式下可暴露给模型的原生工具集合 */
@@ -620,7 +625,23 @@ export class PiTurnGovernance {
     ctx: BeforeToolCallContext,
     signal?: AbortSignal
   ): Promise<BeforeToolCallResult | undefined> {
+    // A model can batch execution calls before or after the draft in the same reply.
     const toolName = ctx.toolCall.name
+    if (this.workflowDrafted) {
+      return {
+        block: true,
+        reason: 'The draft is ready. Reply to the user and wait for them to start it.'
+      }
+    }
+    if (
+      this.canCreateWorkflow() &&
+      toolName !== 'create_agent_workflow' &&
+      ctx.assistantMessage.content.some(
+        (part) => part.type === 'toolCall' && part.name === 'create_agent_workflow'
+      )
+    ) {
+      return { block: true, reason: 'Only draft the workflow in this reply. Do not run its steps.' }
+    }
     const args = prepareLooseToolArguments(ctx.args)
 
     // 1) Ask 模式：任何工具调用一律硬拦截

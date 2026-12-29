@@ -138,7 +138,7 @@ Describe the result in chat. Pi can coordinate models and local tools on a node 
 
 ### 6. 🧠 Pi Agent runtime, tools and permissions
 
-- **Sessions and delegation**. Pi runs inside the desktop app. Switch models, fork a conversation or export a session. In Craft, use `/swarm` for independent checks or `/workflow` for an ordered sequence with review points.
+- **Sessions and delegation**. Pi runs inside the desktop app. Switch models, fork a conversation or export a session. In Craft, describe your task and Pi will decide whether to draft a workflow. You can also use `/workflow` to specify steps or `/swarm` for independent checks.
 - **On-demand tools**. Pi uses `load_toolset` to load canvas, editor, Blender and external MCP tools as needed. Assign canvas operations, media generation and local commands to Pi.
 - **Permissions**. Choose Ask, Plan or Craft for your task. You can make a step read-only or require confirmation before changes. See the [Pi Agent guide](./docs/PI_AGENT.md).
 

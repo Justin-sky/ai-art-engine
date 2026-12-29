@@ -1004,12 +1004,11 @@ function buildNativeCoordinationTools(opts: {
 
   // Kept for the whole user request, including retries and model tool-use turns.
   const initialRunId = runner.runId
-  let workflowCreated = false
   const workflowTool: RuntimeAgentTool = {
     name: 'create_agent_workflow',
     label: 'Draft agent workflow',
     description:
-      'Show one editable workflow draft in chat. Use only when the user asks to create an agent workflow. Steps run in order only after the user starts it.',
+      'Draft an editable agent workflow in chat. Infer the need from natural language, including ordered handoffs, review checkpoints or a repeatable process. No explicit workflow request is required. Steps run only after the user starts the draft.',
     executionMode: 'sequential',
     parameters: {
       type: 'object',
@@ -1033,6 +1032,10 @@ function buildNativeCoordinationTools(opts: {
                   'Instructions for this step, including expected inputs and deliverables.'
               },
               agent: { type: 'string', enum: ['pi', ...externalIds] },
+              review: {
+                type: 'boolean',
+                description: 'Pause after this step if the user wants to approve its output.'
+              },
               swarm: {
                 type: 'boolean',
                 description:
@@ -1073,11 +1076,10 @@ function buildNativeCoordinationTools(opts: {
       ) {
         return error('The chat is no longer available for a workflow draft.')
       }
-      if (workflowCreated) return error('A draft was already created for this request.')
       const workflow = createAgentWorkflow(params)
       if (!workflow)
         return error('Provide a workflow title and 1–24 valid steps with a title and task.')
-      workflowCreated = true
+      runner.governance.markWorkflowDrafted()
       emitHarnessEvent(publicSessionId, runner.runId, { type: 'workflow-plan', workflow })
       return {
         content: [{ type: 'text', text: formatBi(workflowDraftReady) }],
@@ -2798,7 +2800,16 @@ async function executePreparedTurn(
     skillsRoot: dshSkillsDir(),
     allowedSkillTools: skillPreprocessed.activeSkill?.allowedTools ?? [],
     interactive,
-    allowWorkflowDraft: !item.trigger && input.workflowNode === undefined,
+    allowWorkflowDraft:
+      !input.suppressWorkflowDraft &&
+      !item.trigger &&
+      !input.workflowNode &&
+      input.botScope === undefined &&
+      !resuming &&
+      !usePersistentMode &&
+      !continuing &&
+      !swarmFollowUp &&
+      !runner.activeSkill,
     askUserBroker,
     approvalBroker,
     onPlanConfirmed: () => {

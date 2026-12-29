@@ -841,6 +841,70 @@ describe('Pi workflow drafts', () => {
   }
   const plans = () => desktop.events.filter((event) => event.type === 'workflow-plan')
 
+  it('lets the model choose a draft from ordinary chat and preserves the requested review', async () => {
+    const task = '先梳理背包的边界条件，等我确认后让 Codex 补测试，最后汇总测试结果'
+    const nodes = [
+      { title: '梳理', task: '列出背包的边界条件', review: true },
+      { title: '测试', task: '根据已确认的边界条件补测试', agent: 'codex' },
+      { title: '报告', task: '汇总测试结果' }
+    ]
+    const file = join(desktop.home, 'premature.txt')
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        call(
+          ['before', 'write', { path: file, content: 'before' }],
+          ['plan', name, { title: '背包验收', nodes }],
+          ['after', 'write', { path: file, content: 'after' }]
+        )
+      )
+      .mockResolvedValueOnce(reply('草稿可编辑，尚未启动。'))
+    await service.runHarnessTask({ ...input, task, workspace: desktop.home })
+    await waitForIdle()
+
+    const body = JSON.parse(String(request.mock.calls[0][1]?.body))
+    expect(body.messages[0].content).toContain('No command, keyword or agent name is required')
+    expect(body.messages.at(-1)).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: expect.stringContaining(task) }]
+    })
+    const planner = body.tools.find(
+      (tool: { function: { name: string } }) => tool.function.name === name
+    ).function
+    expect(planner.description).toContain('Infer the need from natural language')
+    expect(planner.parameters.properties.nodes.items.properties.review.type).toBe('boolean')
+    expect(plans()).toMatchObject([
+      {
+        sessionId,
+        workflow: {
+          status: 'draft',
+          nodes: nodes.map((node) => ({ agent: 'pi', ...node, status: 'pending' }))
+        }
+      }
+    ])
+    expect(existsSync(file)).toBe(false)
+    expect(desktop.events.some((event) => event.type === 'workflow-state')).toBe(false)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(String(request.mock.calls[1][1]?.body)).toContain('Only draft the workflow')
+    expect(String(request.mock.calls[1][1]?.body)).toContain('wait for them to start it')
+  })
+
+  it('can answer a workflow question directly without a separate classification request', async () => {
+    request.mockReset().mockResolvedValueOnce(reply('可以逐步设置审核。'))
+    await service.runHarnessTask({ ...input, task: '工作流里怎么设置人工审核？' })
+    await waitForIdle()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(plans()).toHaveLength(0)
+  })
+
+  it('withholds the planner when chat protects an existing workflow card', async () => {
+    request.mockReset().mockResolvedValueOnce(reply('ok'))
+    await service.runHarnessTask({ ...input, suppressWorkflowDraft: true })
+    await waitForIdle()
+    expect(String(request.mock.calls[0][1]?.body)).not.toContain(name)
+    expect(plans()).toHaveLength(0)
+  })
+
   it('emits one editable plan per user request, with no automatic step execution', async () => {
     request
       .mockReset()

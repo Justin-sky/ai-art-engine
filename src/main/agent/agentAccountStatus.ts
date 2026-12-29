@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   accountAgentIds,
+  agentAccountLabel as label,
+  isAgentModelId,
   type AccountAgentId,
   type AgentAccountStatus,
   type AgentQuotaWindow
 } from '../../shared/agentAccountStatus'
-import { sanitizeToolCardText } from '../../shared/piToolCard'
 import { listAgentModels } from './agentModelCatalog'
 import { prepareAccountProbe, terminate } from './externalTransportProcess'
 
@@ -25,29 +26,12 @@ function isoReset(value: unknown): number | undefined {
   return timestamp > 0 ? timestamp : undefined
 }
 
-function label(value: unknown): string | undefined {
-  if (typeof value !== 'string') return
-  const text = value.trim()
-  if (/^[\p{L}\p{N}][\p{L}\p{N} _./+()-]{0,63}$/u.test(text) && sanitizeToolCardText(text) === text)
-    return text
-  return undefined
-}
-
 function addModels(status: AgentAccountStatus, models: Row[]) {
   const ids = new Set(status.models)
   for (const m of models) {
     if (ids.size >= 512) break
     const id = m.modelId ?? m.model ?? m.id
-    if (
-      !m.hidden &&
-      typeof id === 'string' &&
-      id !== 'default' &&
-      /^\w[\w./:@+-]{0,127}$/.test(id) &&
-      !id.includes('://') &&
-      !id.split('/').includes('..') &&
-      sanitizeToolCardText(id) === id
-    )
-      ids.add(id)
+    if (!m.hidden && isAgentModelId(id)) ids.add(id)
   }
   status.models = [...ids]
 }

@@ -2576,7 +2576,7 @@ const agentLabels = computed(() => localAgentLabels(locale.value))
 const handoffFlow = computed(() => {
   const w = activeWorkflow.value
   const n = w?.nodes.find((n) => n.id === handoffSource.value)
-  return w && n ? { ...w, nodes: [n] } : w
+  return w && n ? { ...w, nodes: [n] } : undefined
 })
 watch(activeId, () => {
   agentHub.value = undefined
@@ -3426,6 +3426,8 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
 function onHarnessEvent(event: HarnessEvent): void {
   const targetSid = (event.sessionId ?? '').trim()
   if (event.type === 'workflow-plan' || event.type === 'workflow-state') {
+    if (targetSid && event.type === 'workflow-plan')
+      getSessionRuntime(targetSid).suggestion = undefined
     if (targetSid) receiveWorkflow(targetSid, event.workflow, event.type === 'workflow-plan')
     return
   }
@@ -5574,8 +5576,15 @@ async function runTask(
       (!isForeground() || (!draft.value && !referenced.value.length))
     )
       rt.suggestion = {}
+    // A session has a single workflow card. An inferred plan must not replace work in progress.
+    const currentFlow = getSessionById(targetSessionId)?.workflow
+    const suppressWorkflowDraft =
+      options.automation ||
+      (isForeground() && previewPane.value?.workflowDirty) ||
+      (!planning && currentFlow && !['completed', 'stopped'].includes(currentFlow.status))
     result = await window.studio.runHarnessTask({
       task: taskForHarness,
+      ...(suppressWorkflowDraft ? { suppressWorkflowDraft: true } : {}),
       ...(rt.suggestion ? { suggestNextPrompt: true } : {}),
       ...(workflow ? { agentWorkflow: workflow } : {}),
       ...(continuation ? { continuation } : {}),
@@ -8556,7 +8565,9 @@ onBeforeUnmount(() => {
             type="button"
             class="agent-trigger"
             :class="{ selected: !!activeWorkflow }"
-            :title="t('studio.chat.slashAgentWorkflowDesc')"
+            :title="
+              t(activeWorkflow ? 'studio.chat.agentFlowView' : 'studio.chat.slashAgentWorkflowDesc')
+            "
             :aria-label="t('studio.chat.agentFlow')"
             @click.stop="openOrCreateWorkflow"
           >
@@ -8653,7 +8664,6 @@ onBeforeUnmount(() => {
       :messages="messages"
       :draft="draft"
       :workflow="handoffFlow"
-      :initial="handoffSource ? 'pi' : undefined"
       :workspace="getSessionWorkspace(activeId)"
       :models="modelOptions"
       :busy="running || !!previewPane?.workflowDirty"

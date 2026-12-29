@@ -1945,11 +1945,11 @@ export default {
       slashSkillsDesc: '打开已安装技能列表',
       slashSwarmDesc: '启用多智能体协作，查看实时分工',
       agentFlow: '工作流',
-      slashAgentWorkflowDesc: '描述任务，在对话里创建 Agent 工作流',
+      slashAgentWorkflowDesc: '直接描述需求，Pi 会判断是否创建工作流。点击可指定创建草稿。',
       agentFlowView: '查看工作流',
       agentFlowInvalid: '工作流已变化或节点设置无效，请检查后重试。',
       agentFlowHint:
-        '在 /workflow 后描述任务，或用 → 分隔步骤，例如 Pi: 检查工程 → Codex: 修复问题 → Pi: 验收',
+        '可以直接说「先列出问题，等我确认后再修复并验收」。也可以在 /workflow 后用 → 分隔步骤。',
       agentFlowCreated: '已创建工作流，共 {count} 个节点。可以在右侧修改任务、Agent 和模型。',
       swarm: {
         title: '智能体协作',

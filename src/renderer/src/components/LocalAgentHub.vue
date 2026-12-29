@@ -3,9 +3,9 @@ import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import {
   accountAgentIds,
   type AccountAgentId,
-  type AgentAccountStatus,
-  type AgentLoginResult
+  type AgentAccountStatus
 } from '@shared/agentAccountStatus'
+import { useLocalAgentAccounts } from '../stores/localAgentAccounts'
 import type { AgentWorkflow, WorkflowAgent, WorkflowPermission } from '@shared/agentWorkflow'
 import { externalIds } from '@shared/agents'
 import type { ChatMsg } from '../composables/useChatHistory'
@@ -28,7 +28,6 @@ const props = defineProps<{
   workspace: string
   models: ChatModelChoice[]
   draft: string
-  initial?: WorkflowAgent
 }>()
 const emit = defineEmits<{
   close: []
@@ -38,21 +37,27 @@ const emit = defineEmits<{
 const { locale } = useStudioI18n()
 const l = computed(() => localAgentLabels(locale.value))
 const dialog = ref<HTMLDialogElement>()
-const handoff = ref(!!props.initial)
-const agent = ref<WorkflowAgent>(props.initial || 'codex')
+// Only an existing workflow node can open the handoff form.
+const agent = ref<WorkflowAgent>('pi')
 const recipients: WorkflowAgent[] = ['pi', ...externalIds]
 const names = { ...agentNames, gemini: 'Gemini CLI' }
-const rows = ref<Partial<Record<AccountAgentId, AgentAccountStatus>>>({})
-const loading = ref(new Set<AccountAgentId>())
-const failed = ref(new Set<AccountAgentId>())
-const logins = ref<Partial<Record<AccountAgentId, AgentLoginResult | 'pending'>>>({})
-const recheck = new Set<AccountAgentId>()
-let disposed = false
+const { rows, loading, failed, logins, load, refreshDue, waitingForLogin, finishLogin, login } =
+  useLocalAgentAccounts()
 const now = ref(Date.now())
 const active = ref<AccountAgentId>()
-const lastReset = new Map<AccountAgentId, number>()
-const task = ref(props.draft.trim().slice(0, 4000))
-const context = ref(handoffPreview(props.messages, props.workflow))
+// A remounted chat also needs model choices from already cached accounts.
+for (const id of accountAgentIds) {
+  watch(
+    () => rows[id]?.models,
+    () => {
+      const row = rows[id]
+      if (row) emit('detected', row)
+    },
+    { immediate: true }
+  )
+}
+const task = ref(props.workflow ? props.draft.trim().slice(0, 4000) : '')
+const context = ref(props.workflow ? handoffPreview(props.messages, props.workflow) : '')
 const model = ref('')
 const manualId = ref('')
 const error = ref('')
@@ -61,11 +66,11 @@ const permission = ref<WorkflowPermission | ''>('')
 const choice = computed(() =>
   agent.value === 'pi' ? props.models.find((x) => x.key === model.value) : undefined
 )
-const selected = computed(() => (agent.value === 'pi' ? undefined : rows.value[agent.value]))
+const selected = computed(() => (agent.value === 'pi' ? undefined : rows[agent.value]))
 const externalChoices = computed(() => selected.value?.models ?? [])
 const queryingModels = ref(new Set<AccountAgentId>())
 async function readModels(id: AccountAgentId) {
-  const row = rows.value[id]
+  const row = rows[id]
   if (
     id === 'gemini' ||
     !row?.available ||
@@ -77,9 +82,8 @@ async function readModels(id: AccountAgentId) {
   queryingModels.value.add(id)
   try {
     const models = await window.studio.listAgentModels(id)
-    if (models.length && rows.value[id] === row) {
+    if (models.length && rows[id] === row) {
       row.models = models
-      emit('detected', row)
     }
   } catch {
     // Manual model entry remains available if the separate catalog query fails.
@@ -88,8 +92,8 @@ async function readModels(id: AccountAgentId) {
   }
 }
 // Some accounts return a catalog over ACP even when the usage endpoint denies access.
-watch([active, handoff, agent, () => rows.value.antigravity?.checkedAt], () => {
-  const id = handoff.value ? agent.value : active.value
+watch([active, agent, () => rows.antigravity?.checkedAt], () => {
+  const id = props.workflow ? agent.value : active.value
   if (id && id !== 'pi') void readModels(id)
 })
 const currentModel = computed(
@@ -101,13 +105,6 @@ const currentModel = computed(
 const missing = computed(
   () => agent.value !== 'pi' && (!props.workspace || selected.value?.available === false)
 )
-function transfer(id: AccountAgentId | 'pi', modelId = '') {
-  if (id === 'gemini') return
-  agent.value = id
-  handoff.value = true
-  model.value = modelId
-  manualId.value = ''
-}
 watch(
   agent,
   () => {
@@ -119,7 +116,7 @@ watch(
   { flush: 'sync' }
 )
 function create() {
-  if (props.busy || missing.value) return
+  if (!props.workflow || props.busy || missing.value) return
   const w = draftHandoff({
     agent: agent.value,
     model: currentModel.value,
@@ -135,89 +132,25 @@ function create() {
   }
   emit('apply', w)
 }
-async function load(id: AccountAgentId, force = false) {
-  if (loading.value.has(id)) return
-  loading.value.add(id)
-  failed.value.delete(id)
-  const loginState = logins.value[id]
-  try {
-    const response = await window.studio.getAgentAccountStatus(id, force)
-    if (disposed) return
-    if (response?.id !== id) throw new Error('Unexpected client')
-    rows.value[id] = response
-    if (
-      loginState === logins.value[id] &&
-      (loginState === 'closed' ||
-        (loginState === 'opened' && response.auth === 'signed-in') ||
-        loginState === 'failed' ||
-        loginState === 'unavailable')
-    )
-      delete logins.value[id]
-    emit('detected', response)
-  } catch {
-    failed.value.add(id)
-  } finally {
-    loading.value.delete(id)
-    if (recheck.delete(id) && !disposed) void load(id, true)
-  }
-}
-function waitingForLogin(id: AccountAgentId) {
-  return logins.value[id] === 'pending' || logins.value[id] === 'opened'
-}
-function finishLogin(id: AccountAgentId) {
-  // Detached terminals have no exit signal. Stop checking on focus once the user is done.
-  if (logins.value[id] === 'opened') delete logins.value[id]
-  void load(id, true)
-}
-async function login(id: AccountAgentId) {
-  if (!rows.value[id]?.available || loading.value.has(id) || logins.value[id] === 'pending') return
-  logins.value[id] = 'pending'
-  try {
-    const result = await window.studio.loginAgent(id)
-    if (disposed) return
-    logins.value[id] = result
-    if (result === 'closed') {
-      // A focus-triggered check may have started before the terminal finished.
-      if (loading.value.has(id)) recheck.add(id)
-      else void load(id, true)
-    }
-  } catch {
-    // IPC errors may contain terminal output. Only display a local, generic message.
-    if (!disposed) logins.value[id] = 'failed'
-  }
-}
 function onFocus() {
   for (const id of accountAgentIds) {
-    if (waitingForLogin(id)) void load(id, true)
+    if (waitingForLogin(id)) void load(id)
   }
 }
-function reload(force: boolean) {
-  for (const id of accountAgentIds) void load(id, force)
+function refreshAll() {
+  for (const id of accountAgentIds) void load(id)
 }
 let timer: ReturnType<typeof setInterval>
-function tick() {
-  now.value = Date.now()
-  for (const id of accountAgentIds) {
-    const row = rows.value[id]
-    if (!row || loading.value.has(id)) continue
-    const expired = Math.max(
-      0,
-      ...row.windows.map((w) => (w.resetsAt && w.resetsAt <= now.value ? w.resetsAt : 0))
-    )
-    if (expired && expired !== (lastReset.get(id) ?? 0)) {
-      lastReset.set(id, expired)
-      void load(id, true)
-    } else if (now.value - row.checkedAt > 300000 && !failed.value.has(id)) void load(id, true)
-  }
-}
 onMounted(() => {
   dialog.value?.showModal()
   window.addEventListener('focus', onFocus)
-  reload(false)
-  timer = setInterval(tick, 1000)
+  refreshDue(now.value, true)
+  timer = setInterval(() => {
+    now.value = Date.now()
+    refreshDue(now.value)
+  }, 1000)
 })
 onBeforeUnmount(() => {
-  disposed = true
   window.removeEventListener('focus', onFocus)
   clearInterval(timer)
 })
@@ -250,36 +183,31 @@ const hints: Record<AccountAgentId, string> = {
     <dialog
       ref="dialog"
       class="agent-hub"
-      :aria-label="handoff ? l.handoff : l.title"
+      :aria-label="workflow ? l.handoff : l.title"
       @cancel.prevent="emit('close')"
       @click.self="emit('close')"
     >
       <section class="wrap">
         <header>
-          <button
-            v-if="handoff"
-            type="button"
-            class="back"
-            :aria-label="l.view"
-            :title="l.view"
-            @click="handoff = false"
-          >
-            ←
-          </button>
-          <b>{{ handoff ? l.handoff : l.title }}</b>
-          <span v-if="!handoff">{{ l.clients }}</span>
+          <b>{{ workflow ? l.handoff : l.title }}</b>
+          <span v-if="!workflow">{{ l.clients }}</span>
           <button type="button" class="close" :aria-label="l.close" @click="emit('close')">
             ×
           </button>
         </header>
-        <section v-if="!handoff" class="body">
+        <section v-if="!workflow" class="body">
           <div class="intro">
-            <span>{{ l.check }}</span
-            ><button :disabled="loading.size === accountAgentIds.length" @click="reload(true)">
+            <span>{{ l.check }}</span>
+            <button :disabled="loading.size === accountAgentIds.length" @click="refreshAll">
               {{ l.all }}
             </button>
           </div>
-          <article v-for="id in accountAgentIds" :key="id" :data-client="id">
+          <article
+            v-for="id in accountAgentIds"
+            :key="id"
+            :data-client="id"
+            :aria-busy="loading.has(id)"
+          >
             <div class="line">
               <button
                 class="client"
@@ -294,26 +222,20 @@ const hints: Record<AccountAgentId, string> = {
                 />
                 <strong>{{ names[id] }}</strong>
                 <span v-if="rows[id]?.version">v{{ rows[id]?.version }}</span>
-                <span>{{
-                  loading.has(id)
-                    ? l.checking
-                    : failed.has(id)
-                      ? l.failed
-                      : rows[id]
-                        ? status(rows[id]!)
-                        : ''
-                }}</span>
+                <span v-if="rows[id]">{{ status(rows[id]!) }}</span>
+                <span v-else-if="loading.has(id)">{{ l.checking }}</span>
+                <span v-if="failed.has(id)" class="warn">{{ l.failed }}</span>
                 <span v-if="rows[id]?.models.length"
                   >{{ rows[id]?.models.length }} {{ l.counts }}</span
                 >
                 <span class="end">{{ active === id ? '−' : '+' }}</span>
               </button>
               <button
-                v-if="rows[id]?.available"
+                v-if="rows[id]?.available && rows[id]?.auth !== 'signed-in'"
                 type="button"
                 class="login"
                 :aria-label="l.login + ' ' + names[id]"
-                :title="rows[id]?.auth === 'signed-in' ? l.reauthorize : l.loginHint"
+                :title="l.loginHint"
                 :disabled="loading.has(id) || logins[id] === 'pending'"
                 @click="login(id)"
               >
@@ -323,7 +245,7 @@ const hints: Record<AccountAgentId, string> = {
                 :aria-label="l.refresh + ' ' + names[id]"
                 :title="l.refresh"
                 :disabled="loading.has(id)"
-                @click="load(id, true)"
+                @click="load(id)"
               >
                 ↻
               </button>
@@ -351,7 +273,10 @@ const hints: Record<AccountAgentId, string> = {
               </span>
             </div>
             <div
-              v-if="rows[id]?.available && (active === id || logins[id] === 'failed')"
+              v-if="
+                rows[id]?.available &&
+                ((active === id && rows[id]?.auth !== 'signed-in') || logins[id] === 'failed')
+              "
               class="info"
             >
               {{ l.fallback }} <code>{{ hints[id] }}</code>
@@ -398,8 +323,8 @@ const hints: Record<AccountAgentId, string> = {
               </div>
             </template>
             <div v-if="active === id && rows[id]" class="detail">
-              <div>
-                {{
+              <div class="account-info">
+                <span>{{
                   [
                     rows[id]?.transport?.toUpperCase(),
                     rows[id]?.plan,
@@ -407,32 +332,28 @@ const hints: Record<AccountAgentId, string> = {
                   ]
                     .filter(Boolean)
                     .join(' · ')
-                }}
+                }}</span>
+                <button
+                  v-if="rows[id]?.available && rows[id]?.auth === 'signed-in'"
+                  type="button"
+                  class="login"
+                  :aria-label="l.switchAccount + ' ' + names[id]"
+                  :title="l.reauthorize"
+                  :disabled="loading.has(id) || logins[id] === 'pending'"
+                  @click="login(id)"
+                >
+                  {{ l.switchAccount }}
+                </button>
               </div>
               <p v-if="id === 'gemini'">{{ l.clientOnly }}</p>
-              <template v-if="rows[id]?.available">
-                <div class="choices">
-                  <button
-                    v-for="m in rows[id]?.models"
-                    :key="m"
-                    :disabled="id === 'gemini'"
-                    @click="transfer(id, m)"
-                  >
-                    {{ m }}
-                  </button>
-                  <span v-if="!rows[id]?.models.length">{{
-                    queryingModels.has(id) ? l.checking : l.noModels
-                  }}</span>
-                </div>
-                <button v-if="id !== 'gemini'" class="send" @click="transfer(id)">
-                  {{ l.pass }} →
-                </button>
-              </template>
+              <div v-if="rows[id]?.available" class="choices">
+                <code v-for="m in rows[id]?.models" :key="m">{{ m }}</code>
+                <span v-if="!rows[id]?.models.length">{{
+                  queryingModels.has(id) ? l.checking : l.noModels
+                }}</span>
+              </div>
             </div>
           </article>
-          <footer>
-            <button type="button" class="pass-pi" @click="transfer('pi')">{{ l.passPi }} →</button>
-          </footer>
         </section>
         <form v-else class="body" @submit.prevent="create">
           <div class="inputs">
@@ -496,7 +417,7 @@ const hints: Record<AccountAgentId, string> = {
           <textarea v-model="context" :aria-label="l.context" rows="7" maxlength="16000" />
           <small>{{ l.hint }}</small>
           <label class="review"><input v-model="review" type="checkbox" />{{ l.review }}</label>
-          <small v-if="workflow" class="warn">{{ l.replaced }}</small>
+          <small class="warn">{{ l.replaced }}</small>
           <p v-if="busy || missing || error" class="warn">
             {{ busy ? l.busy : missing ? (!workspace ? l.local : l.absent) : error }}
           </p>
@@ -542,6 +463,7 @@ const hints: Record<AccountAgentId, string> = {
 }
 header,
 .line,
+.account-info,
 .intro,
 footer,
 .review,
@@ -550,6 +472,7 @@ footer,
   gap: 8px;
   align-items: center;
 }
+.account-info,
 .intro {
   justify-content: space-between;
 }
@@ -574,9 +497,6 @@ button:hover {
 button:disabled {
   opacity: 0.55;
   cursor: default;
-}
-.pass-pi {
-  color: var(--accent-fg);
 }
 .body {
   padding: 16px 20px;
@@ -690,12 +610,17 @@ small,
   overflow: auto;
   margin: 10px 0;
 }
-.choices button,
 code {
   background: var(--bg-hover);
   color: var(--text);
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.choices code {
+  border-radius: 5px;
+  padding: 3px 7px;
+  font: inherit;
+  user-select: text;
 }
 .inputs {
   display: grid;
@@ -741,9 +666,6 @@ button.send {
 }
 .close {
   margin-left: auto;
-}
-.close,
-.back {
   font-size: 20px;
   line-height: 1;
 }

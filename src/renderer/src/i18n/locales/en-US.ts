@@ -2003,12 +2003,13 @@ export default {
       slashSkillsDesc: 'Open the installed skills list',
       slashSwarmDesc: 'Enable multiple agents and view their work live',
       agentFlow: 'Workflow',
-      slashAgentWorkflowDesc: 'Describe a task to create an agent workflow in chat',
+      slashAgentWorkflowDesc:
+        'Describe your task and Pi will decide whether to draft a workflow. Click to request one.',
       agentFlowView: 'View workflow',
       agentFlowInvalid:
         'The workflow changed or a node is invalid. Review the steps and try again.',
       agentFlowHint:
-        'Describe the work after /workflow or separate steps with →, e.g. Pi: Inspect project → Codex: Fix issues → Pi: Verify',
+        'Try “List the issues, wait for my approval, then fix and verify them.” You can also use /workflow with steps separated by →.',
       agentFlowCreated:
         'Created a workflow with {count} steps. Edit tasks, agents and models on the right.',
       swarm: {

@@ -1187,6 +1187,8 @@ export interface SetHarnessSandboxModeInput {
 export interface HarnessRunInput {
   /** Request an optional inline follow-up with this interactive chat reply. */
   suggestNextPrompt?: boolean
+  /** Keep automated turns and chats with unfinished work from replacing the workflow card. */
+  suppressWorkflowDraft?: boolean
   /** Locally resolved scope of a private bot turn. Never supplied by the message sender. */
   botScope?: string
   agentWorkflow?: import('./agentWorkflow').AgentWorkflow

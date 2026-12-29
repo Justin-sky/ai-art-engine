@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { externalIds, type ExternalAgentId } from '../../shared/agents'
-import { sanitizeToolCardText } from '../../shared/piToolCard'
+import { isAgentModelId } from '../../shared/agentAccountStatus'
 import { prepareModelProbe, terminate } from './externalTransportProcess'
 
 type Row = Record<string, unknown>
@@ -16,15 +16,7 @@ const maxBytes = 4 * 1024 * 1024
 function modelIds(values: unknown[]): string[] {
   const ids = new Set<string>()
   for (const value of values) {
-    if (
-      typeof value === 'string' &&
-      value !== 'default' &&
-      /^\w[\w./:@+-]{0,127}$/.test(value) &&
-      !value.includes('://') &&
-      !value.split('/').includes('..') &&
-      sanitizeToolCardText(value) === value
-    )
-      ids.add(value)
+    if (isAgentModelId(value)) ids.add(value)
     if (ids.size >= 512) break
   }
   return [...ids]
