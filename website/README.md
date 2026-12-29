@@ -1,4 +1,4 @@
-# AI Art Engine 官方主页（v9.0.0）
+# AI Art Engine 官方主页（v10.0.2）
 
 纯静态中英双语官网与文档站，无需构建步骤。仓库：https://github.com/Justin-sky/ai-art-engine
 
@@ -13,11 +13,11 @@ npm run site
 
 | 路径 | 说明 |
 |------|------|
-| `index.html` / `index.en.html` | 官网首页（核心工作台总览、配方展示与下载入口） |
+| `index.html` / `index.en.html` | 官网首页（多 Agent 工作流示例、跨项目收藏、创作工作台与下载入口） |
 | `quickstart.html` / `quickstart.en.html` | 快速上手：`◈ AI 对话` 零 Key 极速体验 → 接入模型 → 多项目工作区 → 一键工作流 / `aiae:graph` PNG 配方拖入 → 出片 |
 | `manual.html` / `manual.en.html` | 使用手册总览页（§1–2 概述与核心概念 + 五卷章节卡片；历史 `manual(.en).html#锚点` 自动重定向到对应子页） |
 | `manual-setup.html` / `manual-setup.en.html` | 手册第 1 卷（§3–4）：多项目工作区（`workspace.json` + `project.json`）、云端/本地模型、对象存储、离线视觉、102 工具 MCP 与联网搜索 |
-| `manual-workspace.html` / `manual-workspace.en.html` | 手册第 2 卷（§5–6）：工作区、进程内 Pi Agent 对话面板（`load_toolset` 按需懒加载工具集、实时沙箱切换、6 路无锁多工程并行会话与内嵌编辑器）、技能市场、24h 定时任务、祈愿巫女与程序化天气、资产库 |
+| `manual-workspace.html` / `manual-workspace.en.html` | 手册第 2 卷（§5–6）：工作区、[多 Agent 工作流与跨项目收藏](./manual-workspace.html#agent-workflows)、进程内 Pi Agent 对话面板（`load_toolset` 按需懒加载工具集、实时沙箱切换、6 路无锁多工程并行会话与内嵌编辑器）、技能市场、24h 定时任务、祈愿巫女与程序化天气、资产库 |
 | `manual-workflow.html` / `manual-workflow.en.html` | 手册第 3 卷（§7–8）：一键工作流与 `aiae:graph` PNG 即工作流、UI 拆层（原生 `TySh` PSD）与 `ui.atlasCompose`、Machinations v2（120fps Goal-Seek）、`rea-video` 爆款视频复刻与 `script.run` |
 | `manual-production.html` / `manual-production.en.html` | 手册第 4 卷（§9–12）：21 类题材五阶段影视工作台、6 页签剪映级 NLE 时间线（剪映草稿导出）、2D 舞台（YOLOv8-Pose + Spine 导出）、4 频段小波人像精修与 56 骨 3D 导演台 |
 | `manual-reference.html` / `manual-reference.en.html` | 手册第 5 卷（§13–16）：工作区目录结构、`.aipackage` 资产包、完整快捷键表、高频故障排查与版本更新 |
@@ -36,7 +36,7 @@ npm run site
 | `sitemap.xml` | 覆盖全部 30 个中英文页面的 XML 站点地图（含 `xhtml:link` 多语言互指） |
 | `robots.txt` | 搜索引擎与主流 AI 检索爬虫抓取放行规则及 `Sitemap` 声明 |
 | `llms.txt` | 面向 LLM / AI Agent 的精简站点导航与能力索引（遵循 llms.txt 规范） |
-| `llms-full.txt` | 面向 LLM / AI Agent 的 AI Art Engine v9.0.0 全量技术架构（Pi Agent 进程内运行时）、节点与 102 工具 MCP 参考 |
+| `llms-full.txt` | 面向 LLM / AI Agent 的 AI Art Engine v10.0.2 全量技术架构（Pi Agent 进程内运行时）、节点与 102 工具 MCP 参考 |
 | `manifest.webmanifest` | Web App Manifest 站点清单（应用名称、主题色与图标元数据） |
 | `manual.css` | 手册与专题教程页样式（中英文共用） |
 | `styles.css` | 首页样式（中英文共用） |
@@ -76,9 +76,10 @@ npm run site
 | `assets/show.mp4` | 首页演示视频（CRF20 + AAC 96k 压缩） |
 | `assets/demo/video-output.mp4` | 示例输出视频 |
 | `assets/recipe/recipe1..3.(png\|gif\|mp4)` | 官方 `aiae:graph` PNG 即工作流配方卡（PNG `iTXt` 块内嵌完整节点图拓扑，拖入画布即还原）及配套预览动图/视频 |
+| `assets/imgs/workflow-10-{zh,en}.webp` | 中英文首页的多 Agent 工作流示例与分享预览图，来自 `docs/assets/` 同名截图 |
 | `assets/imgs/film-workbench.webp` | 五阶段 21 类型 AI 漫剧/短剧影视工作台（`film.workbench`） |
 | `assets/imgs/script-camera.webp` | 3D 分镜白模预演与剧本 Cinemachine 运镜轨 |
-| `assets/imgs/ui-layers.webp` | 游戏 UI 图层拆分工作台（3D 爆炸视图、二级分组树与原生 `TySh` PSD 导出；兼作默认 `og:image`） |
+| `assets/imgs/ui-layers.webp` | 游戏 UI 图层拆分工作台（3D 爆炸视图、二级分组树与原生 `TySh` PSD 导出） |
 | `assets/imgs/video-timeline.webp` | 6 页签剪映级 NLE 成片时间线（120+ 特效、DOTween 关键帧与剪映草稿导出） |
 | `assets/imgs/2d-director.webp` | 2D 舞台导演台（YOLOv8-Pose AI 骨骼对齐、IK 牵引与 Spine 2D 导出） |
 | `assets/imgs/3d-director.webp` | 3D 导演台（56 骨人形骨架、Cinemachine 切镜轨与离屏 `.webm` 轨迹录制） |

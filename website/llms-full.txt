@@ -5,12 +5,31 @@
 > GitHub: https://github.com/Justin-sky/ai-art-engine
 > Agent Architecture Docs: https://github.com/Justin-sky/ai-art-engine/blob/main/docs/PI_AGENT.md
 > License: GPL-3.0 (Free & Open Source)
-> Platforms: Windows (NSIS `.exe`), macOS (Intel `x64` & Apple Silicon `arm64` `.dmg`), Linux (`AppImage`)
+> Platforms: Windows (NSIS `.exe`), macOS (Intel `x64` & Apple Silicon `arm64` `.dmg`), Linux (`.AppImage` and `.deb`)
 > Architecture: Electron + Vue 3 + TypeScript + Typed Multimodal DAG Graph + In-Process Pi Agent Runtime (`src/main/agent/`, On-Demand Lazy MCP Toolset Engine) + Local ONNX Vision + Streamable HTTP MCP Server (`127.0.0.1:43110`)
 
 ---
 
-In Craft chat, use `/workflow` to assign steps to Pi and local agents such as Codex or Claude Code. Star a workflow to reuse its steps and review settings across projects on this device. Local Git sessions use separate worktrees for writable tasks. Bot integrations support notifications and remote sessions via Feishu, WeCom, QQ, Telegram and Discord.
+## 10.0 highlights · Multi-agent workflows and cross-project favorites
+
+In a local project, open **AI Chat → Craft** and paste this example to create an editable workflow.
+
+```text
+/workflow Pi: Inspect inventory logic and tests → Codex: Test picking up 2 potions with 9 stacked and no free slots. Expect 10 stacked and 1 on the ground → Pi: Run the tests and summarize failures
+```
+
+1. **Assign the steps.** Choose Pi, Codex, Claude Code, OpenCode or Antigravity for each step. Set its model and access level. Install and sign in to the local Codex client for this example, or assign the second step to Pi. Use Pi for canvas operations and image generation.
+2. **Review the handoffs.** Select **Wait for review after this step** on the test-writing step, then **Start**. Steps run in order, and each agent receives a summary of earlier results. **Swarm mode** lets subagents run independent checks in parallel within a step. Set a concurrency limit if needed.
+3. **Inspect the diff.** At the review pause, select **Resume**, **Send back** or **Hand off**. Sending a step back returns that step and later steps to editable drafts. Files already written remain on disk.
+4. **Save the workflow.** Select the star on the chat card or diagram. **Favorite workflows** in the sidebar lists favorites from all projects on this device. Removing a star leaves the template in **All templates**.
+5. **Reuse it in another project.** Open **Favorite workflows → Apply template** in the new project's Craft chat. Confirm replacement if the chat already has a workflow. The draft preserves tasks, agents, models, permissions, concurrency limits and review settings. It excludes project files, handoff messages, run history and prior approvals. Check paths and commands in the task text before selecting **Start**.
+
+### Parallel Git sessions and remote follow-up
+
+- **Git worktrees.** The first writable task in a local Git chat creates a separate worktree for that chat. All workflow steps in the chat share it. Git-ignored dependencies and local settings are excluded. Review changes and select **Merge into project** to apply them to the original directory. Conflicts pause the entire merge. In a non-Git directory, tasks edit the original files directly.
+- **Bot integrations.** Connect Feishu, WeCom, QQ, Telegram or Discord in **Settings → Bot integrations**. Enable notifications and remote sessions independently. Send direct messages to check progress, submit a task or stop a run. Handle write approvals on the desktop.
+
+[Multi-agent overview](https://justin-sky.github.io/ai-art-engine/index.en.html#multi-agent) · [多 Agent 工作流与跨项目收藏](https://justin-sky.github.io/ai-art-engine/index.html#multi-agent) · [Local clients and workflow templates](https://github.com/Justin-sky/ai-art-engine/blob/v10.0.2/docs/AGENT_CLIENTS.md) · [Bot setup](https://github.com/Justin-sky/ai-art-engine/blob/v10.0.2/docs/BOTS.md)
 
 ## 1. What Problem Does AI Art Engine Solve?
 
@@ -20,6 +39,7 @@ Most generative AI tools stop at flat raster images or isolated 5-second video c
 
 | Domain | Standard AIGC Output | AI Art Engine Deliverable |
 | :--- | :--- | :--- |
+| **Multi-agent collaboration** | Instructions copied between chats | A **Craft workflow** with per-step agents, review pauses and a reusable local template for other projects |
 | **Game UI** | Flat concept PNG with baked-in unreadable text | Layered `.psd` with **native Photoshop `TySh` editable text layers**, clean inpainted 9-slice plates, **Unity UGUI / UI Toolkit `.uxml`**, **Godot 4 `.tscn`**, **HTML5**, plus **UI Atlas Compose (`ui.atlasCompose`)** |
 | **Game Economy & Balance** | Static spreadsheets or prose design docs | **Machinations v2 (`game.economy`)** interactive system-dynamics graph (59 verified blocks), **120fps Bezier curve-drag Goal-Seek solver**, Monte Carlo P10/P50/P90 bands, 2D sensitivity heatmaps, playable HUD card prototype, **Unity C# & Godot GDScript** export |
 | **2D Character Animation** | Static character illustration | Segmented parts with dilated occluded-edge inpainting, AI bone alignment (Alpha morphology + YOLOv8-Pose), IK constraints, baked animations exported as **Spine 2D (`skeleton.json` + `.atlas` + `.png`)** |

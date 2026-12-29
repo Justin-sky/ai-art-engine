@@ -20,14 +20,14 @@
         } catch (e) {}
       })()
     </script>
-    <title>工作区、AI 对话与资产库 · 使用手册（v9.0.0）— 进程内 Pi 智能体、6 路并发会话、24h 定时任务与技能市场 | AI Art Engine</title>
+    <title>工作区与 AI 对话 · 多 Agent 工作流与跨项目收藏 | AI Art Engine v10.0.2 使用手册</title>
     <meta
       name="description"
-      content="AI Art Engine (AIArtEngine) v9.0.0 使用手册第 2 卷：多面板工作区布局、◈ AI 对话进程内 Pi 智能体运行时（load_toolset 按需惰性工具集、Craft/Plan/Ask 双层门禁、受限↔完全访问实时沙箱切换、最多 6 路并发会话与无锁跨模型切换）、24h 定时任务、技能市场、多精灵祈愿巫女与程序化天气及资产库管理。"
+      content="AI Art Engine v10.0.2 工作区指南。用 Pi 和 Codex 分工检查代码、补测试和验收，把收藏的工作流应用到新项目。了解会话工作树、Bot 远程协作、定时任务、技能市场和资产库。"
     />
     <meta
       name="keywords"
-      content="AI Art Engine 工作区, ◈ AI 对话 Pi 智能体, load_toolset 按需惰性加载, 6 路并发会话, 受限模式 完全访问 沙箱切换, 24h 定时任务自动化, 技能市场 Skill Marketplace, 多精灵祈愿巫女程序化天气, 本地 AIGC 资产库"
+      content="多 Agent 工作流, 跨项目收藏, Git 工作树, AI Art Engine 工作区, ◈ AI 对话 Pi 智能体, load_toolset 按需惰性加载, 6 路并发会话, 受限模式 完全访问 沙箱切换, 24h 定时任务自动化, 技能市场 Skill Marketplace, 多精灵祈愿巫女程序化天气, 本地 AIGC 资产库"
     />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
@@ -35,20 +35,20 @@
     <meta property="og:type" content="article" />
     <meta property="og:locale" content="zh_CN" />
     <meta property="og:locale:alternate" content="en_US" />
-    <meta property="og:title" content="工作区、AI 对话与资产库 · 使用手册（v9.0.0）— AI Art Engine" />
+    <meta property="og:title" content="工作区、AI 对话与资产库 · 使用手册（v10.0.2）— AI Art Engine" />
     <meta
       property="og:description"
-      content="详解 ◈ AI 对话进程内 Pi 智能体（load_toolset 惰性挂载、6 路并发无锁会话、实时沙箱切换）、零 Key 极速体验、24 小时定时任务、技能市场、多精灵祈愿巫女天气系统及资产库操作。"
+      content="AI Art Engine v10.0.2 工作区指南。用 Pi 和 Codex 分工检查代码、补测试和验收，把收藏的工作流应用到新项目。了解会话工作树、Bot 远程协作、定时任务、技能市场和资产库。"
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
     <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="工作区、AI 对话与资产库 · 使用手册（v9.0.0）— AI Art Engine" />
+    <meta name="twitter:title" content="工作区、AI 对话与资产库 · 使用手册（v10.0.2）— AI Art Engine" />
     <meta
       name="twitter:description"
-      content="详解 ◈ AI 对话进程内 Pi 智能体（load_toolset 惰性挂载、6 路并发无锁会话、实时沙箱切换）、零 Key 极速体验、24 小时定时任务、技能市场、多精灵祈愿巫女天气系统及资产库操作。"
+      content="AI Art Engine v10.0.2 工作区指南。用 Pi 和 Codex 分工检查代码、补测试和验收，把收藏的工作流应用到新项目。了解会话工作树、Bot 远程协作、定时任务、技能市场和资产库。"
     />
     <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
@@ -69,13 +69,13 @@
         "@graph": [
           {
             "@type": "TechArticle",
-            "headline": "工作区、AI 对话与资产库 · AI Art Engine v9.0.0 使用手册（第 2 卷）",
-            "description": "AI Art Engine v9.0.0 工作区完整指南：涵盖可停靠面板布局、◈ AI 对话进程内 Pi 智能体（load_toolset 按需惰性工具集、Craft/Plan/Ask 模式、受限↔完全访问实时切换、最多 6 路并发无锁会话与内置文件编辑器）、零 Key 极速体验、24 小时定时任务、技能市场、多精灵祈愿巫女天气系统及资产库管理。",
+            "headline": "工作区、AI 对话与资产库 · AI Art Engine v10.0.2 使用手册（第 2 卷）",
+            "description": "AI Art Engine v10.0.2 工作区指南。用 Pi 和 Codex 分工检查代码、补测试和验收，把收藏的工作流应用到新项目。了解会话工作树、Bot 远程协作、定时任务、技能市场和资产库。",
             "inLanguage": "zh-CN",
             "url": "https://justin-sky.github.io/ai-art-engine/manual-workspace.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-workspace.html",
             "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
-            "dateModified": "2026-11-13",
+            "dateModified": "2026-12-29",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine",
@@ -188,6 +188,7 @@
           <li class="toc-group">基础</li>
           <li><a href="#workspace">5. 工作区</a></li>
           <li><a href="#ai-chat">5.5 ◈ AI 对话与多工程侧栏</a></li>
+          <li><a href="#agent-workflows">5.5.1 多 Agent 工作流与跨项目收藏</a></li>
           <li><a href="#skills">5.6 技能（Skills）</a></li>
           <li><a href="#marketplace">5.7 技能市场</a></li>
           <li><a href="#schedules">5.8 定时任务（24h 自动化）</a></li>
@@ -204,10 +205,10 @@
 
       <article class="manual" id="manual">
         <header class="manual-hero">
-          <p class="eyebrow">Manual · Workspace · v9.0.0</p>
+          <p class="eyebrow">Manual · Workspace · v10.0.2</p>
           <h1>工作区、AI 对话与资产库</h1>
           <p class="lede">
-            工作区的顶栏、可停靠面板布局与多精灵祈愿巫女天气系统，右侧 <code>◈ AI 对话</code> 面板的进程内 <strong>Pi 智能体</strong>运行时、最多 6 路跨工程并发会话、<code>load_toolset</code> 按需惰性工具集、实时沙箱模式切换与 24 小时定时任务，技能系统与技能市场（Skill Marketplace），以及资产库管理。
+            在 AI 对话里<a href="#agent-workflows">安排多个 Agent 分工，把收藏的工作流带到新项目</a>。本卷还介绍工作区布局、并行会话、定时任务、技能市场和资产库。
           </p>
         </header>
 
@@ -307,7 +308,7 @@
 
           <h3 id="ai-chat">5.5 ◈ AI 对话面板（进程内 Pi 智能体 · 6 路并发会话 · 全工作区直控）</h3>
           <p>
-            点击工作区右侧的 <strong><code>◈ AI 对话</code></strong> 打开应用内原生 Agent 协作面板。v9.0.0 直接在主进程内运行全新的 <strong>Pi 智能体（Pi Agent）</strong>运行时（基于 <code>src/main/agent/</code> 下的 <code>@earendil-works/pi-agent-core</code> 与 <code>@earendil-works/pi-ai</code> 构建），实时感知当前焦点编辑器（节点图、全部 Dive 专业工作台、Machinations v2 沙盘、3D 导演台、成片时间线、剧本），并直接调用本地 <strong>102 个 MCP 工具</strong>、已挂载外部 MCP 服务与实时联网搜索——
+            点击工作区右侧的 <strong><code>◈ AI 对话</code></strong> 打开应用内原生 Agent 协作面板。应用在主进程内运行 <strong>Pi 智能体（Pi Agent）</strong>运行时（基于 <code>src/main/agent/</code> 下的 <code>@earendil-works/pi-agent-core</code> 与 <code>@earendil-works/pi-ai</code> 构建），实时感知当前焦点编辑器（节点图、全部 Dive 专业工作台、Machinations v2 沙盘、3D 导演台、成片时间线、剧本），并直接调用本地 <strong>102 个 MCP 工具</strong>、已挂载外部 MCP 服务与实时联网搜索——
             <strong>所有手动可在画布、Dive 工作台或 Inspector 中完成的操作，都可以在对话中用一句话驱动</strong>。
           </p>
           <ul>
@@ -331,6 +332,26 @@
           </ul>
           <div class="tip">
             <strong>开箱即用：</strong>Pi 智能体（Pi Agent）直接内嵌于主进程运行（安装包同时内置 Node.js 供本地桥接与脚本使用），无需配置外部子进程或开发环境。「⚡ 零 Key 极速体验」免密钥即可运行；常规 AI 对话需至少启用一个文本模型。
+          </div>
+
+          <h3 id="agent-workflows">5.5.1 多 Agent 工作流与跨项目收藏</h3>
+          <p>
+            打开本机项目，在 <strong>AI 对话 → Craft</strong> 里发送这条指令，生成三步草稿。示例需要已安装并登录的 Codex。只用内置 Pi 时，把第二步的 <code>Codex</code> 换成 <code>Pi</code> 即可。
+          </p>
+          <div class="prompt-block" data-copy="/workflow Pi: 检查背包逻辑和现有测试 → Codex: 补测试，背包满格且有 9 瓶药水时再捡 2 瓶，验证背包内有 10 瓶、地上剩 1 瓶 → Pi: 运行测试并汇总失败原因">/workflow Pi: 检查背包逻辑和现有测试 → Codex: 补测试，背包满格且有 9 瓶药水时再捡 2 瓶，验证背包内有 10 瓶、地上剩 1 瓶 → Pi: 运行测试并汇总失败原因</div>
+          <ol>
+            <li><strong>安排分工。</strong>点选流程图上的节点，核对 Agent、模型和操作权限。给第二步勾选「完成后等待验收」，再点「开始执行」。节点按顺序交接，第二步结束后会暂停，等你检查文件差异再继续。</li>
+            <li><strong>收藏工作流。</strong>点亮聊天卡片或流程图顶部的星标。聊天左栏的「工作流收藏」汇总本机各项目的收藏。取消收藏后，仍可在「全部模板」里找到它。</li>
+            <li><strong>在另一个项目复用。</strong>在同一设备打开新项目的 Craft 对话，选择「工作流收藏 → 应用模板」。新草稿保留任务和节点设置，原会话的执行记录、交接正文和审批决定不会带入。核对路径、命令和权限，再点「开始执行」。</li>
+          </ol>
+          <p>
+            <strong>手动交接。</strong>在输入框旁打开「本机 Agent」，展开客户端，点「交给此 Agent」。也可以在已完成或失败的节点点「交给其他 Agent」。编辑下一步任务和交接内容，生成草稿后在工作流面板启动。
+          </p>
+          <p>
+            <strong>检查与合并。</strong>本机 Git 项目首次执行可写任务时，当前会话会获得独立工作树，所有节点共用该目录。检查差异后点「合并到原项目」，遇到冲突时合并会暂停。非 Git 项目直接使用原目录。
+          </p>
+          <div class="tip">
+            <strong>用 Bot 跟进进度。</strong>在「设置 → Bot 接入」中可以分别开启任务通知和远程会话。通过私聊查进度或发送任务时，仍需在桌面端处理写入审批。
           </div>
 
           <h3 id="skills">5.6 技能（Skills）</h3>
@@ -384,7 +405,7 @@
 
           <h3 id="schedules">5.8 定时任务（24 小时无人值守自动化）</h3>
           <p>
-            v9.0.0 内置全天候 <strong>24 小时（<code>00:00–23:59</code>）定时任务（Scheduled Automations）</strong>调度器，支持在指定时间点或周期自动唤醒 <code>◈ AI 对话</code> Agent 与已安装工作流，实现无人值守的日常内容生产与巡检：
+            应用内置 <strong>24 小时（<code>00:00–23:59</code>）定时任务（Scheduled Automations）</strong>调度器，支持在指定时间点或周期自动唤醒 <code>◈ AI 对话</code> Agent 与已安装工作流，实现无人值守的日常内容生产与巡检：
           </p>
           <ul>
             <li><strong>全时段精确调度</strong>：支持在 <code>00:00–23:59</code> 任意分钟级时间窗设置每日定时或周期触发规则（例如凌晨自动抓取热点文案 → 调用 <code>short-drama</code> 跑出分镜初稿、定时批量拉取竞品视频执行 <code>rea-video</code> 四轴取证拆解、或夜间批量渲染多语言电商变体）。</li>

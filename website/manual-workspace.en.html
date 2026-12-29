@@ -19,14 +19,14 @@
         } catch (e) {}
       })()
     </script>
-    <title>Workspace, AI Chat &amp; Asset Library · Manual (v9.0.0) — In-Process Pi Agent, 6 Parallel Sessions, 24h Automations &amp; Skill Marketplace | AI Art Engine</title>
+    <title>Workspace &amp; AI Chat · Multi-agent workflows and favorites | AI Art Engine v10.0.2 Manual</title>
     <meta
       name="description"
-      content="AI Art Engine (AIArtEngine) v9.0.0 Manual Vol. 2: dockable workspace layout, ◈ AI Chat in-process Pi Agent runtime (load_toolset lazy MCP loading, Craft/Plan/Ask gating, live Restricted↔Full Access toggle, up to 6 parallel lock-free sessions &amp; embedded file editor), 24h scheduled automations, Skill Marketplace, multi-fairy Wish Maiden &amp; procedural weather, and the asset library."
+      content="Use Pi and Codex to inspect code, write tests and review changes in AI Art Engine v10.0.2. Reuse workflows across projects and learn about Git worktrees, bots, scheduled tasks, skills and assets."
     />
     <meta
       name="keywords"
-      content="AI Art Engine workspace, ◈ AI Chat Pi Agent, load_toolset lazy MCP, 6 parallel chat sessions, Restricted Mode Full Access toggle, 24h scheduled automations, Skill Marketplace, Multi-Fairy Wish Maiden procedural weather, asset library"
+      content="multi-agent workflows, cross-project favorites, Git worktrees, AI Art Engine workspace, ◈ AI Chat Pi Agent, load_toolset lazy MCP, 6 parallel chat sessions, Restricted Mode Full Access toggle, 24h scheduled automations, Skill Marketplace, Multi-Fairy Wish Maiden procedural weather, asset library"
     />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html" />
@@ -34,20 +34,20 @@
     <meta property="og:type" content="article" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="zh_CN" />
-    <meta property="og:title" content="Workspace, AI Chat &amp; Asset Library · Manual (v9.0.0) — AI Art Engine" />
+    <meta property="og:title" content="Workspace, AI Chat &amp; Asset Library · Manual (v10.0.2) — AI Art Engine" />
     <meta
       property="og:description"
-      content="Explore the ◈ AI Chat in-process Pi Agent (load_toolset lazy MCP, 6 parallel lock-free sessions &amp; live sandbox toggle), Zero-Key Instant Demo, 24h scheduled automations, Skill Marketplace, multi-fairy Wish Maiden weather, and asset library."
+      content="Use Pi and Codex to inspect code, write tests and review changes in AI Art Engine v10.0.2. Reuse workflows across projects and learn about Git worktrees, bots, scheduled tasks, skills and assets."
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html" />
     <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Workspace, AI Chat &amp; Asset Library · Manual (v9.0.0) — AI Art Engine" />
+    <meta name="twitter:title" content="Workspace, AI Chat &amp; Asset Library · Manual (v10.0.2) — AI Art Engine" />
     <meta
       name="twitter:description"
-      content="Explore the ◈ AI Chat in-process Pi Agent (load_toolset lazy MCP, 6 parallel lock-free sessions &amp; live sandbox toggle), Zero-Key Instant Demo, 24h scheduled automations, Skill Marketplace, multi-fairy Wish Maiden weather, and asset library."
+      content="Use Pi and Codex to inspect code, write tests and review changes in AI Art Engine v10.0.2. Reuse workflows across projects and learn about Git worktrees, bots, scheduled tasks, skills and assets."
     />
     <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
@@ -68,13 +68,13 @@
         "@graph": [
           {
             "@type": "TechArticle",
-            "headline": "Workspace, AI Chat & Asset Library · AI Art Engine v9.0.0 Manual (Vol. 2)",
-            "description": "Reference for the AI Art Engine v9.0.0 workspace: dockable panels, ◈ AI Chat in-process Pi Agent runtime (load_toolset lazy MCP loading, Craft/Plan/Ask gating, live Restricted↔Full Access toggle, up to 6 parallel lock-free sessions & embedded file editor), Zero-Key Instant Demo, 24h scheduled automations, Skill Marketplace, multi-fairy Wish Maiden & procedural weather, and the asset library.",
+            "headline": "Workspace, AI Chat & Asset Library · AI Art Engine v10.0.2 Manual (Vol. 2)",
+            "description": "Use Pi and Codex to inspect code, write tests and review changes in AI Art Engine v10.0.2. Reuse workflows across projects and learn about Git worktrees, bots, scheduled tasks, skills and assets.",
             "inLanguage": "en",
             "url": "https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html",
             "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
-            "dateModified": "2026-11-13",
+            "dateModified": "2026-12-29",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine",
@@ -187,6 +187,7 @@
           <li class="toc-group">Basics</li>
           <li><a href="#workspace">5. Workspace</a></li>
           <li><a href="#ai-chat">5.5 ◈ AI Chat &amp; multi-project sidebar</a></li>
+          <li><a href="#agent-workflows">5.5.1 Multi-agent workflows &amp; favorites</a></li>
           <li><a href="#skills">5.6 Skills</a></li>
           <li><a href="#marketplace">5.7 Skill Marketplace</a></li>
           <li><a href="#schedules">5.8 Scheduled automations (24h)</a></li>
@@ -203,10 +204,10 @@
 
       <article class="manual" id="manual">
         <header class="manual-hero">
-          <p class="eyebrow">Manual · Workspace · v9.0.0</p>
+          <p class="eyebrow">Manual · Workspace · v10.0.2</p>
           <h1>Workspace, AI Chat &amp; asset library</h1>
           <p class="lede">
-            The dockable workspace layout and Multi-Fairy Wish Maiden weather system; the <code>◈ AI Chat</code> in-process <strong>Pi Agent</strong> runtime, up to 6 parallel cross-project sessions, <code>load_toolset</code> lazy MCP loading, live sandbox toggle, and 24-hour scheduled automations; skills and the Skill Marketplace; plus the asset library.
+            Learn to <a href="#agent-workflows">assign work to multiple agents and reuse a favorite workflow in a new project</a>. This guide also covers workspace layout, parallel chats, scheduled tasks, the Skill Marketplace and your asset library.
           </p>
         </header>
 
@@ -322,7 +323,7 @@
 
           <h3 id="ai-chat">5.5 ◈ AI Chat panel (In-process Pi Agent · 6 parallel sessions · Universal control)</h3>
           <p>
-            Open <strong><code>◈ AI Chat</code></strong> on the right side of any workspace to launch the built-in AI agent hub. In v9.0.0 it runs an in-process <strong>Pi Agent</strong> runtime (built on <code>@earendil-works/pi-agent-core</code> &amp; <code>@earendil-works/pi-ai</code> inside <code>src/main/agent/</code>), perceiving your active editor surface (Node Graph, all Dive workbenches, Machinations v2 studio, 3D Director Stage, Final Timeline, Script) and calling all <strong>102 local MCP tools</strong>, external MCP servers, and live web search —
+            Open <strong><code>◈ AI Chat</code></strong> on the right side of any workspace to launch the built-in AI agent hub. It runs an in-process <strong>Pi Agent</strong> runtime (built on <code>@earendil-works/pi-agent-core</code> &amp; <code>@earendil-works/pi-ai</code> inside <code>src/main/agent/</code>), perceiving your active editor surface (Node Graph, all Dive workbenches, Machinations v2 studio, 3D Director Stage, Final Timeline, Script) and calling all <strong>102 local MCP tools</strong>, external MCP servers, and live web search —
             <strong>anything you can adjust manually on the canvas, inside a Dive workbench, or in the Inspector can be driven conversationally in a single prompt</strong>.
           </p>
           <ul>
@@ -344,6 +345,26 @@
           </ul>
           <div class="tip">
             <strong>Ready out of the box:</strong> The Pi Agent runtime executes directly inside the main process (with Node.js also bundled for local bridges and scripts) — no external subprocess or developer toolchain required. The Zero-Key Instant Demo requires no keys; cloud chat turns require at least one enabled text model.
+          </div>
+
+          <h3 id="agent-workflows">5.5.1 Multi-agent workflows and cross-project favorites</h3>
+          <p>
+            Open a local project, switch to <strong>AI Chat → Craft</strong> and send this command to create a three-step draft. The example uses a local Codex installation with an active sign-in. To use the built-in agent alone, replace <code>Codex</code> with <code>Pi</code>.
+          </p>
+          <div class="prompt-block" data-copy="/workflow Pi: Inspect inventory logic and tests → Codex: Test picking up 2 potions with 9 stacked and no free slots. Expect 10 stacked and 1 on the ground → Pi: Run the tests and summarize failures">/workflow Pi: Inspect inventory logic and tests → Codex: Test picking up 2 potions with 9 stacked and no free slots. Expect 10 stacked and 1 on the ground → Pi: Run the tests and summarize failures</div>
+          <ol>
+            <li><strong>Assign the work.</strong> Select each step in the diagram to check its agent, model and permissions. Enable <strong>Wait for review after this step</strong> on the second step and click <strong>Start</strong>. The steps run in order and pause after the second so you can review the diff before continuing.</li>
+            <li><strong>Save a favorite.</strong> Click the star on the chat card or above the diagram. <strong>Favorite workflows</strong> in the chat sidebar lists favorites from every project on this device. Removing the star leaves the workflow in <strong>All templates</strong>.</li>
+            <li><strong>Reuse it in another project.</strong> Start a Craft chat in the new project on the same device. Choose <strong>Favorite workflows → Apply template</strong>. The independent draft keeps tasks and step settings. Run history, handoff text and approval decisions stay in the original chat. Check paths, commands and permissions before clicking <strong>Start</strong>.</li>
+          </ol>
+          <p>
+            <strong>Hand off a task manually.</strong> Open <strong>Local agents</strong> beside the composer, expand a client and choose <strong>Hand off to this agent</strong>. You can also select <strong>Hand off</strong> on a completed or failed step. Edit the task and context, create a draft and start it in the workflow panel.
+          </p>
+          <p>
+            <strong>Review and merge.</strong> In a local Git project, the first writable task creates a worktree for that chat. All steps share it. Review the diff and select <strong>Merge into project</strong>. Conflicts pause the merge. Projects outside Git use their original folders.
+          </p>
+          <div class="tip">
+            <strong>Follow progress with a bot.</strong> Under <strong>Settings → Bot integrations</strong>, enable task notifications and remote sessions independently. You can check progress or send tasks by direct message. Approve writes on the desktop.
           </div>
 
           <h3 id="skills">5.6 Skills</h3>
@@ -396,7 +417,7 @@
 
           <h3 id="schedules">5.8 Scheduled automations (24-hour unattended runs)</h3>
           <p>
-            v9.0.0 ships a built-in <strong>24-hour (<code>00:00–23:59</code>) Scheduled Automations</strong> runner that wakes <code>◈ AI Chat</code> and installed workflows on your clock for unattended daily content pipelines:
+            The app includes a built-in <strong>24-hour (<code>00:00–23:59</code>) Scheduled Automations</strong> runner that wakes <code>◈ AI Chat</code> and installed workflows on your clock for unattended daily content pipelines:
           </p>
           <ul>
             <li><strong>Full-day <code>00:00–23:59</code> scheduling</strong>: Configure daily or recurring triggers at any minute across the 24-hour clock (for example: overnight trend scraping → <code>short-drama</code> storyboard drafts, scheduled competitor video forensic breakdowns via <code>rea-video</code>, or off-peak batch localization renders).</li>

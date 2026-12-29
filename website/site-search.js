@@ -179,7 +179,7 @@
     return Promise.all(jobs).then(function () {
       indexState = entries.length ? 'ready' : 'failed'
       if (indexState === 'failed') setStatus(T.offline)
-      else setStatus(T.idle)
+      else runSearch(input.value)
     })
   }
 

@@ -1,15 +1,22 @@
 # AI Art Engine (AIArtEngine)
 
-> Open-source (GPL-3.0), local-first, agent-native multimodal AI production studio & game/film asset engine for Windows, macOS, and Linux (v10.0.2). Unlike chat-only or flat-image AIGC tools, AI Art Engine combines a typed multimodal DAG node graph, 10+ full-screen Dive workbenches, an embedded in-process Pi Agent runtime (with an on-demand lazy MCP toolset engine), and a 102-tool local MCP server (`127.0.0.1:43110` + `npx -y ai-art-engine-mcp`) to ship editable engineering deliverables: layered `.psd` files with native `TySh` editable text layers, Unity UGUI/UXML & Godot 4 `.tscn` UI code, Spine 2D (`skeleton.json` + `.atlas`) bone rigs, Machinations game economy & systems balance simulations (with C#/GDScript export), 5-stage 21-genre AI Comic Drama (漫剧) episodes, JianyingPro/CapCut multi-track NLE drafts, `.glb` 3D assets, and headless-Chromium smoke-tested playable HTML5 games.
+> AI Art Engine v10.0.2 is an open-source, local-first game and film studio for Windows, macOS and Linux (GPL-3.0). Build a multi-agent workflow in Craft chat, review changes at each handoff and star the workflow to reuse it across projects on the same device. The node canvas and production tools export editable PSD files, Unity and Godot UI, Spine rigs, 3D assets, CapCut drafts and playable HTML5 games.
 
-In Craft chat, use `/workflow` to assign steps to Pi and local agents such as Codex or Claude Code. Star a workflow to reuse its steps and review settings across projects on this device. Local Git sessions use separate worktrees for writable tasks. Bot integrations support notifications and remote sessions via Feishu, WeCom, QQ, Telegram and Discord.
+## 10.0 highlights · Multi-agent workflows and cross-project favorites
+
+- **Assign and review steps.** In a local project's **AI Chat → Craft**, enter `/workflow Pi: Inspect inventory logic → Codex: Add a test for a full inventory → Pi: Run the tests`. Review the draft and select **Start**. This example requires a signed-in local Codex client, or you can assign all three steps to Pi.
+- **Reuse a workflow.** Star the chat card or diagram. In another project's Craft chat, open **Favorite workflows → Apply template**. The new draft copies tasks and step settings. It excludes project files, run history and approvals. Check paths and commands before starting.
+- **Work in parallel.** Each local Git chat gets its own worktree on its first writable task. Review the diff before selecting **Merge into project**. Conflicts pause the merge.
+- **Follow up remotely.** Under **Settings → Bot integrations**, connect Feishu, WeCom, QQ, Telegram or Discord for notifications or direct messages. Handle write approvals on the desktop.
+
+## Project links
 
 - Official Website (ZH): https://justin-sky.github.io/ai-art-engine/
 - Official Website (EN): https://justin-sky.github.io/ai-art-engine/index.en.html
 - Live Online Machinations v2 Playground: https://justin-sky.github.io/ai-art-engine/playground/
 - GitHub Repository: https://github.com/Justin-sky/ai-art-engine
 - Gitee Mirror: https://gitee.com/beijing_blue_whale_era_zhangjian/ai-art-engine
-- Releases (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`): https://github.com/Justin-sky/ai-art-engine/releases
+- Releases (Windows `.exe`, macOS `.dmg`, Linux `.AppImage` and `.deb`): https://github.com/Justin-sky/ai-art-engine/releases
 - Pi Agent 9.0 Architecture Reference: https://github.com/Justin-sky/ai-art-engine/blob/main/docs/PI_AGENT.md
 - Full LLM Technical Reference: https://justin-sky.github.io/ai-art-engine/llms-full.txt
 
@@ -28,6 +35,7 @@ In Craft chat, use `/workflow` to assign steps to Pi and local agents such as Co
 ## Documentation & Guides (English)
 
 - [Homepage (EN)](https://justin-sky.github.io/ai-art-engine/index.en.html): Product overview, deliverables matrix, interactive studio tour, PNG workflow recipes, and FAQ.
+- [Multi-agent workflows and favorites](https://justin-sky.github.io/ai-art-engine/index.en.html#multi-agent) — Assign steps, review changes and reuse a workflow in another project.
 - [Quickstart (EN)](https://justin-sky.github.io/ai-art-engine/quickstart.en.html): Zero-Key instant live demo, API provider setup, Skill Marketplace workflows, and first export in 3 minutes.
 - [User Manual Overview (EN)](https://justin-sky.github.io/ai-art-engine/manual.en.html): Complete 5-part reference manual index.
 - [Manual Part 1 · Workspaces & Settings (EN)](https://justin-sky.github.io/ai-art-engine/manual-setup.en.html): Multi-project workspaces, 30+ model providers, local ONNX vision, S3/OSS/R2 storage, and web search.
@@ -46,6 +54,7 @@ In Craft chat, use `/workflow` to assign steps to Pi and local agents such as Co
 ## 中文文档与教程索引 (Chinese)
 
 - [官方网站首页](https://justin-sky.github.io/ai-art-engine/): 核心亮点、工业产物对比矩阵、六大工作台巡礼、PNG 即工作流配方与常见问题。
+- [多 Agent 工作流与跨项目收藏](https://justin-sky.github.io/ai-art-engine/index.html#multi-agent) — 在 Craft 对话中用 `/workflow` 分工、逐步验收。点亮星标后，在同一台设备的其他项目中通过「工作流收藏 → 应用模板」生成新草稿。
 - [3 分钟快速上手](https://justin-sky.github.io/ai-art-engine/quickstart.html): 零 Key 极速体验、模型配置、技能市场模板与首个工程导出。
 - [完整使用手册总览](https://justin-sky.github.io/ai-art-engine/manual.html): 五卷完整功能手册目录。
 - [手册一 · 工作区与模型设置](https://justin-sky.github.io/ai-art-engine/manual-setup.html): 多工程工作区、30+ 模型服务商、本地 ONNX 视觉模型、S3 对象存储与联网搜索。

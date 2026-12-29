@@ -1,7 +1,7 @@
 {
-  "name": "AI Art Engine — Agent-Native Multimodal AI Production Engine",
+  "name": "AI Art Engine — Multi-agent workflows for games and film",
   "short_name": "AIArtEngine",
-  "description": "Open-source, local-first, agent-native multimodal AI studio that ships editable PSDs (native TySh text layers), Unity/Godot/HTML5 UI code, Machinations game economy simulations, Spine 2D rigs, 5-stage AI Comic Drama episodes, CapCut NLE drafts, and playable HTML5 games.",
+  "description": "Open-source game and film studio. Build multi-agent workflows, review changes and reuse favorites across projects on the same device. Export editable PSDs, game UI and video drafts.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

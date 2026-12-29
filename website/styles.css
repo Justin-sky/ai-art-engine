@@ -239,7 +239,7 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 7px 12px;
+  padding: 7px clamp(5px, 0.55vw, 10px);
   border-radius: 999px;
   white-space: nowrap;
   transition:
@@ -525,7 +525,7 @@ code {
 /* ---------- Hero ---------- */
 .hero {
   position: relative;
-  padding: clamp(120px, 16vh, 168px) 0 clamp(48px, 7vh, 80px);
+  padding: clamp(118px, 15vh, 150px) 0 clamp(60px, 9vh, 104px);
   overflow: hidden;
   isolation: isolate;
 }
@@ -573,10 +573,15 @@ code {
 }
 
 .hero-body {
-  width: min(960px, 100%);
-  margin: 0 auto;
-  padding: 0 var(--pad);
-  text-align: center;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 5%;
+}
+
+.hero .cta,
+.hero .hero-meta {
+  justify-content: flex-start;
 }
 
 .hero-pill {
@@ -623,25 +628,29 @@ code {
 .hero h1 {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.1em;
   margin: 0;
   font-family: var(--display);
-  font-size: clamp(2.6rem, 7vw, 5.2rem);
+  font-size: clamp(2.45rem, 4.2vw, 3.38rem);
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.04em;
 }
 
 .hero h1 .hero-lead {
-  font-size: 0.8em;
-  font-weight: 600;
+  font-size: 1em;
+  font-weight: 700;
   line-height: 1.2;
   letter-spacing: -0.03em;
 }
 
+html:lang(en) .hero h1 .hero-lead {
+  font-size: 0.8em;
+}
+
 .hero h1 .grad {
-  line-height: 1.15;
+  line-height: 1.25;
   text-wrap: balance;
 }
 
@@ -649,7 +658,7 @@ code {
   max-width: 720px;
   margin: 24px auto 0;
   color: var(--ink-soft);
-  font-size: clamp(1.02rem, 1.6vw, 1.2rem);
+  font-size: clamp(1rem, 1.4vw, 1.12rem);
   line-height: 1.7;
   text-wrap: pretty;
 }
@@ -690,11 +699,444 @@ code {
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
 }
 
+/* ---------- 跨项目工作流示例 ---------- */
+.flow-demo {
+  border: 1px solid var(--line-hi);
+  border-radius: 22px;
+  background: var(--panel);
+  box-shadow: var(--glow);
+  overflow: hidden;
+}
+
+.flow-projects {
+  display: flex;
+  gap: 4px;
+  padding: 7px;
+  border-bottom: 1px solid var(--line);
+}
+
+.flow-projects button {
+  flex: 1;
+  padding: 10px 0;
+  border-radius: 14px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.flow-projects button span {
+  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.flow-projects button[aria-selected="true"] {
+  background: var(--grad-soft);
+  color: var(--blue-deep);
+}
+
+.flow-projects button:hover {
+  color: var(--blue-deep);
+}
+
+.flow-diagram {
+  padding: 22px clamp(20px, 3vw, 40px) 26px;
+  background: radial-gradient(var(--line-hi) 0.9px, transparent 1px) 0 0 / 16px 16px, var(--panel-2);
+}
+
+.flow-name {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.flow-name span {
+  margin-left: auto;
+  color: var(--ink-soft);
+  font: 500 12px var(--mono);
+}
+
+.flow-name svg,
+.flow-result svg {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+  color: var(--blue-deep);
+}
+
+.flow-diagram ol {
+  padding: 0;
+  margin: 18px 0 0;
+  list-style: none;
+}
+
+.flow-diagram li {
+  --accent: var(--blue-deep);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line-hi);
+  background: var(--panel);
+  box-shadow: 0 5px 18px -10px rgba(15, 23, 42, 0.25);
+}
+
+.flow-diagram li:nth-child(2) {
+  --accent: var(--violet);
+  border-color: var(--accent);
+  box-shadow: 0 0 22px -10px var(--violet);
+}
+
+.flow-diagram li:last-child {
+  --accent: var(--cyan);
+}
+
+.flow-diagram li + li {
+  margin-top: 24px;
+}
+
+.flow-diagram li + li::before,
+.flow-diagram li + li::after {
+  content: '';
+  position: absolute;
+  left: 34px;
+  top: -25px;
+  height: 24px;
+  width: 2px;
+  background: var(--accent);
+}
+
+.flow-diagram li + li::after {
+  top: -11px;
+  left: 30px;
+  width: 10px;
+  height: 7px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.flow-diagram li svg {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  padding: 8px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.flow-diagram strong,
+.flow-result strong {
+  display: block;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.flow-diagram li span,
+.flow-result {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.flow-diagram li span {
+  display: block;
+}
+
+.flow-diagram li b {
+  margin-left: auto;
+  font: 600 14px var(--mono);
+  color: var(--accent);
+}
+
+.flow-result:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 82px;
+  border-top: 1px solid var(--line);
+  padding: 14px clamp(20px, 3vw, 40px);
+}
+
+.flow-star {
+  font-size: 22px;
+  color: #f6b629;
+}
+
+/* ---------- 多 Agent 工作流操作指南 ---------- */
+.agent-guide {
+  border-top: 1px solid var(--line);
+  padding: clamp(54px, 7vw, 90px) 0;
+}
+
+.guide-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+  gap: 5%;
+  align-items: center;
+}
+
+.guide-steps .section-title {
+  font-size: clamp(2rem, 3.3vw, 2.8rem);
+  line-height: 1.17;
+}
+
+.guide-steps .grad {
+  display: block;
+}
+
+.guide-steps ol {
+  padding: 0;
+  margin: 26px 0 16px;
+  list-style: none;
+  counter-reset: stage;
+}
+
+.guide-steps li,
+.agent-extras p {
+  font-size: 15px;
+  line-height: 1.72;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.guide-steps li {
+  margin-top: 17px;
+  padding-left: 36px;
+  position: relative;
+}
+
+.guide-steps li::before {
+  counter-increment: stage;
+  content: counter(stage, decimal-leading-zero);
+  position: absolute;
+  top: 3px;
+  left: 0;
+  font: 600 15px var(--mono);
+  color: var(--blue-deep);
+}
+
+.guide-steps strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 17px;
+  color: var(--ink);
+}
+
+.guide-shot {
+  margin: 0;
+}
+
+.guide-shot a {
+  display: block;
+  position: relative;
+  border-radius: 14px;
+  box-shadow: var(--glow);
+  cursor: zoom-in;
+}
+
+.guide-shot img {
+  width: 100%;
+  height: auto;
+  border-radius: inherit;
+  border: 1px solid var(--line-hi);
+}
+
+.guide-shot span {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  padding: 4px 10px;
+  color: #fff;
+  background: #171c2c;
+  border: 1px solid #434d68;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.guide-shot a:hover span {
+  background: #2448d8;
+}
+
+.guide-shot figcaption {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.flow-command {
+  display: grid;
+  gap: 10px;
+  margin-top: 34px;
+  padding: 20px 24px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-hi);
+  border-radius: 14px;
+}
+
+.flow-command strong {
+  padding-right: 88px;
+  font-size: 15px;
+}
+
+.flow-command code {
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.flow-command .copy-btn {
+  top: 12px;
+  right: 16px;
+  padding: 6px 12px;
+  font-size: 13px;
+  opacity: 1;
+}
+
+.agent-extras {
+  margin-top: 42px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px 6%;
+}
+
+.agent-extras > div {
+  padding-left: 42px;
+  position: relative;
+}
+
+.agent-extras svg {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 26px;
+  height: 26px;
+  color: var(--blue-deep);
+}
+
+.agent-extras h3,
+.agent-extras p {
+  margin: 0 0 6px;
+}
+
+#features .cta {
+  margin: 28px auto 48px;
+}
+
+@media (max-width: 920px) {
+  .hero-body,
+  .guide-pair,
+  .agent-extras {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .hero-copy {
+    max-width: 620px;
+    margin: 0 auto;
+    text-align: center;
+  }
+
+  .hero h1 {
+    align-items: center;
+    font-size: clamp(1.6rem, 8.5vw, 3.6rem);
+  }
+
+  .hero .hero-meta,
+  .hero .cta {
+    justify-content: center;
+  }
+
+  .flow-demo {
+    width: min(560px, 100%);
+    margin: 0 auto;
+  }
+
+  .guide-steps .grad {
+    display: inline;
+  }
+}
+
+@media (max-width: 560px) {
+  .hero {
+    padding-top: 96px;
+  }
+
+  .hero .cta {
+    display: flex;
+    margin-top: 24px;
+    gap: 8px;
+  }
+
+  .hero .btn {
+    padding: 0 12px;
+    font-size: 14px;
+  }
+
+  .hero-pill {
+    margin-bottom: 20px;
+  }
+
+  .hero-meta {
+    font-size: 11px;
+    gap: 8px 12px;
+  }
+
+  .flow-diagram {
+    padding: 18px 12px;
+  }
+
+  .flow-diagram li {
+    gap: 10px;
+    padding: 12px 10px;
+  }
+
+  .flow-diagram li + li::before {
+    left: 28px;
+  }
+
+  .flow-diagram li + li::after {
+    left: 24px;
+  }
+
+  .guide-steps .grad {
+    display: block;
+  }
+
+  .flow-command {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 375px) {
+  .hero .btn {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+
+  .flow-name {
+    font-size: 14px;
+    gap: 6px;
+  }
+
+  .flow-diagram li b {
+    font-size: 12px;
+  }
+}
+
 /* ---------- Hero video（首页演示片） ---------- */
-/* 宽度与原封面卡一致（62vw / 760px 封顶）：源片只有 854×480，按 760 展示刚好不放大 */
+/* 源片为 854×480，显示宽度限制在 760px 以内。 */
 .hero-video {
   position: relative;
-  width: min(62vw, 760px);
+  width: min(100%, 760px);
   margin: clamp(48px, 7vh, 72px) auto 0;
   padding: 0;
 }
@@ -802,7 +1244,7 @@ code {
   }
 }
 
-/* ---------- Hero 交付物标签条 ---------- */
+/* ---------- 交付物标签条 ---------- */
 .deliverable-strip {
   display: flex;
   flex-wrap: wrap;
@@ -1838,6 +2280,7 @@ a.deliv-chip:hover {
 }
 
 .faq-item {
+  overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--panel);
@@ -1910,7 +2353,7 @@ a.deliv-chip:hover {
   color: var(--blue-deep);
 }
 
-/* ---------- 社区 ---------- */ */
+/* ---------- 社区 ---------- */
 .community-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2257,7 +2700,7 @@ a.community-card:hover {
 
   .recipe-grid,
   .faq-list {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .maiden-banner {
@@ -2296,10 +2739,6 @@ a.community-card:hover {
 
   .brand > span:not(.brand-ver) {
     display: none;
-  }
-
-  .hero h1 {
-    font-size: clamp(2.3rem, 11vw, 3rem);
   }
 
   .cta {
@@ -2342,6 +2781,26 @@ a.community-card:hover {
 
   .term pre {
     font-size: 11.5px;
+  }
+}
+
+@media (max-width: 360px) {
+  .top {
+    gap: 6px;
+  }
+
+  .top .brand {
+    margin-right: 0;
+  }
+
+  .mobile-menu summary {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 340px) {
+  .hero .btn {
+    width: 100%;
   }
 }
 
