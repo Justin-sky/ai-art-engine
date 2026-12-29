@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   unlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -324,12 +325,33 @@ describe('session worktrees with real Git repositories', { timeout: 60_000 }, ()
     expect(prepared.status, prepared.message).toBe('isolated')
     writeFileSync(join(prepared.workspace, 'draft.txt'), 'v2')
     const preview = await service.run({ ...input, action: 'preview' })
+    expect(preview.files).toEqual(['draft.txt'])
     const result = await service.run({ ...input, action: 'merge', revision: preview.revision })
     expect(result.status, result.message).toBe('merged')
     expect(readFileSync(join(workspace, 'draft.txt'), 'utf8')).toBe('v2')
     expect(existsSync(join(workspace, '.git', 'index'))).toBe(false)
     expect(git(workspace, 'branch', '--list')).toBe('')
     expect(git(workspace, 'status', '--porcelain', '--branch')).toContain('?? draft.txt')
+  })
+
+  it('detects same-size edits made in the same timestamp tick as the session index', async () => {
+    const { workspace, prepare, preview, merge } = fixture()
+    // Reproduce a coarse filesystem clock without relying on process scheduling.
+    git(workspace, 'config', 'core.trustctime', 'false')
+    git(workspace, 'config', 'core.checkStat', 'minimal')
+    const checkout = await prepare('racy')
+    const file = join(checkout, 'notes.txt')
+    const index = git(checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'index')
+    const tick = Math.floor(Date.now() / 1000) - 60
+    utimesSync(file, tick, tick)
+    git(checkout, 'add', '--', 'notes.txt')
+    utimesSync(index, tick, tick)
+    writeFileSync(file, 'edits\n')
+    utimesSync(file, tick, tick)
+    const review = await preview('racy')
+    expect(review.files).toEqual(['notes.txt'])
+    expect((await merge('racy', review.revision)).status).toBe('merged')
+    expect(readFileSync(join(workspace, 'notes.txt'), 'utf8')).toBe('edits\n')
   })
 
   it('keeps non-Git folders local with one writer and releases the lease for later sessions', async () => {

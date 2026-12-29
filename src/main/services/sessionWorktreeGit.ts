@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, lstat, realpath, rm } from 'node:fs/promises'
+import { copyFile, lstat, realpath, rm, stat, utimes } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { defErrSimple, fail } from '@shared/errors/appError'
 import { ensureGitBin } from './gitExecutable'
@@ -142,7 +142,14 @@ export async function snapshot(root: string, scratch: string, selected = root) {
     git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
   ])
   try {
-    if (await exists(path.text)) await copyFile(path.text, index)
+    if (await exists(path.text)) {
+      // Git rechecks same-size edits whose timestamp is at least as new as the index.
+      // A fresh copy can hide those edits. Round down so we never move that cutoff forward.
+      const { mtimeMs } = await stat(path.text)
+      const cutoff = Math.max(1, Math.floor(mtimeMs) / 1000)
+      await copyFile(path.text, index)
+      await utimes(index, cutoff, cutoff)
+    }
     if ((await git(root, ['ls-files', '--unmerged', '-z'], { index })).text) throw fail(unmerged)
     // When a subproject was selected, do not import untracked files from its siblings.
     await git(root, ['add', '--all', '--', relative(root, selected) || '.'], { index })

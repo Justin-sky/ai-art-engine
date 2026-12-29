@@ -58,7 +58,7 @@
 | **同时推进两个改动**     | 在同一个本机 Git 项目开两个会话。首次执行可写任务时，各自创建[独立工作树](./docs/PI_AGENT.md#会话工作树)。同一流程的节点共用会话目录。检查差异后点「合并到原项目」，有冲突时会暂停合并。                           |
 | **离开电脑后跟进进度**   | 在[「设置 → Bot 接入」](./docs/BOTS.md)绑定飞书、企业微信、QQ、Telegram 或 Discord。任务通知和远程会话可以分别开启。绑定后可私聊查进度、发任务或停止运行，写入审批仍在桌面处理。                                   |
 
-[下载桌面版](https://github.com/Justin-sky/ai-art-engine/releases/latest) · [10.0.0 更新日志](./CHANGELOG.md#1000--2026-12-29) · [自托管 Agent Server 与手机控制台](./docs/AGENT_SERVER.md)
+[下载桌面版](https://github.com/Justin-sky/ai-art-engine/releases/latest) · [10.0.1 更新日志](./CHANGELOG.md#1001--2026-12-29) · [自托管 Agent Server 与手机控制台](./docs/AGENT_SERVER.md)
 
 ## 🌠 从一句需求到可编辑的工程
 
