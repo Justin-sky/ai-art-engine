@@ -11,7 +11,9 @@ import {
   type Directive
 } from 'vue'
 import type { AssetInfo } from '@shared/domain'
+import { editorPreferences } from '../editor/preferences'
 import { useComposerDrafts, vComposerDraft } from '../features/chat/composerDrafts'
+import { suggestedDraft, type ComposerSuggestion } from '../features/chat/composerSuggestion'
 import { isClaudeDrawing, validAgentPlan, type AgentPlan } from '@shared/agents'
 import { agentRunOptions, needsPi, swarmCommand } from '../features/chat/agents'
 import {
@@ -107,6 +109,7 @@ import {
 } from '../features/chat/chatAssetDrop'
 import { buildActiveWorkspaceContext } from '../features/mcp/buildActiveWorkspaceContext'
 import { abortPendingMcpTasks, settleSessionMcpTasks } from '../features/mcp/mcpTaskRunner'
+import { botCommandHandler } from '../features/chat/botCommands'
 import { promptConfirm } from '../composables/useStudioPrompt'
 import { estimateTokenCount } from '@shared/textTokens'
 import { isImageLikePath, renderChatMarkdown, renderInlineChatRefs } from '@shared/chatMarkdown'
@@ -114,6 +117,12 @@ import { chatFileTarget } from '@shared/chatFileReferences'
 import { toChatReferencePath } from '@shared/chatReferencePaths'
 import { fingerprintMap, selectChangedFiles } from '@shared/git'
 import { insertRoundChanges } from '../features/chat/gitRound'
+import {
+  canMergeWorktree,
+  createSessionWorktrees,
+  editorWorktreePath
+} from '../features/chat/sessionWorktrees'
+import { worktreeLabels } from '../i18n/locales/sessionWorktree'
 import {
   MAX_ROUND_OUTPUT_FILES,
   groupRoundOutputs,
@@ -143,6 +152,7 @@ import ChatAssetPreview from './ChatAssetPreview.vue'
 import ChatColumnDivider from './ChatColumnDivider.vue'
 import ChatPreviewPane from './ChatPreviewPane.vue'
 import ChatChangesCard from './ChatChangesCard.vue'
+import ChatWorktree from './ChatWorktree.vue'
 import ChatOneSentenceGameCard from './ChatOneSentenceGameCard.vue'
 import ChatAssetPicker from './ChatAssetPicker.vue'
 import ChatCopyIcon from './ChatCopyIcon.vue'
@@ -150,7 +160,9 @@ import TrashIcon from './icons/TrashIcon.vue'
 import ChatModelPicker from './ChatModelPicker.vue'
 import ChatWorkflowCard from './ChatWorkflowCard.vue'
 import LocalAgentHub from './LocalAgentHub.vue'
+import BotMessageCenter from './BotMessageCenter.vue'
 import WorkflowTemplates from './WorkflowTemplates.vue'
+import { useWorkflowTemplates } from '../stores/workflowTemplates'
 import { localAgentLabels } from '../i18n/locales/localAgents'
 import { workflowCommand, workflowStartCommand } from '../features/chat/workflowCommand'
 import { workflowLabels } from '../i18n/locales/chatWorkflowPane'
@@ -227,6 +239,8 @@ function onComposerResizePointerUp(event: PointerEvent): void {
 
 const { t, locale } = useStudioI18n()
 const isEnChat = computed(() => /^en/i.test(locale.value))
+const trees = createSessionWorktrees((input) => window.studio.sessionWorktree(input))
+const treeLabels = computed(() => worktreeLabels(locale.value))
 
 /** 历史会话与 Codex 风格多项目树：多项目/多会话持久化 + 顶栏 Projects 树与工具栏切换 */
 const {
@@ -238,6 +252,7 @@ const {
   activeProject: activeChatProject,
   projectTree: chatProjectTree,
   workspaceSessions,
+  botSessions,
   setWorkspaceScope,
   loadWorkspaceHistory,
   load: loadHistory,
@@ -273,6 +288,7 @@ const {
 
 /** Codex 风格 Automations 定时任务面板状态与表单草稿 */
 const automationsViewOpen = ref(false)
+const botMessagesOpen = ref(false)
 const automationTitleInputRef = ref<HTMLInputElement | null>(null)
 const automationDraft = reactive<{
   title: string
@@ -782,6 +798,37 @@ async function onAnalyzeChatProject(
   await runTask(promptText)
 }
 
+/** The history entry is how the user returns to the isolated directory. */
+async function unmergedWarning(sessionId: string): Promise<string> {
+  const workspace = getSessionWorkspace(sessionId)
+  if (!workspace) return ''
+  const tree = await trees.request({ action: 'preview', workspace, sessionId })
+  if (tree.status === 'error') return treeLabels.value.unchecked
+  if (!tree.files.length && !tree.conflicts.length) return ''
+  return treeLabels.value.unmerged + '\n' + tree.workspace
+}
+
+async function deleteSessionMessage(id: string): Promise<string> {
+  const warning = await unmergedWarning(id)
+  return [t('studio.chat.deleteConfirm'), warning].filter(Boolean).join('\n\n')
+}
+
+function hasUnsavedTreeFiles(id: string): boolean {
+  const root = trees.state(id, getSessionWorkspace(id))?.workspace
+  return (
+    !!root &&
+    Object.values(workspaceStore.workspaceFilesById).some(
+      (file) => file.dirty && file.worktreeRoot === root
+    )
+  )
+}
+
+function blockTreeRemoval(id: string): boolean {
+  if (!hasUnsavedTreeFiles(id)) return false
+  pushStatus(treeLabels.value.unsaved, 'warn')
+  return true
+}
+
 /** Codex 风格：删除指定项目下的某条会话（仅禁止删除当前正在运行的那条会话，不影响删除其它空闲会话） */
 async function onDeleteProjectSession(targetScope: string, sessionId: string): Promise<void> {
   if (isSessionBusy(sessionId)) {
@@ -791,11 +838,11 @@ async function onDeleteProjectSession(targetScope: string, sessionId: string): P
   const wasOpen = sessionOpen.value
   const ok = await promptConfirm({
     title: t('studio.chat.deleteSession'),
-    message: t('studio.chat.deleteConfirm'),
+    message: await deleteSessionMessage(sessionId),
     confirmLabel: t('common.delete')
   })
   sessionOpen.value = wasOpen
-  if (!ok) return
+  if (!ok || isSessionBusy(sessionId) || blockTreeRemoval(sessionId)) return
   const wasActive = targetScope.trim() === activeChatScope.value && sessionId === activeId.value
   removeProjectSession(targetScope, sessionId)
   discardDraft(targetScope, sessionId)
@@ -837,18 +884,22 @@ function onRemoveChatProjectFolder(targetScope: string): void {
 async function onClearCommand(): Promise<void> {
   const clearingSessionId = activeId.value
   const rt = getSessionRuntime(clearingSessionId)
-  rt.abortIgnoreUntil = Date.now() + 600
+  if (rt.draining || blockTreeRemoval(clearingSessionId)) return
+  // Do not dispatch queued turns while the user reviews a pending worktree.
+  rt.draining = true
   try {
-    if (running.value) {
-      if (backgroundRunningCount.value === 0) {
-        abortPendingMcpTasks()
-      }
-      await window.studio.abortHarnessTask(clearingSessionId || undefined)
-      rt.running = false
-      markSessionStoppedInStatus(clearingSessionId)
-      endSessionCanvasEffects(clearingSessionId, 'aborted')
-    }
+    if (running.value || rt.preparingTask) await abortCurrentRun()
     if (activeId.value !== clearingSessionId) return
+    const warning = await unmergedWarning(clearingSessionId)
+    if (activeId.value !== clearingSessionId) return
+    if (warning && !(await promptConfirm({ title: treeLabels.value.title, message: warning })))
+      return
+    if (
+      activeId.value !== clearingSessionId ||
+      isSessionBusy(clearingSessionId) ||
+      blockTreeRemoval(clearingSessionId)
+    )
+      return
     discardDraft(activeChatScope.value, clearingSessionId)
     rt.stageTitle = undefined
     // 换 session 后队列里的消息已无归属，一并清掉
@@ -868,7 +919,9 @@ async function onClearCommand(): Promise<void> {
     scrollToBottom()
     void nextTick(() => inputRef.value?.focus())
   } finally {
-    // no-op: per-session abortIgnoreUntil handles stray events for oldId
+    rt.draining = false
+    if (rt.sendQueue.length && sessionRuntimes[clearingSessionId] === rt)
+      void drainSessionQueue(clearingSessionId)
   }
 }
 
@@ -1025,12 +1078,7 @@ async function applySlashCommand(cmd: SlashMenuItem): Promise<void> {
   }
 }
 
-/**
- * `/skills`：打开统一的「已安装技能」列表（与工具栏技能按钮同一个面板）。
- *
- * 选中即把引用或 `/skill` 插入输入框 —— 与点击面板条目完全同一条路径，
- * 因此不会出现「从斜杠进和从按钮进行为不一样」的分叉。
- */
+/** 侧栏和 `/skills` 共用已安装技能与工作流列表。 */
 async function onSkillsCommand(): Promise<void> {
   await Promise.all([refreshInstalledWorkflows(), refreshSessionSkills()])
   if (!installedWorkflows.value.length && !standaloneSessionSkills.value.length) {
@@ -1042,10 +1090,8 @@ async function onSkillsCommand(): Promise<void> {
   sessionOpen.value = false
   modelOpen.value = false
   skillsOpen.value = true
-  void nextTick(() => {
-    const trigger = skillsDropdownRef.value?.querySelector('button.skills-trigger')
-    if (trigger instanceof HTMLElement) trigger.focus()
-  })
+  await nextTick()
+  skillsDropdownRef.value?.focus({ preventScroll: true })
 }
 
 /** `/model`：打开底部模型下拉列表 */
@@ -1087,16 +1133,18 @@ function onComposerEnter(): void {
   void onSend()
 }
 
-function onComposerTab(): void {
-  if (!slashOpen.value) return
-  const item = slashItems.value[slashIndex.value]
-  if (item) void applySlashCommand(item)
-}
-
 function onComposerTabKey(event: KeyboardEvent): void {
-  if (!slashOpen.value) return
+  if (event.isComposing || composing.value) return
+  if (slashOpen.value) {
+    event.preventDefault()
+    const item = slashItems.value[slashIndex.value]
+    if (item) void applySlashCommand(item)
+    return
+  }
+  const text = composerSuggestion.value
+  if (!text || !inputRef.value?.matches(':empty')) return
   event.preventDefault()
-  onComposerTab()
+  insertPlainText(text)
 }
 
 function onComposerEscape(): void {
@@ -1105,6 +1153,7 @@ function onComposerEscape(): void {
     return
   }
   if (mentionOpen.value) mentionOpen.value = false
+  else if (composerSuggestion.value) agentRuntime.value.suggestion = undefined
 }
 
 /**
@@ -1131,11 +1180,17 @@ async function onDeleteSessionById(id: string): Promise<void> {
   // 键盘焦点（Electron 已知问题），导致输入框点击也无法聚焦，表现为「输入框不可输入」
   const ok = await promptConfirm({
     title: t('studio.chat.deleteSession'),
-    message: t('studio.chat.deleteConfirm'),
+    message: await deleteSessionMessage(id),
     confirmLabel: t('common.delete')
   })
   sessionOpen.value = wasOpen
-  if (!ok) return
+  if (
+    !ok ||
+    isSessionBusy(id) ||
+    getSessionScope(id) !== activeChatScope.value ||
+    blockTreeRemoval(id)
+  )
+    return
 
   const wasActive = id === activeId.value
   removeSession(id)
@@ -1577,6 +1632,7 @@ async function importComposerMedia(
 ): Promise<void> {
   const owner = composer.value
   const ownerSessionId = activeId.value
+  agentRuntime.value.suggestion = undefined
   const revision = owner.revision
   const epoch = project.sessionEpoch
   const expired = () => owner.revision !== revision || project.sessionEpoch !== epoch
@@ -2102,11 +2158,6 @@ const workflowsLoading = ref(false)
 /** 已加载技能 → 命中次数：skill 工具调用时累加，作为「命中依据」可视化 */
 const loadedSkills = reactive<Record<string, number>>({})
 const loadedSkillCount = computed(() => Object.keys(loadedSkills).length)
-const loadedSkillTotal = computed(() => {
-  let total = 0
-  for (const key in loadedSkills) total += loadedSkills[key]
-  return total
-})
 
 /** 过滤掉已由 installedWorkflows 承载的市场技能包（wf-<id>）与 dsh 内置斜杠指令，避免混淆已安装技能计数 */
 const standaloneSessionSkills = computed(() => {
@@ -2141,14 +2192,6 @@ async function refreshInstalledWorkflows(): Promise<void> {
     // 拉取失败不阻塞对话，保持上次快照
   } finally {
     workflowsLoading.value = false
-  }
-}
-
-function toggleSkills(): void {
-  skillsOpen.value = !skillsOpen.value
-  if (skillsOpen.value) {
-    void refreshSessionSkills()
-    void refreshInstalledWorkflows()
   }
 }
 
@@ -2260,6 +2303,7 @@ interface QueueItem {
 /** 每个会话独立的并行执行运行时状态，跨工程切换会话时互不覆盖、互不阻塞 */
 interface SessionRuntime {
   running: boolean
+  suggestion?: ComposerSuggestion
   readingPosition?: number
   preparingTask: boolean
   sendQueue: QueueItem[]
@@ -2459,6 +2503,32 @@ watch(
 // 状态行仅影响显示，历史、上报用量和会话回退始终使用整份消息。
 const visibleRows = computed(() => chatRows(messages.value, running.value))
 const agentRuntime = computed(() => getSessionRuntime(activeId.value))
+const composerSuggestion = computed(() => {
+  if (
+    !editorPreferences.chatSuggestionsEnabled.value ||
+    draft.value ||
+    referenced.value.length ||
+    composing.value ||
+    slashOpen.value ||
+    mentionOpen.value ||
+    assetDragOver.value
+  )
+    return ''
+  return suggestedDraft(messages.value, agentRuntime.value, isEnChat.value)
+})
+const suggestionHint = computed(() =>
+  composerSuggestion.value
+    ? t('studio.chat.suggestionHint', { text: composerSuggestion.value })
+    : undefined
+)
+// Typing, pasting or accepting dismisses this suggestion even if the draft is later erased.
+watch(
+  [draft, () => referenced.value.length, editorPreferences.chatSuggestionsEnabled],
+  ([text, references, enabled]) => {
+    if (text || references || !enabled) agentRuntime.value.suggestion = undefined
+  },
+  { flush: 'sync' }
+)
 const swarmEnabled = computed(
   () => mode.value === 'craft' && execution.value === 'normal' && !!agentRuntime.value.swarm
 )
@@ -2497,7 +2567,9 @@ const workflowRow = computed(() => {
   return next < 0 ? visibleRows.value.length - 1 : next - 1
 })
 
-const agentHub = ref<'clients' | 'templates'>()
+const agentHub = ref<'clients' | 'templates' | 'favorites'>()
+const workflowLibrary = useWorkflowTemplates()
+const favoritesLabel = computed(() => workflowLabels(locale.value).favorites)
 const handoffSource = ref<string>()
 const agentModels = ref<Partial<Record<import('@shared/agents').ExternalAgentId, string[]>>>({})
 const agentLabels = computed(() => localAgentLabels(locale.value))
@@ -2818,6 +2890,7 @@ function flushHistory(): void {
 watch(messages, scheduleHistoryPersist, { deep: true })
 
 let stopEvent: (() => void) | null = null
+let stopBotCommands: (() => void) | undefined
 let stopWorkflowModels: (() => void) | undefined
 let stopActivity: (() => void) | null = null
 /** 订阅 ASSET_REMOVED 的清理器：用户在资产库面板 / MCP 删除资产时回退「已保存」状态 */
@@ -2849,19 +2922,56 @@ const statusText = computed(() => {
 const statusWarn = computed(() => !!status.value && !ready.value)
 /** dsh 工作区：优先当前在 Projects 树中选中的项目根目录，其次当前打开的 Studio 工程根目录 */
 // The harness status may fall back to the application data folder. Teams need an explicit project.
-const agentWorkspace = computed(
-  () => activeChatProject.value?.rootPath?.trim() || project.rootPath?.trim() || ''
+const agentWorkspace = computed(() => getSessionWorkspace(activeId.value))
+const activeTree = computed(() => trees.state(activeId.value, agentWorkspace.value))
+const checkingTree = computed(() => trees.busy(activeId.value, agentWorkspace.value))
+const fileWorkspace = computed(() => {
+  if (!agentWorkspace.value || execution.value === 'rsi') return agentWorkspace.value
+  const tree = activeTree.value
+  if (!tree || (tree.status === 'error' && tree.workspace === tree.source)) return ''
+  return tree.workspace
+})
+const workspace = computed(() =>
+  agentWorkspace.value ? fileWorkspace.value : status.value?.workspace?.trim() || ''
 )
-const workspace = computed(() => agentWorkspace.value || status.value?.workspace?.trim() || '')
+watch(
+  [activeId, agentWorkspace],
+  ([sessionId, root]) => {
+    if (!sessionId || !root) return
+    void trees.request({ action: 'status', sessionId, workspace: root })
+  },
+  { immediate: true }
+)
+
+function inspectTree(sessionId = activeId.value): void {
+  const root = getSessionWorkspace(sessionId)
+  if (sessionId && root) void trees.request({ action: 'preview', sessionId, workspace: root })
+}
+
+async function mergeTree(revision: string): Promise<void> {
+  const sessionId = activeId.value
+  const root = agentWorkspace.value
+  const tree = activeTree.value
+  if (
+    !tree ||
+    tree.revision !== revision ||
+    !canMergeWorktree(
+      tree,
+      checkingTree.value || isSessionBusy(sessionId) || hasUnsavedTreeFiles(sessionId)
+    )
+  )
+    return
+  await trees.request({ action: 'merge', sessionId, workspace: root, revision })
+}
+
 const workspaceLabel = computed(() => {
   const custom = activeChatProject.value?.name?.trim()
   if (custom) return custom
-  const w = workspace.value
+  const w = agentWorkspace.value || workspace.value
   if (!w) return ''
   return extractProjectFolderName(w)
 })
 
-const fileWorkspace = agentWorkspace
 const previewScope = computed(() =>
   JSON.stringify([project.sessionEpoch, activeChatScope.value, activeId.value, fileWorkspace.value])
 )
@@ -2877,12 +2987,26 @@ watch(previewScope, async () => {
   const state = activeWorkflow.value?.status
   if (state === 'running' || state === 'pausing') showWorkflow()
 })
-function openGameWorkspace(path?: string): void {
+async function prepareInteractiveWorkspace() {
+  const sessionId = activeId.value
+  const root = agentWorkspace.value
+  if (!sessionId || !root) return
+  const tree = await trees.request({ action: 'prepare', sessionId, workspace: root })
+  await nextTick()
+  if (sessionId !== activeId.value || root !== agentWorkspace.value) return
+  if (tree.status === 'error' || !tree.workspace || tree.status === 'ready') {
+    pushStatus(tree.message || treeLabels.value.failed, 'error')
+    return
+  }
+  return tree
+}
+async function openGameWorkspace(path?: string): Promise<void> {
+  if (execution.value !== 'rsi' && !(await prepareInteractiveWorkspace())) return
   previewPane.value?.openGame(path)
   previewOpen.value = true
 }
 function openStudioGame(path: string): boolean {
-  const root = fileWorkspace.value
+  const root = agentWorkspace.value
   if (
     !root ||
     !project.rootPath ||
@@ -2892,7 +3016,7 @@ function openStudioGame(path: string): boolean {
     return false
   const entry = gameEntryPath(path, root)
   if (!entry) return false
-  openGameWorkspace(entry)
+  void openGameWorkspace(entry)
   return true
 }
 function appendGameDraft(text: string): void {
@@ -3306,6 +3430,8 @@ function onHarnessEvent(event: HarnessEvent): void {
     return
   }
   const rt = getSessionRuntime(targetSid || activeId.value)
+  if ((event.type === 'done' || event.type === 'error') && !rt.preparingTask && !rt.rsi)
+    inspectTree(targetSid || activeId.value)
   if (rt.running && !rt.rsi && !rt.agents) canvasEffects.onEvent(event)
   if (event.type === 'reasoning') return
   if (rt.running || rt.liveShells.size) updateLiveShells(rt.liveShells, event)
@@ -3332,6 +3458,12 @@ function onHarnessEvent(event: HarnessEvent): void {
     return
   }
   if (event.type === 'goal' || event.type === 'error' || event.type === 'done') rt.rsiChars = 0
+  if (event.type === 'done' && rt.suggestion && !rt.suggestion.runId) {
+    rt.suggestion =
+      event.aborted || rt.sendQueue.length
+        ? undefined
+        : { runId: event.runId, text: event.nextPrompt }
+  }
   if (['tool_preview', 'tool', 'done', 'error', 'final'].includes(event.type)) rt.replyChars = 0
   // 参数生成阶段只提供短暂的进度提示，不创建工具记录，也不参与用量估算。
   if (event.type === 'tool_preview') {
@@ -3625,13 +3757,14 @@ async function previewChatFile(
   root = workspace.value,
   range?: ChatPreviewFile['range']
 ): Promise<void> {
-  if (!path.trim()) return
+  if (!path.trim() || (agentWorkspace.value && !root)) return
   const opening = previewPane.value?.openFile({ path, workspace: root, range })
   previewOpen.value = true
   await opening
 }
 
 function previewChanges(msg: Extract<ChatMsg, { kind: 'changes' }>): void {
+  if (!workspace.value) return
   previewPane.value?.openChanges({
     id: msg.key,
     workspace: workspace.value,
@@ -3646,7 +3779,16 @@ function previewAsset(path: string): void {
   void previewChatFile(path, project.rootPath || workspace.value)
 }
 
-function openPreviewInWorkbench(file: ChatPreviewFile): Promise<void> {
+async function openPreviewInWorkbench(file: ChatPreviewFile): Promise<void> {
+  if (agentWorkspace.value && execution.value !== 'rsi') {
+    const tree = await prepareInteractiveWorkspace()
+    if (!tree) return
+    if (tree.workspace !== tree.source) {
+      const path = editorWorktreePath(file.path, tree.source, tree.workspace)
+      if (!path) return pushStatus(treeLabels.value.outside, 'warn')
+      return onOpenPresentFile(path, false, undefined, true, tree.workspace)
+    }
+  }
   return onOpenPresentFile(file.path, false, undefined, true)
 }
 
@@ -3655,7 +3797,8 @@ async function onOpenPresentFile(
   filePath: string,
   revealInFolder = false,
   caption?: string,
-  inWorkbench = false
+  inWorkbench = false,
+  worktreeRoot?: string
 ): Promise<void> {
   const cleanedPath = String(filePath ?? '').trim()
   if (!cleanedPath || typeof window.studio?.openHarnessFile !== 'function') return
@@ -3700,6 +3843,7 @@ async function onOpenPresentFile(
     return false
   })
   if (
+    !worktreeRoot &&
     matchedAsset &&
     ((inWorkbench && ['model', 'model3d'].includes(matchedAsset.type)) ||
       (workspaceStore.canOpenEditorForAssetId(matchedAsset.id) &&
@@ -3710,18 +3854,19 @@ async function onOpenPresentFile(
     return
   }
 
+  const sessionId = activeId.value
   const res = await window.studio
-    .openHarnessFile({
-      path: cleanedPath,
-      workspace: workspace.value,
-      extraWorkspaces,
-      mode: 'read'
-    })
+    .openHarnessFile(
+      worktreeRoot
+        ? { path: cleanedPath, workspace: worktreeRoot, mode: 'preview' }
+        : { path: cleanedPath, workspace: workspace.value, extraWorkspaces, mode: 'read' }
+    )
     .catch((err): OpenHarnessFileResult => ({
       ok: false,
       error: err instanceof Error ? err.message : String(err)
     }))
 
+  if (sessionId !== activeId.value) return
   if (!res?.ok || !res.absPath) {
     if (res?.error) {
       pushStatus(res.error, 'error')
@@ -3731,6 +3876,7 @@ async function onOpenPresentFile(
 
   workspaceStore.openWorkspaceFile({
     absPath: res.absPath,
+    worktreeRoot,
     fileName: res.fileName || assetFileName(res.absPath),
     ext: res.ext || '',
     kind: res.kind || 'text',
@@ -4914,15 +5060,15 @@ function buildActiveCanvasContext(sessionId: string, sessionRoot: string): strin
   const cacheDir = wsRoot ? `${wsRoot}${wsRoot.includes('\\') ? '\\' : '/'}Cache` : 'Cache'
   const mountedList = chatProjectTree.value
     .filter((g) => g.rootPath?.trim())
-    .map((g) => `  - ${g.name}: ${g.rootPath.trim()}`)
+    .map((g) => `  - ${g.name}: ${g.scope === targetScope ? wsRoot : g.rootPath.trim()}`)
   const scopeLines: string[] = [
     '[Chat Session Scope & Project Directory Context]',
     'Standing Rule: 在工程中对话时所有上下文需要的数据都优先在本工程中去找。', // cjk-ok
     activeProj?.rootPath
-      ? `sessionScope: Project Session (当前对话工程: ${activeProj.name}, activeProjectRoot: ${activeProj.rootPath.trim()})` // cjk-ok
+      ? `sessionScope: Project Session (当前对话工程: ${activeProj.name}, activeProjectRoot: ${wsRoot})` // cjk-ok
       : `sessionScope: Global Workspace Session (全局工作空间中的会话, workspaceRoot: ${wsRoot || '.'}, defaultCacheDir: ${cacheDir})`, // cjk-ok
     activeProj?.rootPath
-      ? `UI Atlas Lookup Rule: 当前在「${activeProj.name}」工程会话中，要求拼装 UI 时默认从 ${activeProj.name} (${activeProj.rootPath.trim()}) 中查找对应图片进行拼装；若用户还指定了其它项目，则除了当前项目外也去其它项目目录中查找。` // cjk-ok
+      ? `UI Atlas Lookup Rule: 当前在「${activeProj.name}」工程会话中，要求拼装 UI 时默认从 ${activeProj.name} (${wsRoot}) 中查找对应图片进行拼装；若用户还指定了其它项目，则除了当前项目外也去其它项目目录中查找。` // cjk-ok
       : `UI Atlas Lookup Rule: 当前在全局工作空间会话中，要求拼装 UI 时默认去 Cache 目录 (${cacheDir}) 中查找对应图片进行拼装（若用户指定了具体项目则同时去该项目目录中查找）。` // cjk-ok
   ]
   if (mountedList.length > 0) {
@@ -5106,6 +5252,7 @@ async function preprocessChatOnlineSkillIntent(
 async function runTask(
   text: string,
   options: {
+    bot?: { scope: string; workspace: string; expiresAt: number }
     workflow?: AgentWorkflow
     sourceIndex?: number
     sessionId?: string
@@ -5120,7 +5267,7 @@ async function runTask(
       agents?: AgentPlan
     }
   } = {}
-): Promise<void> {
+): Promise<void | boolean> {
   const targetSessionId = (options.sessionId ?? activeSession.value?.id ?? activeId.value).trim()
   const rt = getSessionRuntime(targetSessionId)
   const isForeground = () => !targetSessionId || targetSessionId === activeId.value
@@ -5131,7 +5278,7 @@ async function runTask(
   const planning = !options.automation && !options.resume && /^\/workflow\s+/i.test(text.trim())
 
   if (rt.running || rt.preparingTask || (isForeground() && preparingTask)) {
-    if (workflow) return
+    if (workflow || options.bot) return
     enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
     return
   }
@@ -5148,6 +5295,7 @@ async function runTask(
   // Pin the owning session's project before preflight. An empty path intentionally
   // keeps standalone runs in the default chat directory, even after a tab switch.
   const effectiveWorkspace = team?.remote ? '' : getSessionWorkspace(targetSessionId)
+  let executionWorkspace = effectiveWorkspace
   if (team?.remote) {
     pushStatus(t('studio.chat.agents.remoteUnavailable'), 'warn')
     return
@@ -5161,7 +5309,7 @@ async function runTask(
         options.automation
       )
     : executionOptions(
-        workflow || planning
+        workflow || planning || options.bot
           ? null
           : options.resume?.rsi
             ? { persistentMode: true, rsi: options.resume.rsi }
@@ -5185,6 +5333,7 @@ async function runTask(
   rt.replyChars = 0
   rt.rsiChars = 0
   rt.lastRoundOutcome = 'idle'
+  rt.suggestion = undefined
   rt.unreadDone = false
   rt.justFinished = false
   rt.running = true
@@ -5202,7 +5351,7 @@ async function runTask(
     !planning &&
     !options.resume &&
     !options.swarmFollowUp &&
-    !options.automation &&
+    (!options.automation || !!options.bot) &&
     !team &&
     !executionInput.rsi &&
     !executionInput.persistentMode &&
@@ -5236,7 +5385,7 @@ async function runTask(
     // 仅当「该会话自身」在主进程中仍有在途轮次时转入该会话专属队列；其它会话在跑时直接并行放行
     if (isSessionRunningInMain(targetSessionId)) {
       rt.running = true
-      if (workflow) return
+      if (workflow || options.bot) return
       enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
       return
     }
@@ -5253,6 +5402,15 @@ async function runTask(
       if (isForeground()) {
         appendStatusNotice(unavailMsg)
       }
+      return
+    }
+    if (
+      options.bot &&
+      (disposed ||
+        Date.now() >= options.bot.expiresAt ||
+        getSessionScope(targetSessionId) !== options.bot.scope)
+    ) {
+      rt.running = false
       return
     }
     const task = text
@@ -5308,7 +5466,34 @@ async function runTask(
         beginRun(session.messages, rt.roundStartAt, options.resume ? undefined : task)
       })
     }
-    if (!workflow && !planning && !options.resume && !options.swarmFollowUp && !team && !rt.rsi)
+    // The harness takes the original project as identity. Snapshot, preview and
+    // prompt paths must use the same checkout that will receive tool writes.
+    if (effectiveWorkspace && !rt.rsi && !isClaudeDrawing(team, text)) {
+      const writable = effectiveMode !== 'ask'
+      const tree = await trees.request({
+        action: writable ? 'prepare' : 'status',
+        sessionId: targetSessionId,
+        workspace: effectiveWorkspace
+      })
+      if (rt.clientAbortSeq !== myAbortSeq) return
+      if (tree.status === 'error' || !tree.workspace || (writable && tree.status === 'ready')) {
+        const message = tree.message || treeLabels.value.failed
+        rt.running = false
+        reportStartError(message)
+        if (isForeground()) pushStatus(message, 'error')
+        return
+      }
+      executionWorkspace = tree.workspace
+    }
+    if (
+      !workflow &&
+      !planning &&
+      !options.resume &&
+      !options.swarmFollowUp &&
+      !team &&
+      !rt.rsi &&
+      !options.bot
+    )
       taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
   } finally {
     if (rt.clientAbortSeq === myAbortSeq) {
@@ -5323,23 +5508,23 @@ async function runTask(
     return
   }
   rt.gitRound =
-    !effectiveWorkspace || isClaudeDrawing(team, text)
+    !executionWorkspace || isClaudeDrawing(team, text)
       ? undefined
       : {
-          workspace: effectiveWorkspace,
+          workspace: executionWorkspace,
           startedAt: rt.roundStartAt,
-          baseline: readGitBaseline(effectiveWorkspace)
+          baseline: readGitBaseline(executionWorkspace)
         }
   const restricted = isForeground()
     ? sandboxRestricted.value
     : sessionSandboxRestricted(targetSessionId)
-  const effectiveSandboxMode = restricted ? 'workspace-write' : 'danger-full-access'
+  const effectiveSandboxMode = restricted || options.bot ? 'workspace-write' : 'danger-full-access'
   const canvasContext =
-    options.resume || team || rt.rsi || continuing
+    options.resume || team || rt.rsi || continuing || options.bot
       ? undefined
-      : buildActiveCanvasContext(targetSessionId, effectiveWorkspace)
+      : buildActiveCanvasContext(targetSessionId, executionWorkspace)
   let gameDevelopment: GameBinding | undefined
-  if (gameSelection && gameSelection.workspace === effectiveWorkspace) {
+  if (gameSelection && gameSelection.workspace === executionWorkspace) {
     const selected = JSON.parse(gameSelection.data)
     if (
       effectiveMode === 'craft' &&
@@ -5365,7 +5550,7 @@ async function runTask(
   try {
     if (
       gameSelection &&
-      gameSelection.workspace === effectiveWorkspace &&
+      gameSelection.workspace === executionWorkspace &&
       previewPane.value?.gameContext?.workspace === gameSelection.workspace &&
       JSON.parse(previewPane.value.gameContext.data).directory ===
         JSON.parse(gameSelection.data).directory
@@ -5376,8 +5561,22 @@ async function runTask(
         return
       }
     }
+    if (
+      editorPreferences.chatSuggestionsEnabled.value &&
+      !options.automation &&
+      !options.bot &&
+      !options.resume &&
+      !workflow &&
+      !executionInput.persistentMode &&
+      !rt.rsi &&
+      !text.trimStart().startsWith('/') &&
+      !rt.sendQueue.length &&
+      (!isForeground() || (!draft.value && !referenced.value.length))
+    )
+      rt.suggestion = {}
     result = await window.studio.runHarnessTask({
       task: taskForHarness,
+      ...(rt.suggestion ? { suggestNextPrompt: true } : {}),
       ...(workflow ? { agentWorkflow: workflow } : {}),
       ...(continuation ? { continuation } : {}),
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
@@ -5396,6 +5595,7 @@ async function runTask(
         : {}),
       ...(options.resume?.budget ? { rsiBudget: options.resume.budget } : {}),
       ...(!team?.remote && effectiveWorkspace ? { workspace: effectiveWorkspace } : {}),
+      ...(options.bot ? { botScope: options.bot.scope, workspace: options.bot.workspace } : {}),
       // 当前会话的 agent 模式：main 进程按槽位隔离 craft/ask/plan 的权限与 system-prompt
       mode: effectiveMode,
       sandboxMode: team ? 'workspace-write' : effectiveSandboxMode,
@@ -5441,6 +5641,7 @@ async function runTask(
     if (options.resume && isForeground())
       pushStatus(t('studio.chat.persistentProgressRestored'), 'waiting')
   }
+  if (options.bot) return true
 
   function reportStartError(message: string) {
     if (isForeground()) {
@@ -5981,6 +6182,35 @@ onMounted(async () => {
   await loadModels()
   if (disposed) return
   subscribed = true
+  stopBotCommands = window.studio.onBotCommand?.(
+    botCommandHandler({
+      english: () => isEnChat.value,
+      sessions: () =>
+        botSessions().map((row) =>
+          row.session.id === activeId.value
+            ? { ...row, session: { ...row.session, messages: messages.value } }
+            : row
+        ),
+      running: isSessionBusy,
+      send: async ({ session, scope, workspace }, text, expiresAt) =>
+        (await runTask(text, {
+          sessionId: session.id,
+          automation: true,
+          bot: { scope, workspace, expiresAt }
+        })) === true,
+      stop: async (id) => {
+        if (id === activeId.value) await onAbort()
+        else {
+          const rt = getSessionRuntime(id)
+          rt.clientAbortSeq++
+          rt.preparingTask = false
+          await window.studio.abortHarnessTask(id)
+          rt.running = false
+          markSessionStoppedInStatus(id)
+        }
+      }
+    })
+  )
   void restorePersistentGoals()
   automationTimer = window.setInterval(checkDueAutomations, 15_000)
   // 闲时预热常驻 dsh：就绪后首条消息跳过 Cordis/MCP 冷启动
@@ -5998,6 +6228,7 @@ onBeforeUnmount(() => {
   subscribed = false
   restoreGeneration++
   stopEvent?.()
+  stopBotCommands?.()
   stopWorkflowModels?.()
   stopActivity?.()
   stopAskUser?.()
@@ -6091,6 +6322,31 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="codex-nav-item"
+          :class="{ active: botMessagesOpen }"
+          aria-haspopup="dialog"
+          :title="t('settings.bots.messages.title')"
+          @click.stop="botMessagesOpen = true"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="2.5" y="4.5" width="11" height="9" rx="2.5" />
+            <path d="M8 4.5V2H5.8M1 8v2m14-2v2M6 8.4v1.3m4-1.3v1.3" />
+          </svg>
+          <span>Bot</span>
+        </button>
+
+        <button
+          type="button"
+          class="codex-nav-item"
           :class="{ active: skillsOpen }"
           @click.stop="onSkillsCommand"
         >
@@ -6112,6 +6368,33 @@ onBeforeUnmount(() => {
           <span>{{ t('studio.chat.customizationsNav') }}</span>
           <span v-if="unifiedSkillsCount > 0" class="codex-nav-badge">{{
             unifiedSkillsCount
+          }}</span>
+        </button>
+        <button
+          type="button"
+          class="codex-nav-item workflow-favorites"
+          :class="{ active: agentHub === 'favorites' }"
+          aria-haspopup="dialog"
+          :title="favoritesLabel"
+          @click.stop="agentHub = 'favorites'"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="m12 3 2.86 5.8 6.4.93-4.63 4.52 1.09 6.38L12 17.62l-5.72 3.01 1.09-6.38-4.63-4.52 6.4-.93Z"
+            />
+          </svg>
+          <span>{{ favoritesLabel }}</span>
+          <span v-if="workflowLibrary.favorites.length" class="codex-nav-badge">{{
+            workflowLibrary.favorites.length
           }}</span>
         </button>
       </div>
@@ -6638,6 +6921,18 @@ onBeforeUnmount(() => {
           {{ activity }}
         </span>
         <span v-if="workspace" class="chat-workspace" :title="workspace">{{ workspaceLabel }}</span>
+        <ChatWorktree
+          v-if="activeTree && execution !== 'rsi'"
+          :key="JSON.stringify([activeId, agentWorkspace])"
+          :tree="activeTree"
+          :loading="checkingTree"
+          :running="isSessionBusy(activeId)"
+          :unsaved="hasUnsavedTreeFiles(activeId)"
+          @inspect="inspectTree()"
+          @merge="mergeTree"
+          @folder="onOpenChatProjectInFolder"
+          @preview="previewChatFile($event)"
+        />
         <button
           v-if="fileWorkspace"
           type="button"
@@ -7335,7 +7630,7 @@ onBeforeUnmount(() => {
             <!-- Git 变更预览卡：一轮运行结束且确有改动时追加，展示 agent 改了哪些文件 -->
             <div v-else-if="msg.kind === 'changes'" class="msg-row changes">
               <ChatChangesCard
-                :key="msg.key + ':' + msg.at"
+                :key="msg.key + ':' + msg.at + ':' + workspace"
                 :files="msg.files"
                 :at="msg.at"
                 :branch="msg.branch"
@@ -7567,6 +7862,7 @@ onBeforeUnmount(() => {
               :workflow="activeWorkflow"
               :busy="running || !!previewPane?.workflowDirty"
               @open="showWorkflow"
+              @favorites="agentHub = 'favorites'"
               @control="controlWorkflow"
             />
           </template>
@@ -7686,132 +7982,104 @@ onBeforeUnmount(() => {
           </ul>
         </div>
         <div class="chat-toolbar">
-          <!-- 统一技能面板：展示已安装的市场技能（含画布工作流模板）、GitHub 技能、项目技能与自定义技能 -->
           <div
+            v-if="skillsOpen"
             ref="skillsDropdownRef"
-            class="skills-dropdown workflows-dropdown"
-            :class="{ open: skillsOpen }"
+            class="skills-menu workflows-menu"
+            role="region"
+            :aria-label="t('studio.chat.skills')"
+            tabindex="-1"
           >
-            <button
-              type="button"
-              class="skills-trigger"
-              :class="{ active: skillsOpen }"
-              :title="t('studio.chat.skillsTitle')"
-              :aria-label="t('studio.chat.skills')"
-              @click.stop="toggleSkills()"
-            >
-              <svg
-                class="skills-icon"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="m22 2-2 6-2-6h4Z" />
-                <path d="M14 8 6 3l-4 4 5 8" />
-                <path d="M8 8 3 12" />
-                <circle cx="15" cy="19" r="4" />
-                <circle cx="19" cy="15" r="4" />
-                <path d="M3 21l3-3" />
-              </svg>
-              <span v-if="loadedSkillTotal > 0 || unifiedSkillsCount > 0" class="skills-badge">
-                {{ loadedSkillTotal > 0 ? loadedSkillTotal : unifiedSkillsCount }}
+            <div class="skills-menu-head">
+              <span>{{ t('studio.chat.skillsTitle') }}</span>
+              <span v-if="unifiedSkillsCount > 0" class="skills-menu-meta">
+                {{
+                  t('studio.chat.skillsMeta', {
+                    loaded: loadedSkillCount,
+                    total: unifiedSkillsCount
+                  })
+                }}
               </span>
-            </button>
-            <div v-show="skillsOpen" class="skills-menu workflows-menu">
-              <div class="skills-menu-head">
-                <span>{{ t('studio.chat.skillsTitle') }}</span>
-                <span v-if="unifiedSkillsCount > 0" class="skills-menu-meta">
-                  {{
-                    t('studio.chat.skillsMeta', {
-                      loaded: loadedSkillCount,
-                      total: unifiedSkillsCount
-                    })
-                  }}
-                </span>
-              </div>
-              <p v-if="workflowsLoading && unifiedSkillsCount === 0" class="skills-empty">
-                {{ t('studio.chat.workflowsLoading') }}
-              </p>
-              <p v-else-if="unifiedSkillsCount === 0" class="skills-empty">
-                {{ t('studio.chat.skillsEmpty') }}
-              </p>
-              <template v-else>
-                <ul v-if="installedWorkflows.length" class="workflow-cards">
-                  <li
-                    v-for="workflow in installedWorkflows"
-                    :key="workflow.id"
-                    class="workflow-card"
-                    :class="{ broken: workflow.broken, loaded: workflowLoadedHits(workflow) > 0 }"
-                    :title="workflow.broken ? t('studio.chat.workflowBroken') : workflow.summary"
-                    @click="insertWorkflowReference(workflow)"
-                  >
-                    <span class="workflow-card-main">
-                      <span class="workflow-card-title">
-                        {{ workflow.title }}
-                        <code>{{ workflow.id }}</code>
-                        <span v-if="workflowLoadedHits(workflow) > 0" class="skill-hit-count">
-                          ×{{ workflowLoadedHits(workflow) }}
-                        </span>
-                      </span>
-                      <span class="workflow-card-summary">
-                        {{
-                          workflow.broken
-                            ? t('studio.chat.workflowBroken')
-                            : workflow.summary || t('studio.chat.workflowNoSummary')
-                        }}
-                      </span>
-                      <span class="workflow-card-meta">
-                        {{
-                          t('studio.chat.workflowNodes', {
-                            nodes: workflow.nodeCount,
-                            edges: workflow.edgeCount
-                          })
-                        }}
-                        · v{{ workflow.version }}
-                      </span>
-                    </span>
-                    <span class="workflow-card-insert">{{
-                      t('studio.chat.workflowInsertAction')
-                    }}</span>
-                  </li>
-                </ul>
-                <ul v-if="standaloneSessionSkills.length" class="skills-list">
-                  <li
-                    v-for="skill in standaloneSessionSkills"
-                    :key="skill.name"
-                    class="skill-item"
-                    :class="{
-                      loaded: (loadedSkills[skill.name] ?? 0) > 0,
-                      invocable: skill.userInvocable !== false
-                    }"
-                    @click="insertSkillSlashCommand(skill)"
-                  >
-                    <span class="skill-check">
-                      {{ (loadedSkills[skill.name] ?? 0) > 0 ? '✓' : '' }}
-                    </span>
-                    <span class="skill-item-main">
-                      <span class="skill-item-name">
-                        {{ skill.titleZh || skill.name }}
-                        <code v-if="skill.userInvocable !== false"
-                          >/{{ skill.name
-                          }}{{ skill.argumentHint ? ` ${skill.argumentHint}` : '' }}</code
-                        >
-                        <code v-else>{{ skill.name }}</code>
-                        <code v-if="skill.context === 'fork'">fork</code>
-                        <code v-if="skill.model">{{ skill.model }}</code>
-                      </span>
-                      <span class="skill-item-desc">{{ skill.description }}</span>
-                    </span>
-                    <span v-if="(loadedSkills[skill.name] ?? 0) > 0" class="skill-hit-count">
-                      ×{{ loadedSkills[skill.name] }}
-                    </span>
-                  </li>
-                </ul>
-              </template>
             </div>
+            <p v-if="workflowsLoading && unifiedSkillsCount === 0" class="skills-empty">
+              {{ t('studio.chat.workflowsLoading') }}
+            </p>
+            <p v-else-if="unifiedSkillsCount === 0" class="skills-empty">
+              {{ t('studio.chat.skillsEmpty') }}
+            </p>
+            <template v-else>
+              <ul v-if="installedWorkflows.length" class="workflow-cards">
+                <li
+                  v-for="workflow in installedWorkflows"
+                  :key="workflow.id"
+                  class="workflow-card"
+                  :class="{ broken: workflow.broken, loaded: workflowLoadedHits(workflow) > 0 }"
+                  :title="workflow.broken ? t('studio.chat.workflowBroken') : workflow.summary"
+                  @click="insertWorkflowReference(workflow)"
+                >
+                  <span class="workflow-card-main">
+                    <span class="workflow-card-title">
+                      {{ workflow.title }}
+                      <code>{{ workflow.id }}</code>
+                      <span v-if="workflowLoadedHits(workflow) > 0" class="skill-hit-count">
+                        ×{{ workflowLoadedHits(workflow) }}
+                      </span>
+                    </span>
+                    <span class="workflow-card-summary">
+                      {{
+                        workflow.broken
+                          ? t('studio.chat.workflowBroken')
+                          : workflow.summary || t('studio.chat.workflowNoSummary')
+                      }}
+                    </span>
+                    <span class="workflow-card-meta">
+                      {{
+                        t('studio.chat.workflowNodes', {
+                          nodes: workflow.nodeCount,
+                          edges: workflow.edgeCount
+                        })
+                      }}
+                      · v{{ workflow.version }}
+                    </span>
+                  </span>
+                  <span class="workflow-card-insert">{{
+                    t('studio.chat.workflowInsertAction')
+                  }}</span>
+                </li>
+              </ul>
+              <ul v-if="standaloneSessionSkills.length" class="skills-list">
+                <li
+                  v-for="skill in standaloneSessionSkills"
+                  :key="skill.name"
+                  class="skill-item"
+                  :class="{
+                    loaded: (loadedSkills[skill.name] ?? 0) > 0,
+                    invocable: skill.userInvocable !== false
+                  }"
+                  @click="insertSkillSlashCommand(skill)"
+                >
+                  <span class="skill-check">
+                    {{ (loadedSkills[skill.name] ?? 0) > 0 ? '✓' : '' }}
+                  </span>
+                  <span class="skill-item-main">
+                    <span class="skill-item-name">
+                      {{ skill.titleZh || skill.name }}
+                      <code v-if="skill.userInvocable !== false"
+                        >/{{ skill.name
+                        }}{{ skill.argumentHint ? ` ${skill.argumentHint}` : '' }}</code
+                      >
+                      <code v-else>{{ skill.name }}</code>
+                      <code v-if="skill.context === 'fork'">fork</code>
+                      <code v-if="skill.model">{{ skill.model }}</code>
+                    </span>
+                    <span class="skill-item-desc">{{ skill.description }}</span>
+                  </span>
+                  <span v-if="(loadedSkills[skill.name] ?? 0) > 0" class="skill-hit-count">
+                    ×{{ loadedSkills[skill.name] }}
+                  </span>
+                </li>
+              </ul>
+            </template>
           </div>
           <!-- 三模式选择：下拉式（Craft/Ask/Plan），触发按钮显示当前模式图标+名称+箭头 -->
           <div
@@ -8002,12 +8270,6 @@ onBeforeUnmount(() => {
             </span>
           </button>
           <span class="toolbar-spacer" />
-          <!--
-          用量环与引用资产按钮**合成一个不可拆分的单元**。
-          工具栏是 `flex-wrap: wrap`（面板由 dockview 承载、可拖窄），
-          两者若各占一个 flex 项，窄面板下会被折到两行去。
-          包成一个 flex 项后，要么都在第一行，要么整体折到下一行 —— 始终同行。
-        -->
           <div class="toolbar-end">
             <!-- 会话定时提醒：当 dsh schedule 插件创建了会话内提醒时展示，支持查看与取消 -->
             <div
@@ -8092,13 +8354,6 @@ onBeforeUnmount(() => {
             >
               <div class="ctx-ring" :style="{ '--ctx-pct': ringPct }" aria-hidden="true" />
             </div>
-            <button
-              class="tool-btn mention"
-              :title="t('studio.chat.mentionTitle')"
-              @click="mentionOpen = true"
-            >
-              {{ t('studio.chat.mentionButton') }}
-            </button>
           </div>
         </div>
         <div v-if="referenced.length" class="mention-chips">
@@ -8169,7 +8424,11 @@ onBeforeUnmount(() => {
             contenteditable="true"
             role="textbox"
             :aria-label="t('studio.chat.placeholder')"
-            :data-placeholder="t('studio.chat.composerPlaceholder')"
+            :aria-description="suggestionHint"
+            :title="suggestionHint"
+            :data-placeholder="
+              composerSuggestion ? undefined : t('studio.chat.composerPlaceholder')
+            "
             @input="onComposerInput"
             @paste="onComposerPaste"
             @compositionstart="composing = true"
@@ -8180,6 +8439,10 @@ onBeforeUnmount(() => {
             @keydown.arrow-up.exact="onSlashArrowKey($event, -1)"
             @keydown.tab.exact="onComposerTabKey"
           />
+          <div v-if="composerSuggestion" class="composer-suggestion" aria-hidden="true">
+            <span>{{ composerSuggestion }}</span>
+            <kbd>Tab</kbd>
+          </div>
         </div>
         <!--
         会话管理与「模型」同一行。触发器是「历史」按钮而不是当前会话标题 ——
@@ -8384,6 +8647,7 @@ onBeforeUnmount(() => {
       @commit="saveColumns"
       @reset="resetColumn('preview')"
     />
+    <BotMessageCenter v-if="botMessagesOpen" @close="botMessagesOpen = false" />
     <LocalAgentHub
       v-if="agentHub === 'clients'"
       :messages="messages"
@@ -8399,7 +8663,8 @@ onBeforeUnmount(() => {
       @apply="applyAgentDraft"
     />
     <WorkflowTemplates
-      v-if="agentHub === 'templates'"
+      v-if="agentHub === 'templates' || agentHub === 'favorites'"
+      :favorites-only="agentHub === 'favorites'"
       :workflow="activeWorkflow"
       :busy="running || !!previewPane?.workflowDirty"
       @close="agentHub = undefined"
@@ -8424,6 +8689,7 @@ onBeforeUnmount(() => {
       @workflow-edit="editWorkflow"
       :class="{ 'column-overlay': columns.preview.overlay }"
       @prompt="appendGameDraft"
+      @game="openGameWorkspace"
       @develop="sendGameGoal"
       @open="openPreviewInWorkbench"
       @reveal="onOpenPresentFile($event.path, true)"
@@ -10367,70 +10633,13 @@ onBeforeUnmount(() => {
   background: var(--accent);
 }
 
-/* 输入框上方工具栏：会话切换 / 新建 / 删除 / @ 引用资产 */
 .chat-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   /* 窄面板下换行，而不是把按钮压扁 */
   flex-wrap: wrap;
-}
-
-/* 技能调试视图下拉：会话可用技能清单 + 已加载命中次数 */
-.skills-dropdown {
-  position: relative;
-  flex: none;
-  flex-shrink: 0;
-}
-
-/*
-  技能 / 工作流触发器只显示图标（文字由 title / aria-label 承担）。
-  因此内边距左右对称、并收到最小 —— 有徽标时宽度自然被徽标撑开。
-*/
-.skills-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-width: 26px;
-  height: 26px;
-  padding: 0 6px;
-  background: var(--bg-elevated, var(--bg-panel));
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-
-.skills-trigger:hover,
-.skills-trigger.active {
-  border-color: var(--text-muted);
-}
-
-.skills-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-  flex: none;
-}
-
-.skills-badge {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--accent, #4f7cff);
-  color: #fff;
-  font-size: 10px;
-  line-height: 16px;
-  text-align: center;
-  flex: none;
 }
 
 .skills-menu {
@@ -11028,15 +11237,6 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-.chat-toolbar .tool-btn.mention {
-  color: var(--accent-fg);
-  border-color: var(--accent-45);
-  background: var(--accent-18);
-  font-weight: 600;
-  min-width: 30px;
-  text-align: center;
-}
-
 /*
   会话下拉现在是「历史」按钮，宽度由内容决定，不再吸收剩余空间
   （剩余宽度归模型选择器）。
@@ -11053,10 +11253,6 @@ onBeforeUnmount(() => {
   width: auto;
 }
 
-/*
-  「用量环 + 引用资产」单元：`flex: none` 让它作为一个整体参与换行 ——
-  工具栏在窄面板下会折行，若不包起来，两者会被拆到两行。
-*/
 .chat-toolbar .toolbar-end {
   display: flex;
   align-items: center;

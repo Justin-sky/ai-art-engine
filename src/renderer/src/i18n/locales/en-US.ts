@@ -1,5 +1,6 @@
 /** English UI messages */
 import mxEnUS from './mx.en-US'
+import { botsEn } from './bots'
 
 export default {
   stage2dVideo: {
@@ -274,12 +275,14 @@ export default {
     section: {
       general: 'General',
       models: 'Models',
+      bots: 'Bot integrations',
       yolo: 'Local vision',
       whisper: 'Whisper speech',
       ffmpeg: 'ffmpeg tools',
       objectStorage: 'Object storage',
       search: 'Web search'
     },
+    bots: botsEn,
     search: {
       title: 'Web search',
       hint: 'Provide online search / page fetching for the AI assistant. Default routes through the DeepSeek Anthropic-compatible endpoint (LLM-mediated, not real web).',
@@ -420,6 +423,10 @@ export default {
     autoSave: {
       enabled: 'Enable autosave',
       interval: 'Autosave interval'
+    },
+    chatSuggestions: {
+      enabled: 'Show chat suggestions',
+      hint: 'After a reply, show a suggested follow-up in the empty chat box. Press Tab to insert it or Esc to dismiss it.'
     },
     canvasVfx: {
       enabled: 'Enable tactical canvas VFX',
@@ -1887,6 +1894,7 @@ export default {
       resizeProjects: 'Drag to resize projects, double-click to reset',
       resizePreview: 'Drag to resize the right pane, double-click to reset',
       composerPlaceholder: "Enter a task, {'@'} for assets, / for commands",
+      suggestionHint: 'Suggested message “{text}”. Press Tab to insert or Esc to dismiss.',
       previewPane: {
         title: 'File preview',
         preview: 'Preview',
@@ -2033,8 +2041,6 @@ export default {
       },
       slashEmpty: 'No matching commands',
       // Note: vue-i18n parses a leading @ in a message as linked format; escape it with {'@'}
-      // Button shows only @, full label lives in title (mentionTitle)
-      mentionButton: "{'@'}",
       mentionTitle: 'Reference assets',
       mentionSubtitle: 'Pick images / GIFs / videos / 3D models / audio to reference for the model',
       mentionHint: 'Click cards to select (multiple allowed)',

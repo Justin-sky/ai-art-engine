@@ -62,7 +62,7 @@
           :title="t('studio.panel.hideWorkspace')"
           :aria-label="t('studio.panel.hideWorkspace')"
           :aria-pressed="!isChatOnly"
-          @click="enterChatOnly"
+          @click="setWorkspaceVisible(false)"
         >
           <svg
             class="panel-toggle-svg"
@@ -362,7 +362,8 @@ const {
   isChatExpanded,
   isChatOnly,
   exitWorkspaceFullscreen,
-  enterChatOnly,
+  setWorkspaceVisible,
+  restoreWorkspaceVisibility,
   showWorkspace
 } = useWorkspaceFullscreen()
 const isDockExpanded = computed(() => isWorkspaceFullscreen.value || isChatExpanded.value)
@@ -537,7 +538,7 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
       e.preventDefault()
       if (isDockExpanded.value) {
         if (isWorkspaceFullscreen.value) exitWorkspaceFullscreen()
-        if (isChatExpanded.value) showWorkspace()
+        if (isChatExpanded.value) setWorkspaceVisible(true)
         requestAnimationFrame(() => toggleSidePanel('assets'))
         return
       }
@@ -548,7 +549,7 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
       e.preventDefault()
       if (isDockExpanded.value) {
         if (isWorkspaceFullscreen.value) exitWorkspaceFullscreen()
-        if (isChatExpanded.value) showWorkspace()
+        if (isChatExpanded.value) setWorkspaceVisible(true)
         requestAnimationFrame(() => toggleSidePanel('inspector'))
         return
       }
@@ -558,7 +559,7 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
     if (key === 'j') {
       e.preventDefault()
       if (isChatExpanded.value) {
-        showWorkspace()
+        setWorkspaceVisible(true)
         return
       }
       if (isWorkspaceFullscreen.value) {
@@ -1131,6 +1132,8 @@ function onReady(event: DockviewReadyEvent): void {
 
   panelOpener.openPending()
   panelTitles.apply()
+  // Capture the restored canvas and dock widths before maximizing chat.
+  restoreWorkspaceVisibility()
 }
 
 function resolveCenterTargetPanel(api: DockviewApi): IDockviewPanel | undefined {
@@ -1215,9 +1218,8 @@ watch(isWorkspaceFullscreen, (fs) => {
 })
 
 let chatOnlyLayout: { chatHidden: boolean; activePanel?: IDockviewPanel } | undefined
-watch(isChatExpanded, (fs) => {
-  const api = dockApi.value
-  if (!api) return
+watch([isChatExpanded, dockApi], ([fs, api], [wasExpanded]) => {
+  if (!api || (!fs && !wasExpanded)) return
   if (fs) {
     let chatPanel = api.getPanel(CHAT_PANEL_ID)
     if (isChatOnly.value) {

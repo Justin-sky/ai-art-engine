@@ -1,8 +1,51 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPiWorkspaceTools } from '../src/main/agent/piWorkspaceTools'
 import type { ShellProgress } from '../src/shared/ipc'
+
+it('keeps checkout file writes and shell working directories separate from old project paths', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pwt-'))
+  const sourceRoot = join(root, 'source')
+  const checkout = join(root, 'isolated')
+  try {
+    mkdirSync(sourceRoot)
+    mkdirSync(checkout)
+    const tools = createPiWorkspaceTools({ sourceRoot, getWorkspaceRoot: () => checkout })
+    const write = tools.find((tool) => tool.name === 'write')!
+    const bash = tools.find((tool) => tool.name === 'bash')!
+    const file = join(sourceRoot, 'notes.txt')
+    expect(write.prepareArguments!({ path: file, content: file })).toEqual({
+      path: join(checkout, 'notes.txt'),
+      content: file
+    })
+    await write.execute('write', { path: file, content: 'session' })
+    expect(readFileSync(join(checkout, 'notes.txt'), 'utf8')).toBe('session')
+    expect(existsSync(file)).toBe(false)
+    const blocked = await bash.execute('blocked', { command: 'echo stale > "' + file + '"' })
+    expect(blocked.isError).toBe(true)
+    const command =
+      process.platform === 'win32'
+        ? 'Set-Content -Path output.txt -Value ok'
+        : 'echo ok > output.txt'
+    const run = await bash.execute('shell', { cwd: sourceRoot, command })
+    expect(run.isError).toBe(false)
+    expect(existsSync(join(checkout, 'output.txt'))).toBe(true)
+    expect(existsSync(join(sourceRoot, 'output.txt'))).toBe(false)
+    symlinkSync(
+      sourceRoot,
+      join(checkout, 'link'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
+    await expect(
+      write.execute('escape', { path: 'link/notes.txt', content: 'x' })
+    ).rejects.toThrow()
+    expect(existsSync(file)).toBe(false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 async function runShell(command: string, timeoutSeconds?: number, progress: ShellProgress[] = []) {
   const commands: string[] = []

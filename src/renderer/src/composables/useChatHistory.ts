@@ -1087,6 +1087,30 @@ export function useChatHistory() {
   const activeSession = computed(() => sessions.value.find((s) => s.id === activeId.value) ?? null)
   const sessionScopeHint = new Map<string, string>()
 
+  /** Read all locally saved scopes on demand, including workspaces outside the
+   * current sidebar. Never activate a tab or create a draft while listing. */
+  function botSessions() {
+    const scopes = new Set([scope.value, workspaceScope.value, ''])
+    const roots = new Map<string, string>()
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index) ?? ''
+      if (key.startsWith(SESSIONS_KEY + ':')) scopes.add(key.slice(SESSIONS_KEY.length + 1))
+      if (key === PROJECTS_KEY || key.startsWith(PROJECTS_KEY + ':')) {
+        for (const entry of readChatProjects(key.slice(PROJECTS_KEY.length + 1)))
+          roots.set(entry.scope, entry.rootPath)
+      }
+    }
+    for (const entry of projects.value) roots.set(entry.scope, entry.rootPath)
+    roots.set(workspaceScope.value, rawWorkspaceRootPath.value)
+    const rows = [...scopes].flatMap((target) =>
+      (target === scope.value ? sessions.value : readSessions(target)).map((session) => {
+        sessionScopeHint.set(session.id, target)
+        return { session, scope: target, workspace: roots.get(target) ?? '' }
+      })
+    )
+    return rows.sort((a, b) => b.session.updatedAt - a.session.updatedAt)
+  }
+
   function persist(): void {
     writeSessions(sessions.value, scope.value)
     bumpTree()
@@ -1633,6 +1657,7 @@ export function useChatHistory() {
     projectTree,
     workspaceSessions,
     allWorkspaceSessions,
+    botSessions,
     setWorkspaceScope,
     loadWorkspaceHistory,
     load,

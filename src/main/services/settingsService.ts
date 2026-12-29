@@ -89,6 +89,7 @@ class SettingsService {
       editor: {
         ...DEFAULT_SETTINGS.editor,
         ...(saved.editor ?? {}),
+        chatSuggestionsEnabled: saved.editor?.chatSuggestionsEnabled !== false,
         canvasVfxEnabled: saved.editor?.canvasVfxEnabled !== false,
         weatherSystemEnabled: saved.editor?.weatherSystemEnabled !== false,
         weatherSfxEnabled: saved.editor?.weatherSfxEnabled !== false,
@@ -138,6 +139,7 @@ class SettingsService {
           3600,
           Math.max(1, Math.round(settings.editor?.autoSaveIntervalSec || 30))
         ),
+        chatSuggestionsEnabled: settings.editor?.chatSuggestionsEnabled !== false,
         canvasVfxEnabled: settings.editor?.canvasVfxEnabled !== false,
         weatherSystemEnabled: settings.editor?.weatherSystemEnabled !== false,
         weatherSfxEnabled: settings.editor?.weatherSfxEnabled !== false,

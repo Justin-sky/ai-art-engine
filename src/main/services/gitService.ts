@@ -32,6 +32,7 @@ import {
   type GitStatusResult
 } from '@shared/git'
 import { projectService } from './projectService'
+import { ensureGitBin } from './gitExecutable'
 
 const execFileAsync = promisify(execFile)
 /** 单条 git 命令超时（大仓库 status 可能偏慢，但不应拖住对话） */
@@ -44,9 +45,6 @@ const UNTRACKED_MAX_BYTES = 512 * 1024
 /** 指纹内联计算的体积上限：超过改用「体积 + mtime」近似（避免读大媒体文件） */
 const FINGERPRINT_INLINE_MAX_BYTES = 4 * 1024 * 1024
 
-/** git 可执行文件探测结果缓存（undefined = 尚未探测） */
-let gitBinCache: string | null | undefined
-
 function gitArgs(args: string[]): string[] {
   return [
     '--literal-pathspecs',
@@ -56,32 +54,6 @@ function gitArgs(args: string[]): string[] {
     'core.fsmonitor=false',
     ...args
   ]
-}
-
-async function ensureGitBin(): Promise<string | null> {
-  if (gitBinCache !== undefined) return gitBinCache
-  const candidates = [
-    process.env.GIT_PATH?.trim() ?? '',
-    'git',
-    ...(process.platform === 'win32'
-      ? [
-          'git.exe',
-          'C:\\Program Files\\Git\\cmd\\git.exe',
-          'C:\\Program Files (x86)\\Git\\cmd\\git.exe'
-        ]
-      : [])
-  ].filter(Boolean)
-  for (const bin of candidates) {
-    try {
-      await execFileAsync(bin, ['--version'], { timeout: 4_000, windowsHide: true })
-      gitBinCache = bin
-      return bin
-    } catch {
-      // 试下一个候选（未安装 / 路径失效）
-    }
-  }
-  gitBinCache = null
-  return null
 }
 
 async function runGit(
@@ -370,10 +342,7 @@ export async function readGitFileDiff(
   }
 }
 
-/** 供测试 / 诊断：清掉 git 可执行文件探测缓存 */
-export function resetGitBinCache(): void {
-  gitBinCache = undefined
-}
+export { resetGitBinCache } from './gitExecutable'
 
 /** 类型再导出，便于主进程其他模块引用（避免各自 import @shared/git） */
 export type { GitReason }

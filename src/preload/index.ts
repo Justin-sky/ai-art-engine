@@ -195,6 +195,35 @@ const api: StudioApi = {
   listObjectStorageKinds: () => ipcRenderer.invoke(IpcChannels.OBJECT_STORAGE_LIST_KINDS),
 
   getSettings: () => ipcRenderer.invoke(IpcChannels.SETTINGS_GET),
+  getBotChannels: () => ipcRenderer.invoke(IpcChannels.BOT_CHANNELS_GET),
+  saveBotChannels: (channels) => ipcRenderer.invoke(IpcChannels.BOT_CHANNELS_SAVE, channels),
+  testBotChannel: (channel) => ipcRenderer.invoke(IpcChannels.BOT_CHANNEL_TEST, channel),
+  getRemoteBots: () => ipcRenderer.invoke(IpcChannels.BOT_REMOTE_GET),
+  getBotMessages: () => ipcRenderer.invoke(IpcChannels.BOT_MESSAGES_GET),
+  clearBotMessages: () => ipcRenderer.invoke(IpcChannels.BOT_MESSAGES_CLEAR),
+  onBotMessagesChanged: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on(IpcChannels.BOT_MESSAGES_CHANGED, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.BOT_MESSAGES_CHANGED, listener)
+  },
+  saveRemoteBots: (input) => ipcRenderer.invoke(IpcChannels.BOT_REMOTE_SAVE, input),
+  testBotNotification: (platform) =>
+    ipcRenderer.invoke(IpcChannels.BOT_NOTIFICATION_TEST, platform),
+  startBotBinding: (bot) => ipcRenderer.invoke(IpcChannels.BOT_BIND_START, bot),
+  getBotBinding: (id) => ipcRenderer.invoke(IpcChannels.BOT_BIND_GET, id),
+  cancelBotBinding: (id) => ipcRenderer.invoke(IpcChannels.BOT_BIND_CANCEL, id),
+  onBotCommand: (handler) => {
+    const listener = async (
+      _event: unknown,
+      id: string,
+      command: import('@shared/bots').BotCommand
+    ) => {
+      const result = await handler(command).catch(() => 'Unable to process command. Check /status.')
+      ipcRenderer.send(IpcChannels.BOT_REPLY, id, result)
+    }
+    ipcRenderer.on(IpcChannels.BOT_COMMAND, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.BOT_COMMAND, listener)
+  },
   setSettings: (settings: AppSettings) => ipcRenderer.invoke(IpcChannels.SETTINGS_SET, settings),
   onSettingsUpdated: (callback: (settings: AppSettings) => void) => {
     const listener = (_event: unknown, settings: AppSettings): void => callback(settings)
@@ -479,6 +508,7 @@ const api: StudioApi = {
   buildGamePlayProject: (input) => ipcRenderer.invoke(IpcChannels.GAMEPLAY_BUILD, input),
   syncGameEngineBundle: (input) => ipcRenderer.invoke(IpcChannels.GAME_ENGINE_SYNC_BUNDLE, input),
   getGitStatus: (workspace) => ipcRenderer.invoke(IpcChannels.GIT_STATUS, workspace),
+  sessionWorktree: (input) => ipcRenderer.invoke(IpcChannels.SESSION_WORKTREE, input),
   getGitFileDiff: (input) => ipcRenderer.invoke(IpcChannels.GIT_FILE_DIFF, input),
   scanProjectOutputs: (input) => ipcRenderer.invoke(IpcChannels.PROJECT_SCAN_OUTPUTS, input),
   deleteHarnessSession: (sessionId) =>

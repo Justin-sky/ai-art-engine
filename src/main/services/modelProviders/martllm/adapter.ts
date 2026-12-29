@@ -11,18 +11,12 @@ import type {
   ModelModality,
   ModelProviderInstance
 } from '@shared/modelProvider'
-import { MARTLLM_DEFAULT_BASE_URL, normalizeVideoInputReference } from '@shared/modelProvider'
+import { normalizeVideoInputReference } from '@shared/modelProvider'
 import { defErr, defErrSimple, fail, isAppError } from '@shared/errors/appError'
 import { rewriteAtMentionsForImagePrompt } from '@shared/modelProviders/imagePromptMentions'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
-import {
-  createProviderHttpClient,
-  formatAuthError,
-  LONG_GENERATE_TIMEOUT_MS,
-  readHttpError,
-  sleep,
-  trimBaseUrl
-} from '../http'
+import { formatAuthError, LONG_GENERATE_TIMEOUT_MS, readHttpError, sleep } from '../http'
+import { assertMartLlmBaseUrl, createMartLlmHttpClient } from './http'
 import { PROVIDER_ERRORS } from '../catalog'
 import { textCatalogRows } from '../textCatalog'
 import { generateOpenAiCompatibleText, parseGeneratedImages } from '../openaiCompat'
@@ -73,12 +67,6 @@ const IMAGE_TAKES_PICTURES = [
 ]
 
 // ── Errors this provider adds to the shared catalog ──
-const E_BASE_URL = defErrSimple(
-  'provider.martllm.base-url',
-  `MartLLM 的 Base URL 只能是 ${MARTLLM_DEFAULT_BASE_URL}，API Key 不会发往其他地址`,
-  `The MartLLM Base URL must be ${MARTLLM_DEFAULT_BASE_URL}; the API key is not sent anywhere else`
-)
-
 const E_SUBMIT_UNCLEAR = defErr<{ detail: string }>(
   'provider.martllm.submit-unclear',
   ({ detail }) =>
@@ -95,18 +83,6 @@ const E_NO_SPEECH = defErrSimple(
 
 /** Unclear submits: request content → Idempotency-Key, reused by the next identical submit */
 const unclearSubmits = new Map<string, string>()
-
-function createMartLlmHttpClient(
-  provider: ModelProviderInstance,
-  timeoutMs?: number
-): AxiosInstance {
-  assertBaseUrl(provider)
-  return createProviderHttpClient(provider, timeoutMs)
-}
-
-function assertBaseUrl(provider: ModelProviderInstance): void {
-  if (trimBaseUrl(provider.baseUrl) !== MARTLLM_DEFAULT_BASE_URL) throw fail(E_BASE_URL)
-}
 
 async function readMartLlmError(err: unknown): Promise<string> {
   return (await readHttpError(err)).slice(0, ERROR_MAX_CHARS)
@@ -321,7 +297,7 @@ export const martLlmAdapter: ModelProviderAdapter = {
     modelId: string,
     input: GenerateTextInput
   ): Promise<GenerateTextResult> {
-    assertBaseUrl(provider)
+    assertMartLlmBaseUrl(provider)
     return generateOpenAiCompatibleText(provider, modelId, input)
   },
 

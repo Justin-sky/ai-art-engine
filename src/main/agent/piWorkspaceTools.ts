@@ -1,5 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, extname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { defErr, defErrSimple, formatBi } from '@shared/errors/appError'
 import type { ShellProgress } from '@shared/ipc'
@@ -23,6 +32,7 @@ import {
   WINDOWS_SHELL_SCRIPT
 } from './piWindowsShell'
 import { IGNORED_SEARCH_DIRS } from './piWorkspaceFiles'
+import { isPathInsideRoot } from './piGovernance'
 
 const MAX_READ_LINES = 2000
 const DEFAULT_READ_LINES = 500
@@ -41,6 +51,11 @@ const invalidShellTimeout = defErrSimple(
   `timeoutSeconds must be an integer from 1 to ${MAX_SHELL_TIMEOUT_SECONDS}`
 )
 const shellCancelled = defErrSimple('pi.shell.cancelled', '[命令已被中止]', '[Command cancelled]')
+const useCheckout = defErrSimple(
+  'pi.worktree.useCheckout',
+  '请在当前会话的工作树中使用项目相对路径，避免修改原项目或其他会话的文件。',
+  'Use project-relative paths inside this chat’s worktree to avoid editing another checkout.'
+)
 
 const BINARY_EXTENSIONS = new Set([
   '.png',
@@ -92,10 +107,37 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
   '.gif': 'image/gif'
 }
 
-function resolveTargetAbs(rawPath: string, workspaceRoot: string): string {
+/** Messages and dropped file references can still contain absolute paths in the original checkout. */
+export function resolveSessionPath(
+  rawPath: string,
+  workspaceRoot: string,
+  sourceRoot?: string
+): string {
   const trimmed = rawPath.trim().replace(/^@/, '')
-  if (!trimmed) return resolvePath(workspaceRoot)
-  return isAbsolute(trimmed) ? resolvePath(trimmed) : resolvePath(workspaceRoot, trimmed)
+  const target = resolvePath(workspaceRoot, trimmed)
+  if (sourceRoot && !isPathInsideRoot(target, workspaceRoot)) {
+    const root = isPathInsideRoot(target, sourceRoot) ? sourceRoot : realpathSync.native(sourceRoot)
+    if (isPathInsideRoot(target, root)) return resolvePath(workspaceRoot, relative(root, target))
+  }
+  return target
+}
+
+// A tracked symlink or a junction must not let ordinary project writes escape the checkout.
+function checkCheckoutTarget(target: string, checkout: string): void {
+  if (!isPathInsideRoot(target, checkout)) return // normal sandbox approval covers external paths
+  const path = relative(checkout, target)
+  if (/(^|[\\/])\.git([\\/]|$)/i.test(path)) throw new Error(formatBi(useCheckout))
+  let current = checkout
+  for (const part of path.split(/[\\/]/)) {
+    current = join(current, part)
+    const entry = lstatSync(current, { throwIfNoEntry: false })
+    if (!entry) break
+    if (
+      (entry.isSymbolicLink() && !isPathInsideRoot(realpathSync.native(current), checkout)) ||
+      (entry.isFile() && entry.nlink > 1)
+    )
+      throw new Error(formatBi(useCheckout))
+  }
 }
 
 function globToRegExp(glob: string): RegExp {
@@ -179,6 +221,8 @@ function killProcessTree(child: ChildProcess): void {
 
 export interface WorkspaceToolsOptions {
   getWorkspaceRoot: () => string
+  /** Set only for a session whose working files live in a linked checkout. */
+  sourceRoot?: string
   onShellCommand?: (callId: string, command: string) => void
   onShellProgress?: (callId: string, progress: ShellProgress) => void
 }
@@ -188,6 +232,18 @@ export interface WorkspaceToolsOptions {
  * 所有子进程调用强制 `windowsHide: true`，绝不弹出闪烁黑框。
  */
 export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgentTool[] {
+  // Normalize references before Pi validates permissions, so the approval and execution agree.
+  function preparePaths(raw: unknown): Record<string, unknown> {
+    const args = prepareLooseToolArguments(raw)
+    if (!opts.sourceRoot) return args
+    const mapped = { ...args }
+    for (const key of ['path', 'file_path', 'cwd']) {
+      const value = args[key]
+      if (typeof value !== 'string' || !isAbsolute(value.trim().replace(/^@/, ''))) continue
+      mapped[key] = resolveSessionPath(value, opts.getWorkspaceRoot(), opts.sourceRoot)
+    }
+    return mapped
+  }
   const readTool: RuntimeAgentTool = {
     name: 'read',
     label: '读取文件或目录 (Read)',
@@ -211,7 +267,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       },
       required: ['path']
     },
-    prepareArguments: (raw) => prepareLooseToolArguments(raw),
+    prepareArguments: preparePaths,
     execute: async (_callId, params: Record<string, unknown>): Promise<RuntimeToolResult> => {
       const workspaceRoot = opts.getWorkspaceRoot()
       const rawPath = String(params.path ?? params.file_path ?? '').trim()
@@ -222,7 +278,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           isError: true
         }
       }
-      const absPath = resolveTargetAbs(rawPath, workspaceRoot)
+      const absPath = resolveSessionPath(rawPath, workspaceRoot, opts.sourceRoot)
       if (!existsSync(absPath)) {
         return {
           content: [{ type: 'text', text: `路径不存在：${absPath}` }],
@@ -337,7 +393,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       },
       required: ['path', 'content']
     },
-    prepareArguments: (raw) => prepareLooseToolArguments(raw),
+    prepareArguments: preparePaths,
     execute: async (_callId, params: Record<string, unknown>): Promise<RuntimeToolResult> => {
       const workspaceRoot = opts.getWorkspaceRoot()
       const rawPath = String(params.path ?? params.file_path ?? '').trim()
@@ -348,7 +404,8 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           isError: true
         }
       }
-      const absPath = resolveTargetAbs(rawPath, workspaceRoot)
+      const absPath = resolveSessionPath(rawPath, workspaceRoot, opts.sourceRoot)
+      if (opts.sourceRoot) checkCheckoutTarget(absPath, workspaceRoot)
       const content = String(params.content ?? '')
       mkdirSync(dirname(absPath), { recursive: true })
       writeFileSync(absPath, content, 'utf8')
@@ -396,7 +453,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       required: ['path', 'oldText', 'newText']
     },
     prepareArguments: (raw) => {
-      const obj = prepareLooseToolArguments(raw)
+      const obj = preparePaths(raw)
       return {
         ...obj,
         path: obj.path ?? obj.file_path,
@@ -419,7 +476,8 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
           isError: true
         }
       }
-      const absPath = resolveTargetAbs(rawPath, workspaceRoot)
+      const absPath = resolveSessionPath(rawPath, workspaceRoot, opts.sourceRoot)
+      if (opts.sourceRoot) checkCheckoutTarget(absPath, workspaceRoot)
       if (!existsSync(absPath)) {
         return {
           content: [{ type: 'text', text: `文件不存在：${absPath}` }],
@@ -512,7 +570,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       }
     },
     prepareArguments: (raw) => {
-      const obj = prepareLooseToolArguments(raw)
+      const obj = preparePaths(raw)
       return {
         ...obj,
         filePattern: obj.filePattern ?? obj.glob ?? obj.pattern_file,
@@ -526,7 +584,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
     ): Promise<RuntimeToolResult> => {
       const workspaceRoot = opts.getWorkspaceRoot()
       const rootAbs = params.path
-        ? resolveTargetAbs(String(params.path), workspaceRoot)
+        ? resolveSessionPath(String(params.path), workspaceRoot, opts.sourceRoot)
         : resolvePath(workspaceRoot)
       if (!existsSync(rootAbs)) {
         return {
@@ -667,7 +725,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
       },
       required: ['command']
     },
-    prepareArguments: (raw) => prepareLooseToolArguments(raw),
+    prepareArguments: preparePaths,
     execute: async (
       callId,
       params: Record<string, unknown>,
@@ -704,10 +762,29 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
         }
       }
       const cwd = params.cwd
-        ? resolveTargetAbs(String(params.cwd), workspaceRoot)
+        ? resolveSessionPath(String(params.cwd), workspaceRoot, opts.sourceRoot)
         : resolvePath(workspaceRoot)
 
       const isWin = process.platform === 'win32'
+      const env = { ...process.env }
+      if (opts.sourceRoot) {
+        checkCheckoutTarget(cwd, workspaceRoot)
+        // Do not rewrite arbitrary shell text (quoting, redirects, embedded scripts). A stale
+        // absolute reference needs a fresh command using the session directory.
+        const normalize = (s: string) => (isWin ? s.replace(/\\+/g, '/').toLowerCase() : s)
+        const normalizedCommand = normalize(command)
+        const sources = [resolvePath(opts.sourceRoot), realpathSync.native(opts.sourceRoot)]
+        if (sources.some((root) => normalizedCommand.includes(normalize(root)))) {
+          return {
+            content: [{ type: 'text', text: formatBi(useCheckout) }],
+            details: null,
+            isError: true
+          }
+        }
+        for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'])
+          delete env[key]
+        env.PWD = existsSync(cwd) ? cwd : workspaceRoot
+      }
       const shellBin = isWin ? resolveWindowsPowerShell() : '/bin/bash'
       return await new Promise<RuntimeToolResult>((resolve) => {
         const stdout = createShellOutputBuffer(MAX_BASH_OUTPUT_CHARS)
@@ -773,7 +850,7 @@ export function createPiWorkspaceTools(opts: WorkspaceToolsOptions): RuntimeAgen
 
         const child = spawn(shellBin, shellArgs, {
           cwd: existsSync(cwd) ? cwd : workspaceRoot,
-          env: { ...process.env },
+          env,
           windowsHide: true,
           detached: !isWin,
           stdio: bashProgress

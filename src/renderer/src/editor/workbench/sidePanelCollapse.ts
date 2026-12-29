@@ -1020,6 +1020,9 @@ export function syncSidePanelCollapseState(
   dock: DockviewApi,
   optsFor: (id: SidePanelId) => SidePanelSizeOptions
 ): void {
+  // 启动时的下一帧同步可能晚于仅聊天模式恢复。Dockview 的 setVisible
+  // 会退出最大化，等退出后由 restoreDockColumns 再同步侧栏。
+  if (dock.hasMaximizedGroup()) return
   dockApiRef = dock
 
   // Tab 合并组：组由两个面板共享，逐面板做 group 级收起会把另一个面板一起压没，

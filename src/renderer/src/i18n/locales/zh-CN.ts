@@ -1,5 +1,6 @@
 /** 中文界面文案 */
 import mxZhCN from './mx.zh-CN'
+import { botsZh } from './bots'
 
 export default {
   stage2dVideo: {
@@ -271,12 +272,14 @@ export default {
     section: {
       general: '通用',
       models: '模型',
+      bots: 'Bot 接入',
       yolo: '本地视觉',
       whisper: 'Whisper 语音',
       ffmpeg: 'ffmpeg 工具',
       objectStorage: '对象存储',
       search: '联网搜索'
     },
+    bots: botsZh,
     search: {
       title: '联网搜索',
       hint: '为 AI 对话提供搜索 / 网页抓取能力；默认走 DeepSeek Anthropic 兼容端点（LLM 中介，非真联网）。',
@@ -414,6 +417,10 @@ export default {
     autoSave: {
       enabled: '启用自动保存',
       interval: '自动保存间隔'
+    },
+    chatSuggestions: {
+      enabled: '显示聊天建议',
+      hint: '模型回复后，在空输入框中显示下一步建议。按 Tab 填入，按 Esc 忽略。'
     },
     canvasVfx: {
       enabled: '启用节点画布战术特效',
@@ -1831,6 +1838,7 @@ export default {
       resizeProjects: '拖动调整项目栏宽度，双击恢复默认宽度',
       resizePreview: '拖动调整右侧栏宽度，双击恢复默认宽度',
       composerPlaceholder: "输入任务，{'@'} 引用资产，/ 查看指令",
+      suggestionHint: '建议输入“{text}”。按 Tab 填入，按 Esc 忽略。',
       previewPane: {
         title: '文件预览',
         preview: '预览',
@@ -1973,8 +1981,6 @@ export default {
       },
       slashEmpty: '没有匹配的指令',
       // 注意：vue-i18n 会把消息开头（token 起始）的 @ 解析为 linked format，须用 {'@'} 转义
-      // 按钮仅保留 @ 符号，完整说明放 title（mentionTitle）
-      mentionButton: "{'@'}",
       mentionTitle: '引用资产',
       mentionSubtitle: '选择要作为模型参考的图片 / GIF / 视频 / 3D 模型 / 音频',
       mentionHint: '点击卡片选择，可多选',

@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
+import { createBotHub } from '../bots/index.mjs'
 import { fields, loadConfig, RequestError, requireInput, tokenHash } from './config.mjs'
 import { Jobs } from './jobs.mjs'
 
@@ -45,15 +46,33 @@ function authenticate(req, jobs) {
   throw new RequestError(401, 'Authentication required')
 }
 
-async function api(req, url, config, jobs) {
+const lastTest = new WeakMap()
+
+async function api(req, url, config, jobs, bots) {
   const account = authenticate(req, jobs)
   const { user } = account
   if (req.method === 'GET' && url.pathname === '/api/catalog') {
     return {
       projects: user.projects,
       agents: config.agents.filter((a) => user.agents.includes(a.id)),
-      allowEdits: !!user.allowEdits
+      allowEdits: !!user.allowEdits,
+      bots: user.bots.map(({ id, name, platform, enabled }) => ({ id, name, platform, enabled }))
     }
+  }
+  if (req.method === 'POST' && url.pathname === '/api/bots/test') {
+    const input = await body(req)
+    fields(input, ['id'])
+    const channel = user.bots.find((item) => item.id === input.id)
+    if (!channel) throw new RequestError(404, 'Bot channel not found')
+    const now = Date.now()
+    if (now - lastTest.get(channel) < 5000) throw new RequestError(429, 'Try again in 5 seconds')
+    lastTest.set(channel, now)
+    try {
+      await bots.test(channel)
+    } catch {
+      throw new RequestError(502, 'Bot test failed')
+    }
+    return { ok: true }
   }
   if (url.pathname === '/api/jobs') {
     if (req.method === 'GET') return jobs.list(account)
@@ -81,9 +100,10 @@ async function api(req, url, config, jobs) {
   throw new RequestError(404, 'Not found')
 }
 
-export async function createAgentServer(filename, { runner, cleanup } = {}) {
+export async function createAgentServer(filename, { runner, cleanup, fetch } = {}) {
   const config = loadConfig(filename)
-  const jobs = new Jobs(config, runner)
+  const bots = createBotHub({ fetch })
+  const jobs = new Jobs(config, runner, bots)
   let ready = false
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
@@ -117,7 +137,7 @@ export async function createAgentServer(filename, { runner, cleanup } = {}) {
           res.end(page[1])
           return
         }
-        const result = await api(req, url, config, jobs)
+        const result = await api(req, url, config, jobs, bots)
         res.end(JSON.stringify(result))
       } catch (error) {
         const known = error instanceof RequestError
@@ -148,6 +168,7 @@ export async function createAgentServer(filename, { runner, cleanup } = {}) {
       const closed = new Promise((resolve) => server.close(resolve))
       server.closeAllConnections()
       await jobs.close()
+      await bots.close()
       await closed
     }
   }

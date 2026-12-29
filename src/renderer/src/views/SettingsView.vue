@@ -3,7 +3,7 @@
     <div class="panel">
       <h1>{{ t('settings.title') }}</h1>
       <p class="hint">
-        {{ t('settings.hint') }}
+        {{ t(mainTab === 'bots' ? 'settings.bots.hint' : 'settings.hint') }}
       </p>
 
       <nav class="top-tabs">
@@ -22,6 +22,14 @@
           @click="mainTab = 'models'"
         >
           {{ t('settings.section.models') }}
+        </button>
+        <button
+          type="button"
+          class="top-tab"
+          :class="{ active: mainTab === 'bots' }"
+          @click="mainTab = 'bots'"
+        >
+          {{ t('settings.section.bots') }}
         </button>
         <button
           type="button"
@@ -98,6 +106,13 @@
             <span>{{ t('common.second') }}</span>
           </div>
         </label>
+        <label class="check">
+          <input v-model="form.editor.chatSuggestionsEnabled" type="checkbox" />
+          {{ t('settings.chatSuggestions.enabled') }}
+        </label>
+        <p class="hint">
+          {{ t('settings.chatSuggestions.hint') }}
+        </p>
         <label class="check">
           <input v-model="form.editor.canvasVfxEnabled" type="checkbox" />
           {{ t('settings.canvasVfx.enabled') }}
@@ -180,6 +195,10 @@
         <ModelsPanel :models="form.models" />
       </section>
 
+      <KeepAlive>
+        <BotChannelsPanel v-if="mainTab === 'bots'" />
+      </KeepAlive>
+
       <section v-show="mainTab === 'yolo'" class="models-section">
         <h2>{{ t('settings.section.yolo') }}</h2>
         <YoloModelsPanel v-model:yolo="form.yolo" />
@@ -204,9 +223,12 @@
       </section>
 
       <div class="actions">
-        <span v-if="message" class="msg" :class="{ error: isError, saving: saving }">{{
-          message
-        }}</span>
+        <span
+          v-if="message && (mainTab !== 'bots' || isError)"
+          class="msg"
+          :class="{ error: isError, saving: saving }"
+          >{{ message }}</span
+        >
         <button type="button" @click="router.back()">
           {{ t('common.back') }}
         </button>
@@ -236,6 +258,7 @@ import {
 } from '../editor/preferences'
 import { invalidateGenerateModelSettingsCache } from '../features/graph/model/generateModelOptions'
 import ModelsPanel from '../components/settings/ModelsPanel.vue'
+import BotChannelsPanel from '../components/settings/BotChannelsPanel.vue'
 import ObjectStoragePanel from '../components/settings/ObjectStoragePanel.vue'
 import YoloModelsPanel from '../components/settings/YoloModelsPanel.vue'
 import WhisperPanel from '../components/settings/WhisperPanel.vue'
@@ -253,7 +276,7 @@ const message = ref('')
 /** Blender 工具集：v-model 直接绑 form.blenderMcp，「应用并重连」按钮统一提交 */
 const isError = ref(false)
 const mainTab = ref<
-  'general' | 'models' | 'yolo' | 'whisper' | 'ffmpeg' | 'objectStorage' | 'search'
+  'general' | 'models' | 'bots' | 'yolo' | 'whisper' | 'ffmpeg' | 'objectStorage' | 'search'
 >('general')
 const appVersion = ref('…')
 const updateStatus = ref('')
@@ -272,6 +295,7 @@ let stopUpdateListen: (() => void) | null = null
 const SETTINGS_TAB_QUERY_VALUES = new Set([
   'general',
   'models',
+  'bots',
   'yolo',
   'whisper',
   'ffmpeg',
@@ -426,6 +450,7 @@ function cloneSettings(source: AppSettings): AppSettings {
     editor: {
       ...DEFAULT_SETTINGS.editor,
       ...toRaw(raw.editor ?? DEFAULT_SETTINGS.editor),
+      chatSuggestionsEnabled: raw.editor?.chatSuggestionsEnabled !== false,
       canvasVfxEnabled: raw.editor?.canvasVfxEnabled !== false,
       weatherSystemEnabled: raw.editor?.weatherSystemEnabled !== false,
       weatherSfxEnabled: raw.editor?.weatherSfxEnabled !== false,

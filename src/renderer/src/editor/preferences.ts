@@ -9,6 +9,7 @@ import {
 
 const autoSaveEnabled = ref(false)
 const autoSaveIntervalSec = ref(30)
+const chatSuggestionsEnabled = ref(true)
 const canvasVfxEnabled = ref(true)
 const weatherSystemEnabled = ref(true)
 const weatherSfxEnabled = ref(true)
@@ -28,6 +29,7 @@ const stageControlPreferences = ref<StageControlPreferences>({ ...STAGE_CONTROL_
 export const editorPreferences = {
   autoSaveEnabled: readonly(autoSaveEnabled),
   autoSaveIntervalSec: readonly(autoSaveIntervalSec),
+  chatSuggestionsEnabled: readonly(chatSuggestionsEnabled),
   canvasVfxEnabled: readonly(canvasVfxEnabled),
   weatherSystemEnabled: readonly(weatherSystemEnabled),
   weatherSfxEnabled: readonly(weatherSfxEnabled),
@@ -97,6 +99,7 @@ export function applyEditorPreferences(settings: AppSettings): void {
     3600,
     Math.max(1, Math.round(settings.editor?.autoSaveIntervalSec || 30))
   )
+  chatSuggestionsEnabled.value = settings.editor?.chatSuggestionsEnabled !== false
   setCanvasVfxEnabled(settings.editor?.canvasVfxEnabled !== false)
   setWeatherSystemEnabled(settings.editor?.weatherSystemEnabled !== false)
   setWeatherSfxEnabled(settings.editor?.weatherSfxEnabled !== false)

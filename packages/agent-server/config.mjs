@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { validateChannels } from '../bots/index.mjs'
 
 export const agentIds = ['codex', 'claude', 'antigravity', 'opencode']
 export const tokenHash = (token) => createHash('sha256').update(token).digest('hex')
@@ -131,7 +132,7 @@ export function loadConfig(path) {
   const allowedLimits = [...Object.keys(defaults), 'maxUsd', 'dailyUsd']
   fields(config.limits ?? {}, allowedLimits)
   for (const user of users) {
-    fields(user, ['id', 'tokenHash', 'projects', 'agents', 'limits', 'allowEdits'])
+    fields(user, ['id', 'tokenHash', 'projects', 'agents', 'limits', 'allowEdits', 'bots'])
     requireInput(
       validName(user.id) &&
         names(user.projects, validProject) &&
@@ -141,6 +142,12 @@ export function loadConfig(path) {
       'Every user needs a unique name, token hash and project list'
     )
     tokens.add(user.tokenHash)
+    if (user.bots === undefined) user.bots = []
+    try {
+      validateChannels(user.bots)
+    } catch {
+      throw new Error('Invalid bot configuration for ' + user.id)
+    }
     if (user.allowEdits !== undefined) requireInput(typeof user.allowEdits === 'boolean')
     user.agents ??= agents.map((a) => a.id)
     requireInput(names(user.agents) && user.agents.every((id) => agents.some((a) => a.id === id)))

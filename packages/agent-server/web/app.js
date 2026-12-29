@@ -33,6 +33,7 @@ let historyKey = '',
   approvalId = '',
   resumeId = ''
 let scrollToJob = false
+const linkedJob = /^#job=([a-f0-9-]{36})$/.exec(location.hash)?.[1]
 async function api(path, data) {
   const response = await fetch('/api/' + path, {
     method: data === undefined ? 'GET' : 'POST',
@@ -70,6 +71,7 @@ function bind(id, fn) {
 }
 function choose(id) {
   generation++
+  if (linkedJob && location.hash) history.replaceState(null, '', location.pathname)
   selected = id
   cursor = 0
   historyKey = approvalId = resumeId = ''
@@ -173,8 +175,13 @@ async function refresh() {
           return button
         })
       )
+      if (!selected && linkedJob) {
+        if (jobs.some((job) => job.id === linkedJob)) choose(linkedJob)
+        else error(new Error(t('此任务已过期或无权查看。', 'This job expired or is unavailable.')))
+        return
+      }
     }
-    if (!selected && jobs.length) choose(jobs[0].id)
+    if (!selected && !linkedJob && jobs.length) choose(jobs[0].id)
     else if (selected) {
       const job = await api('jobs/' + selected + '?after=' + cursor)
       if (version === generation) detail(job)
@@ -198,6 +205,14 @@ bind('login', async () => {
     throw e
   }
   $('project').replaceChildren(...catalog.projects.map((id) => new Option(id, id)))
+  $('bot-empty').hidden = catalog.bots.length > 0
+  $('bot-test').hidden = !catalog.bots.length
+  $('bot').replaceChildren(
+    ...catalog.bots.map(({ name, id, platform, enabled }) => {
+      const state = enabled ? t('已启用', 'On') : t('已停用', 'Off')
+      return new Option([name, platform, state].join(' · '), id)
+    })
+  )
   $('edit').disabled = !catalog.allowEdits
   const agents = catalog.agents.filter((a) => a.available)
   $('members').replaceChildren(
@@ -215,6 +230,16 @@ bind('login', async () => {
   $('login').hidden = true
   $('console').hidden = $('logout').hidden = false
   void refresh()
+})
+$('bot').onchange = () => {
+  $('bot-status').textContent = ''
+}
+bind('bot-test', async () => {
+  const id = $('bot').value
+  $('bot-status').textContent = ''
+  await api('bots/test', { id })
+  if (id === $('bot').value)
+    $('bot-status').textContent = t('测试消息已发送。', 'Test message sent.')
 })
 $('logout').onclick = () => {
   token = ''

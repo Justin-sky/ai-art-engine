@@ -100,6 +100,21 @@
             >
             <button class="primary" data-en="Submit job">提交任务</button>
           </form>
+          <details class="panel">
+            <summary data-en="Bot connections">Bot 接入</summary>
+            <p id="bot-empty" data-en="Ask your administrator to add a channel in server.json.">
+              请联系管理员在 server.json 中为当前账号添加渠道。
+            </p>
+            <form id="bot-test" hidden>
+              <label for="bot" data-en="Notification channel">通知渠道</label>
+              <select id="bot"></select>
+              <p data-en="Tests send a message even when automatic notifications are off.">
+                即使已停用自动通知，测试也会向所选渠道发送一条消息。
+              </p>
+              <button data-en="Send test message">发送测试消息</button>
+              <output id="bot-status" role="status"></output>
+            </form>
+          </details>
           <section class="panel">
             <h2 data-en="My jobs">我的任务</h2>
             <p id="total"></p>

@@ -80,6 +80,7 @@ import { pickSpatialWorldJobs } from '@shared/videoJob'
 import { buildDecisionsRequest } from './decisions'
 import { meshOpSupported } from '@shared/meshOps'
 import { createProviderHttpClient, sleep } from './http'
+import { downloadMartLlmVideo } from './martllm/http'
 import { PROVIDER_ERRORS } from './catalog'
 import { fail, defErrSimple, formatBi, isAppError } from '@shared/errors/appError'
 import {
@@ -937,6 +938,10 @@ class ModelProviderFacade {
     downloadUrl: string,
     destPath: string
   ): Promise<void> {
+    if (provider.providerKind === 'martllm') {
+      const stream = await downloadMartLlmVideo(provider, downloadUrl)
+      return pipeline(stream, createWriteStream(destPath))
+    }
     // 绝对 / 相对 URL 都走供应商客户端：OpenRouter 的 `/videos/{id}/content` 与
     // unsigned_urls（同域 content 链）需要 Bearer；旧实现对绝对地址用裸 axios，
     // 完成后 401，再被 videoJob 误计成「轮询连续失败」。

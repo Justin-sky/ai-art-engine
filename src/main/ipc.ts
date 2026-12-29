@@ -1,6 +1,8 @@
 import { app, clipboard, ipcMain } from 'electron'
 import { gameNative, gameNativeJob, stopNativeJobs } from './services/gameNativeService'
 import { IpcChannels } from '@shared/ipc'
+import { accountAgentIds, type AccountAgentId } from '@shared/agentAccountStatus'
+import { externalIds, type AgentConnection, type ExternalAgentId } from '@shared/agents'
 import type { AppSettings, ProjectConfig, AssetInfo } from '@shared/domain'
 import type {
   AttachAssetFileInput,
@@ -31,6 +33,7 @@ import type {
   ScreenRecordStartInput
 } from '@shared/ipc'
 import type { GitFileDiffInput } from '@shared/git'
+import type { SessionWorktreeInput } from '@shared/sessionWorktree'
 import type { TimelineExportInput, TimelineTransitionPreviewInput } from '@shared/graph'
 import { assetPackageService } from './services/assetPackageService'
 import { openGameplayDocument, releaseGameplayDocument } from './studioGameplayProtocol'
@@ -48,6 +51,7 @@ import type {
 import { listRegisteredObjectStorageKinds, listRegisteredProviderKinds } from './runtime'
 import { isChatProjectDirectory, projectService } from './services/projectService'
 import { readGitFileDiff, readGitStatus } from './services/gitService'
+import { sessionWorktrees } from './services/sessionWorktreeService'
 import { scanProjectOutputFiles } from './services/outputScanService'
 import { exportScriptTimeline } from './services/timelineExportService'
 import { renderTimelineTransitionPreview } from './services/timelineTransitionPreviewService'
@@ -73,6 +77,7 @@ import {
   exportHarnessSession,
   getDshSkillsInfo,
   getHarnessStatus,
+  isHarnessSessionBusy,
   controlAgentWorkflow,
   getSessionSkills,
   handleApprovalResponse,
@@ -175,6 +180,7 @@ import {
 } from './services/screenRecordService'
 import type { ScreenRecordStepInput } from '@shared/screenRecord'
 import { broadcastToAllWindows } from './broadcast'
+import { registerBotService } from './bots/service'
 
 function handle<T>(channel: string, fn: (...args: never[]) => Promise<T> | T): void {
   ipcMain.handle(channel, async (_event, ...args) => {
@@ -191,6 +197,7 @@ function handle<T>(channel: string, fn: (...args: never[]) => Promise<T> | T): v
 }
 
 export function registerIpcHandlers(): void {
+  registerBotService()
   handle(IpcChannels.GAME_NATIVE, gameNative)
   handle(IpcChannels.GAME_NATIVE_JOB, gameNativeJob)
   app.once('will-quit', stopNativeJobs)
@@ -798,6 +805,9 @@ export function registerIpcHandlers(): void {
   handle(IpcChannels.MCP_ACTIVITY_LIST, () => mcpActivityService.list())
 
   handle(IpcChannels.GIT_STATUS, (workspace?: string) => readGitStatus(workspace))
+  handle(IpcChannels.SESSION_WORKTREE, (input: SessionWorktreeInput) =>
+    sessionWorktrees().run(input, isHarnessSessionBusy)
+  )
   handle(IpcChannels.GIT_FILE_DIFF, (input: GitFileDiffInput) => readGitFileDiff(input))
   handle(IpcChannels.PROJECT_SCAN_OUTPUTS, (input: ProjectScanOutputsInput) => ({
     files: scanProjectOutputFiles(input)
@@ -805,26 +815,20 @@ export function registerIpcHandlers(): void {
 
   handle(IpcChannels.HARNESS_STATUS, () => getHarnessStatus())
   handle(IpcChannels.WORKFLOW_CONTROL, controlAgentWorkflow)
-  handle(IpcChannels.AGENT_LOGIN, async (id: import('@shared/agentAccountStatus').AccountAgentId) =>
+  handle(IpcChannels.AGENT_LOGIN, async (id: AccountAgentId) =>
     (await import('./agent/agentLogin')).loginAgent(id)
   )
-  handle(
-    IpcChannels.AGENT_ACCOUNT_STATUS,
-    async (id: import('@shared/agentAccountStatus').AccountAgentId, refresh?: boolean) => {
-      const { accountAgentIds } = await import('@shared/agentAccountStatus')
-      if (!accountAgentIds.includes(id)) throw new Error('Unknown account provider')
-      const { getAgentAccountStatus } = await import('./agent/agentAccountStatus')
-      return getAgentAccountStatus(id, refresh === true)
-    }
-  )
-  handle(IpcChannels.AGENT_MODELS, async (id: import('@shared/agents').ExternalAgentId) => {
-    if (!(await import('@shared/agents')).externalIds.includes(id)) return []
+  handle(IpcChannels.AGENT_ACCOUNT_STATUS, async (id: AccountAgentId, refresh?: boolean) => {
+    if (!accountAgentIds.includes(id)) throw new Error('Unknown account provider')
+    const { getAgentAccountStatus } = await import('./agent/agentAccountStatus')
+    return getAgentAccountStatus(id, refresh === true)
+  })
+  handle(IpcChannels.AGENT_MODELS, async (id: ExternalAgentId) => {
+    if (!externalIds.includes(id)) return []
     return (await import('./agent/agentModelCatalog')).listAgentModels(id)
   })
-  handle(
-    IpcChannels.AGENT_CATALOG,
-    async (input?: import('@shared/agents').AgentConnection | null) =>
-      (await import('./agent/teamConnection')).agentCatalog(input)
+  handle(IpcChannels.AGENT_CATALOG, async (input?: AgentConnection | null) =>
+    (await import('./agent/teamConnection')).agentCatalog(input)
   )
   handle(IpcChannels.HARNESS_RUN, (input: import('@shared/ipc').HarnessRunInput) =>
     runHarnessTask(input)
@@ -855,7 +859,10 @@ export function registerIpcHandlers(): void {
   )
   handle(IpcChannels.HARNESS_ABORT, (sessionId?: string) => abortHarnessTask(sessionId))
   handle(IpcChannels.HARNESS_PREWARM, () => prewarmHarness())
-  handle(IpcChannels.HARNESS_DELETE_SESSION, (sessionId: string) => deleteHarnessSession(sessionId))
+  handle(IpcChannels.HARNESS_DELETE_SESSION, async (sessionId: string) => {
+    await deleteHarnessSession(sessionId)
+    await sessionWorktrees().cleanup(sessionId)
+  })
   handle(
     IpcChannels.HARNESS_EXPORT_SESSION,
     (input: import('@shared/ipc').ExportHarnessSessionInput) => exportHarnessSession(input)

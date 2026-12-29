@@ -22,6 +22,8 @@ import {
   resolve as resolvePath
 } from 'node:path'
 import { Agent, type AgentEvent, type AgentMessage } from '@earendil-works/pi-agent-core'
+import { notifyBotApproval, notifyBotEvent } from '../bots/events'
+import { projectRepository } from '../repositories/projectRepository'
 import type { AssistantMessage, ImageContent } from '@earendil-works/pi-ai'
 import { calculateContextTokens, estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { contentText } from '@earendil-works/pi-ai/utils/text'
@@ -125,6 +127,7 @@ import {
   syncActiveCanvasFromWorkspaceContext
 } from '../services/mcpServerService'
 import { projectService } from '../services/projectService'
+import { beginSessionWorkspace } from '../services/sessionWorktreeService'
 import { settingsService } from '../services/settingsService'
 import { extractWebArticleWithHeadlessBrowser } from '../services/webArticleExtractService'
 import { executeStudioWebSearch } from '../services/webSearchService'
@@ -156,7 +159,8 @@ import {
   listStudioDomainSubagents
 } from './piPersona'
 import { compactImageBufferForAgentVision, VISION_HARD_MAX_RAW_BYTES } from './piPayloadGuard'
-import { createPiPublicTextStream, publicPiText } from './piPublicText'
+import { publicPiText } from './piPublicText'
+import { createChatTextStream, nextPromptInstruction, splitNextPrompt } from './piNextPrompt'
 import { createPiFinishTurnController, runPiAgentWithSelfHealing } from './piSelfHealing'
 import { RsiLearning } from './rsiLearning'
 import { clearRsiRun, runRsiLoop } from './rsiLoop'
@@ -196,7 +200,11 @@ import {
   listWorkspaceEntries,
   resolveWorkspaceTreeEntry
 } from './piWorkspaceFiles'
-import { createPiWorkspaceTools, type WorkspaceToolsOptions } from './piWorkspaceTools'
+import {
+  createPiWorkspaceTools,
+  resolveSessionPath,
+  type WorkspaceToolsOptions
+} from './piWorkspaceTools'
 
 export { listStudioDomainSubagents }
 
@@ -226,6 +234,9 @@ interface SessionRunnerState {
   runId: string
   mode: ChatMode
   sandboxMode: HarnessSandboxMode
+  /** The selected project identifies the chat. Tools run in its session checkout. */
+  sourceWorkspace: string
+  isolated: boolean
   workspace: string
   agent: Agent | null
   governance: PiTurnGovernance | null
@@ -235,7 +246,6 @@ interface SessionRunnerState {
   goal: HarnessGoalView | null
   subagents: Map<string, ActiveSubagentRuntime>
   queue: QueuedRunItem[]
-  activeWaiter?: QueuedRunItem['waiter']
   turnSeq: number
   abortRequested: boolean
   /** 仅在当前执行属于持续目标时设定，普通消息不应意外推进历史目标。 */
@@ -294,7 +304,7 @@ function sameSwarmWorkspace(history: SwarmHistory, workspace: string): boolean {
 function rememberSwarm(runner: SessionRunnerState): void {
   if (runner.abortRequested || !runner.subagents.size) return
   try {
-    const workspace = realpathSync.native(runner.workspace)
+    const workspace = realpathSync.native(runner.sourceWorkspace)
     for (const [subId, { agent, view }] of runner.subagents) {
       if (!agent || view.status !== 'completed') continue
       const messages = compactPiContextMessages(stripRuntimeSystemMessages(agent.state.messages), {
@@ -375,6 +385,7 @@ function emitHarnessEvent(
     ...(runId ? { runId } : {})
   }
   broadcastToAllWindows(IpcChannels.HARNESS_EVENT, payload)
+  notifyBotEvent(payload)
 }
 
 function shellUpdates(
@@ -429,6 +440,7 @@ const askUserBroker = new PiAskUserBroker({
   emitQuestion: (question: AskUserQuestion) => {
     saveWaitingGoal(question.sessionId)
     broadcastToAllWindows(IpcChannels.MCP_ASK_USER, question)
+    notifyBotApproval(question.sessionId || question.requestId)
   }
 })
 
@@ -436,6 +448,7 @@ const approvalBroker = new PiApprovalBroker({
   emitApproval: (view: ApprovalRequestView) => {
     saveWaitingGoal(view.sessionId)
     broadcastToAllWindows(IpcChannels.MCP_APPROVAL_REQUEST, view)
+    notifyBotApproval(view.sessionId || view.requestId)
   }
 })
 
@@ -477,7 +490,10 @@ export function manageRsiLibrary(input: RsiLibraryInput): RsiLibrary {
   return new RsiLearning(dshHome(), root).library(input.action)
 }
 
-async function readProjectMemoryForWorkspace(workspace: string): Promise<string | null> {
+async function readProjectMemoryForWorkspace(
+  workspace: string,
+  allowFallback = true
+): Promise<string | null> {
   const memFile = join(workspace, PROJECT_MEMORY_RELATIVE_PATH)
   if (existsSync(memFile)) {
     try {
@@ -487,7 +503,7 @@ async function readProjectMemoryForWorkspace(workspace: string): Promise<string 
       return null
     }
   }
-  if (projectService.isOpen()) {
+  if (allowFallback && projectService.isOpen()) {
     try {
       const raw = await projectService.readProjectFile(PROJECT_MEMORY_RELATIVE_PATH)
       return raw ? raw.slice(0, PROJECT_MEMORY_INJECT_LIMIT) : null
@@ -560,6 +576,7 @@ function getOrCreateRunner(sessionId: string): SessionRunnerState {
   const key = sessionId || '__default__'
   let runner = sessionRunners.get(key)
   if (!runner) {
+    const workspace = resolveWorkspace()
     runner = {
       sessionId: key,
       slotId: `pi-slot-${++slotCounter}`,
@@ -567,7 +584,9 @@ function getOrCreateRunner(sessionId: string): SessionRunnerState {
       runId: '',
       mode: 'craft',
       sandboxMode: defaultSandboxMode,
-      workspace: resolveWorkspace(),
+      sourceWorkspace: workspace,
+      isolated: false,
+      workspace,
       agent: null,
       governance: null,
       lazyManager: null,
@@ -590,6 +609,16 @@ function countRunningSessions(): number {
     if (runner.running) count += 1
   }
   return count
+}
+
+export function isHarnessSessionBusy(sessionId: string): boolean {
+  const key = sessionId.trim()
+  const runner = sessionRunners.get(key)
+  return Boolean(
+    runner?.running ||
+    runner?.queue.length ||
+    overflowQueue.some((entry) => entry.input.sessionId?.trim() === key)
+  )
 }
 
 /** UI 控制和执行器都以主进程的最新目标为准。重启后第一次访问时从原子快照加载。 */
@@ -631,7 +660,7 @@ function saveGoalState(runner: SessionRunnerState, goal: HarnessGoalView | null)
   if (!prev && !goal?.persistent) return
   savePiSession(dshHome(), {
     sessionId: runner.sessionId,
-    cwd: goal?.resumeOptions?.workspace ?? prev?.cwd ?? runner.workspace,
+    cwd: goal?.resumeOptions?.workspace ?? prev?.cwd ?? runner.sourceWorkspace,
     goal: goalForDisk(goal),
     messages: prev?.messages ?? []
   })
@@ -1155,9 +1184,11 @@ function buildNativeCoordinationTools(opts: {
         const rec = item as Record<string, unknown>
         const rawPath = String(rec.path ?? '').trim()
         if (!rawPath) continue
-        const abs = isAbsolute(rawPath)
-          ? resolvePath(rawPath)
-          : resolvePath(runner.workspace, rawPath)
+        const abs = resolveSessionPath(
+          rawPath,
+          runner.workspace,
+          runner.isolated ? runner.sourceWorkspace : undefined
+        )
         files.push({
           path: abs,
           title: typeof rec.title === 'string' && rec.title ? rec.title : basename(abs),
@@ -1348,6 +1379,7 @@ function buildNativeCoordinationTools(opts: {
           summary: prompt.slice(0, 80)
         }
 
+        const sourceWorkspace = runner.sourceWorkspace
         const fire = (): void => {
           if (!recurring) {
             activeSchedules.delete(id)
@@ -1366,7 +1398,7 @@ function buildNativeCoordinationTools(opts: {
               task: `[Scheduled Task Triggered]\n${prompt}`,
               sessionId: publicSessionId,
               mode: 'craft',
-              workspace: runner.workspace
+              workspace: sourceWorkspace
             },
             'schedule'
           )
@@ -1515,6 +1547,7 @@ function buildNativeCoordinationTools(opts: {
 
         const subWorkspaceTools = createPiWorkspaceTools({
           getWorkspaceRoot: () => runner.workspace,
+          sourceRoot: runner.isolated ? runner.sourceWorkspace : undefined,
           ...shellUpdates((event) =>
             emitHarnessEvent(publicSessionId, runner.runId, {
               ...event,
@@ -1538,6 +1571,7 @@ function buildNativeCoordinationTools(opts: {
             subagent: true,
             sandboxMode: runner.sandboxMode,
             workspaceRoot: runner.workspace,
+            isolated: runner.isolated,
             projectMemory,
             toolsetDirectory: subLazy.getDirectorySummaries()
           }),
@@ -2125,18 +2159,32 @@ async function executeWorkflow(runner: SessionRunnerState, input: HarnessRunInpu
   )
   runner.workflow = controller
   let end: HarnessEventCore[]
+  let lease: Awaited<ReturnType<typeof beginSessionWorkspace>> | undefined
   try {
+    // Workflow approval, retries and change tracking belong to one checkout across all steps.
+    runner.sourceWorkspace =
+      input.workspace || projectService.getOpenProjectState()?.rootPath || defaultChatWorkspace()
     end = await controller.run(
       input,
       async (step) => {
-        if (step.workspace && !existsSync(step.workspace))
+        // Publish the running step synchronously so pause/edit remain available during preparation.
+        if (!lease && runner.sourceWorkspace !== defaultChatWorkspace()) {
+          lease = await beginSessionWorkspace({
+            workspace: runner.sourceWorkspace,
+            sessionId,
+            writable: true
+          })
+        }
+        runner.workspace = lease?.workspace ?? runner.sourceWorkspace
+        runner.isolated = !!lease?.isolated
+        if (step.workspace && !existsSync(runner.workspace))
           throw new Error(formatBi(directoryUnavailable))
-        if (step.agents && !rsiWorkspace(step.workspace)) throw new Error(formatBi(badTeam))
+        if (step.agents && !rsiWorkspace(runner.workspace)) throw new Error(formatBi(badTeam))
         const node = controller.workflow.nodes.find((n) => n.id === step.workflowNode?.nodeId)
         const changes =
           step.workspace && node
             ? await import('../services/workflowArtifacts')
-                .then((m) => m.captureWorkflowChanges(step.workspace!))
+                .then((m) => m.captureWorkflowChanges(runner.workspace))
                 .catch(() => undefined)
             : undefined
         if (runner.abortRequested || quitting) return
@@ -2160,6 +2208,7 @@ async function executeWorkflow(runner: SessionRunnerState, input: HarnessRunInpu
   } catch (error) {
     end = [{ type: 'error', message: sanitizeToolCardText(String(error)).slice(0, 500) }]
   } finally {
+    lease?.release()
     delete runner.workflow
     runner.running = false
   }
@@ -2168,19 +2217,13 @@ async function executeWorkflow(runner: SessionRunnerState, input: HarnessRunInpu
 }
 
 async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunItem): Promise<void> {
-  const { waiter } = item
-  let input = item.input
-  let rawTask = String(input.task ?? '').trim()
+  const { waiter, input } = item
   const publicSessionId = input.sessionId?.trim() || undefined
   const runId = String(++runCounter)
-  const swarmFollowUp = input.swarmFollowUp ? swarmHistory.get(input.swarmFollowUp) : undefined
-  clearSwarmHistory(runner.sessionId)
-
   const savedGoal = readSessionGoal(runner)
   runner.running = true
   runner.runId = runId
   runner.abortRequested = false
-  runner.activeWaiter = waiter
   runner.turnSeq = 0
   if (runner.subagents.size) {
     runner.subagents.clear()
@@ -2190,6 +2233,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   if (!input.agents || input.agents.remote || input.rsi) delete runner.lastTeamTurn
   if (
     !input.agents &&
+    input.botScope === undefined &&
     input.rsi === undefined &&
     (!waiter || typeof input.workspace === 'string')
   ) {
@@ -2197,34 +2241,45 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     const candidate = input.workspace?.trim()
     activeWorkspaceOverride = candidate && existsSync(candidate) ? candidate : ''
   }
-  const workspace =
-    !input.agents && input.rsi === undefined
-      ? resolveWorkspace(input.workspace)
-      : (input.workspace ?? '')
-  runner.workspace = workspace
-
-  const settleWaiter = (res: HarnessJobWaitResult): void => {
-    const w = runner.activeWaiter
-    runner.activeWaiter = undefined
-    if (w) {
-      if (w.timeoutTimer) clearTimeout(w.timeoutTimer)
-      w.resolve(res)
+  let lease: Awaited<ReturnType<typeof beginSessionWorkspace>> | undefined
+  try {
+    if (!runner.workflow) {
+      const selected = input.workspace?.trim()
+      // An explicit project that vanished while queued must never redirect to another chat.
+      const source = selected || (input.agents || input.rsi ? '' : resolveWorkspace())
+      runner.sourceWorkspace = source
+      if (
+        publicSessionId &&
+        source &&
+        source !== defaultChatWorkspace() &&
+        (!waiter || selected) &&
+        !input.rsi &&
+        !input.agents?.remote &&
+        !isClaudeDrawing(input.agents, input.task)
+      ) {
+        lease = await beginSessionWorkspace({
+          workspace: source,
+          sessionId: publicSessionId,
+          // Plan can become writable during the same turn after the user approves.
+          writable: input.mode !== 'ask'
+        })
+      }
+      runner.workspace = lease?.workspace ?? source
+      runner.isolated = !!lease?.isolated
     }
-  }
-
-  const emitRunEnd = (answer?: string): void => {
-    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
-    // done 会触发下一条排队任务，必须在它之前交付本次运行的最终正文。中止时不定稿。
-    if (answer !== undefined)
-      emitHarnessEvent(publicSessionId, runId, { type: 'final', text: answer })
-    emitHarnessEvent(publicSessionId, runId, {
-      type: 'done',
-      runId,
-      ...(answer === undefined ? { aborted: true } : {})
-    })
-  }
-
-  const cleanupAndPump = (): void => {
+    if (runner.abortRequested || quitting) {
+      emitHarnessEvent(publicSessionId, runId, { type: 'done', runId, aborted: true })
+      waiter?.resolve({ ok: false, error: 'Aborted' })
+      return
+    }
+    await executePreparedTurn(runner, item, savedGoal)
+  } catch (error) {
+    const message = sanitizeToolCardText(error instanceof Error ? error.message : String(error))
+    emitHarnessEvent(publicSessionId, runId, { type: 'error', message })
+    waiter?.resolve({ ok: false, error: message })
+  } finally {
+    lease?.release()
+    if (waiter?.timeoutTimer) clearTimeout(waiter.timeoutTimer)
     if (
       !waiter &&
       input.swarm === true &&
@@ -2251,11 +2306,38 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     }
     if (!runner.workflow) pumpQueues()
   }
+}
+
+async function executePreparedTurn(
+  runner: SessionRunnerState,
+  item: QueuedRunItem,
+  savedGoal: HarnessGoalView | null
+): Promise<void> {
+  const { waiter } = item
+  let input = item.input
+  let rawTask = String(input.task ?? '').trim()
+  const publicSessionId = input.sessionId?.trim() || undefined
+  const { runId, workspace, sourceWorkspace } = runner
+  const swarmFollowUp = input.swarmFollowUp ? swarmHistory.get(input.swarmFollowUp) : undefined
+  clearSwarmHistory(runner.sessionId)
+
+  const settleWaiter = (res: HarnessJobWaitResult): void => waiter?.resolve(res)
+  const emitRunEnd = (answer?: string, nextPrompt?: string): void => {
+    emitHarnessEvent(publicSessionId, runId, { type: 'tool', name: 'pi-agent', state: 'done' })
+    // done 会触发下一条排队任务，必须在它之前交付本次运行的最终正文。中止时不定稿。
+    if (answer !== undefined)
+      emitHarnessEvent(publicSessionId, runId, { type: 'final', text: answer })
+    emitHarnessEvent(publicSessionId, runId, {
+      type: 'done',
+      runId,
+      ...(answer?.trim() && nextPrompt ? { nextPrompt } : {}),
+      ...(answer === undefined ? { aborted: true } : {})
+    })
+  }
 
   const rejectStart = (message: string): void => {
     emitHarnessEvent(publicSessionId, runId, { type: 'error', message })
     settleWaiter({ ok: false, error: message })
-    cleanupAndPump()
   }
   if (workspace === defaultChatWorkspace()) {
     try {
@@ -2275,7 +2357,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     input.swarmFollowUp !== undefined &&
     (!swarmFollowUp ||
       swarmFollowUp.sessionId !== publicSessionId ||
-      !sameSwarmWorkspace(swarmFollowUp, workspace))
+      !sameSwarmWorkspace(swarmFollowUp, sourceWorkspace))
   ) {
     rejectStart(formatBi(staleSubagent))
     return
@@ -2310,7 +2392,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           input.persistentGoalId ?? (slashResume || replyToBlocker ? savedGoal?.id : undefined),
         persistentResume: input.persistentResume ?? 'manual'
       },
-      workspace
+      sourceWorkspace
     )
     if (!result.ok) {
       if (savedGoal?.persistent) publishGoal(runner, savedGoal)
@@ -2344,9 +2426,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     try {
       const text =
         input.gameDevelopment && !input.rsi
-          ? await executeGameTask(runner, input)
+          ? await executeGameTask(runner, { ...input, workspace })
           : input.agents && (input.agents.remote || !input.rsi)
-            ? await executeDelegatedTask(runner, input)
+            ? await executeDelegatedTask(runner, { ...input, workspace })
             : await executeRsiTask(runner, input, resuming)
       emitRunEnd(text)
     } catch (error) {
@@ -2374,8 +2456,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         }
         emitHarnessEvent(publicSessionId, runId, { type: 'error', message })
       }
-    } finally {
-      cleanupAndPump()
     }
     return
   }
@@ -2391,33 +2471,29 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       state: 'start',
       detail: '正在导出当前会话日志 (.zip)…'
     })
-    try {
-      const res = await exportHarnessSession({ sessionId: publicSessionId || runner.sessionId })
+    const res = await exportHarnessSession({ sessionId: publicSessionId || runner.sessionId })
+    emitHarnessEvent(publicSessionId, runId, {
+      type: 'tool',
+      id: exportCallId,
+      name: 'session_export',
+      state: 'done',
+      detail: res.ok ? `已导出到 ${res.archivePath}` : (res.error ?? '当前会话尚无记录')
+    })
+    const finalText =
+      res.ok && res.archivePath
+        ? `已导出当前会话日志：\`${res.archivePath}\``
+        : `导出失败：${res.error ?? '当前会话尚无持久化记录'}`
+    if (res.ok && res.archivePath) {
       emitHarnessEvent(publicSessionId, runId, {
-        type: 'tool',
-        id: exportCallId,
-        name: 'session_export',
-        state: 'done',
-        detail: res.ok ? `已导出到 ${res.archivePath}` : (res.error ?? '当前会话尚无记录')
+        type: 'present',
+        callId: exportCallId,
+        turn: 0,
+        files: [{ path: res.archivePath, title: basename(res.archivePath) }]
       })
-      const finalText =
-        res.ok && res.archivePath
-          ? `已导出当前会话日志：\`${res.archivePath}\``
-          : `导出失败：${res.error ?? '当前会话尚无持久化记录'}`
-      if (res.ok && res.archivePath) {
-        emitHarnessEvent(publicSessionId, runId, {
-          type: 'present',
-          callId: exportCallId,
-          turn: 0,
-          files: [{ path: res.archivePath, title: basename(res.archivePath) }]
-        })
-      }
-      emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text: finalText })
-      emitRunEnd(finalText)
-      settleWaiter({ ok: res.ok, finalText, ...(res.ok ? {} : { error: finalText }) })
-    } finally {
-      cleanupAndPump()
     }
+    emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text: finalText })
+    emitRunEnd(finalText)
+    settleWaiter({ ok: res.ok, finalText, ...(res.ok ? {} : { error: finalText }) })
     return
   }
 
@@ -2445,7 +2521,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text: ack })
     emitRunEnd(ack)
     settleWaiter({ ok: true, finalText: ack })
-    cleanupAndPump()
     return
   }
 
@@ -2466,7 +2541,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     if (persisted && publicSessionId && persisted.messages.length > 0) {
       savePiSession(dshHome(), {
         sessionId: publicSessionId,
-        cwd: workspace,
+        cwd: sourceWorkspace,
         loadedToolsets: persisted.loadedToolsets,
         todos: persisted.todos,
         goal: persisted.goal,
@@ -2478,7 +2553,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text: ack })
     emitRunEnd(ack)
     settleWaiter({ ok: true, finalText: ack })
-    cleanupAndPump()
     return
   }
 
@@ -2494,7 +2568,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
       emitRunEnd(text)
       settleWaiter({ ok: true, finalText: text })
-      cleanupAndPump()
       return
     }
     if (/^(pause|resume|end|complete|clear)$/i.test(arg)) {
@@ -2511,7 +2584,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       emitHarnessEvent(publicSessionId, runId, { type: 'assistant', text })
       emitRunEnd(text)
       settleWaiter({ ok: true, finalText: text })
-      cleanupAndPump()
       return
     }
     if (hasPendingRsi(runner.goal)) {
@@ -2582,7 +2654,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     const errMsg = '未配置可用文本模型或密钥，请先在「设置 → 模型接入」中启用并填写 API Key。'
     emitHarnessEvent(publicSessionId, runId, { type: 'error', message: errMsg })
     settleWaiter({ ok: false, error: errMsg })
-    cleanupAndPump()
     return
   }
 
@@ -2603,7 +2674,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           providerId: resolvedModel.provider.id,
           model: preferredModelId || resolvedModel.model.id
         },
-        workspace,
+        sourceWorkspace,
         rawTask
       )
     runner.persistentRunId = runId
@@ -2646,7 +2717,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   if (runner.abortRequested) {
     emitRunEnd()
     settleWaiter({ ok: false, error: '已中止' })
-    cleanupAndPump()
     return
   }
 
@@ -2670,12 +2740,11 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     return
   }
   const followUp = continuing
-    ? planPiContinuation(publicSessionId ?? '', workspace, persisted, input.continuation)
+    ? planPiContinuation(publicSessionId ?? '', sourceWorkspace, persisted, input.continuation)
     : null
   if (continuing && !followUp) {
     const question = formatBi(missingContinuation)
     emitRunEnd(question)
-    cleanupAndPump()
     return
   }
   // 续发只使用原任务上下文，不能把新选中的画布或预览项目当作当前任务。
@@ -2693,7 +2762,10 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     if (!runner.goal && persisted.goal) runner.goal = persisted.goal
   }
 
-  const projectMemory = await readProjectMemoryForWorkspace(workspace)
+  const projectMemory = await readProjectMemoryForWorkspace(
+    workspace,
+    !runner.isolated && input.botScope === undefined
+  )
 
   let agentRef: Agent | null = null
   const resumeHasIncompleteTodos =
@@ -2766,6 +2838,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
 
   const workspaceTools = createPiWorkspaceTools({
     getWorkspaceRoot: () => runner.workspace,
+    sourceRoot: runner.isolated ? runner.sourceWorkspace : undefined,
     ...shellUpdates((event) => emitHarnessEvent(publicSessionId, runId, event))
   })
   const webSearchTools = createPiWebSearchTools({
@@ -2802,7 +2875,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   if (runner.abortRequested) {
     emitRunEnd()
     settleWaiter({ ok: false, error: '已中止' })
-    cleanupAndPump()
     return
   }
 
@@ -2813,9 +2885,19 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     allowWorkflowDraft: governance.canCreateWorkflow(),
     sandboxMode,
     workspaceRoot: workspace,
+    isolated: runner.isolated,
     projectMemory,
     toolsetDirectory: lazyManager.getDirectorySummaries()
   })
+  const suggest =
+    input.suggestNextPrompt === true &&
+    interactive &&
+    !item.trigger &&
+    !usePersistentMode &&
+    !input.workflowNode &&
+    !runner.activeSkill &&
+    input.botScope === undefined
+  if (suggest) systemPrompt += '\n' + nextPromptInstruction
   if (swarm && input.workflowNode) {
     systemPrompt +=
       '\nSwarm is enabled only for this workflow step. Choose useful independent assignments according to your own parallel tool capacity. Do not delegate recursively.'
@@ -2883,7 +2965,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     if (!persistenceSessionId || sessionRunners.get(runner.sessionId) !== runner) return
     savePiSession(dshHome(), {
       sessionId: persistenceSessionId,
-      cwd: workspace,
+      cwd: sourceWorkspace,
       loadedToolsets: lazyManager.getLoadedToolsetIds(),
       todos: runner.todos,
       goal: runner.goal,
@@ -2893,8 +2975,9 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
 
   let accumulatedText = '' // 保留流式事件和 runHarnessJobWait 的原有全文语义
   let finalAnswer = ''
+  let nextPrompt: string | undefined
   let continuation = ''
-  let publicDelta = createPiPublicTextStream()
+  let publicDelta = createChatTextStream(suggest)
   let hasDraft = false
   let hasTurnNote = false
   let completedGoalSummary = ''
@@ -2936,7 +3019,8 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
           finalAnswer = ''
         }
         hasTurnNote = false
-        publicDelta = createPiPublicTextStream()
+        nextPrompt = undefined
+        publicDelta = createChatTextStream(suggest)
         if (continuation) publicDelta(continuation)
         break
       }
@@ -2944,6 +3028,14 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
         preview.clear()
         const message = ev.message
         if (message.role === 'assistant') {
+          const raw = continuation + contentText(message.content)
+          // Pi keeps this message for checkpoints and subsequent turns. Never replay an
+          // unaccepted suggestion as part of the assistant's answer.
+          if (suggest) {
+            for (const block of message.content) {
+              if (block.type === 'text') block.text = splitNextPrompt(block.text).text
+            }
+          }
           if (
             runner.abortRequested ||
             message.stopReason === 'error' ||
@@ -2954,8 +3046,10 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
             break
           }
           const usedTools = message.content.some((b) => b.type === 'toolCall')
-          const raw = continuation + contentText(message.content)
-          const text = publicPiText(raw)
+          const visible = publicPiText(raw)
+          const reply = suggest ? splitNextPrompt(visible) : { text: visible }
+          const { text } = reply
+          if (!usedTools && message.stopReason === 'stop') nextPrompt = reply.nextPrompt
           continuation = !usedTools && message.stopReason === 'length' ? raw : ''
           if (!continuation) appendDelta(publicDelta('', true))
           finalAnswer = usedTools ? '' : text
@@ -3192,7 +3286,8 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     } else {
       flushUnclosedTools('done')
       emitRunEnd(
-        runner.abortRequested || lastAssistant?.stopReason === 'aborted' ? undefined : finalAnswer
+        runner.abortRequested || lastAssistant?.stopReason === 'aborted' ? undefined : finalAnswer,
+        nextPrompt
       )
       settleWaiter({ ok: true, finalText: accumulatedText })
     }
@@ -3223,8 +3318,6 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
       emitRunEnd()
     }
     settleWaiter({ ok: false, error: rawMsg, finalText: accumulatedText })
-  } finally {
-    cleanupAndPump()
   }
 }
 
@@ -3295,6 +3388,29 @@ export async function prewarmHarness(): Promise<{ ok: boolean; message?: string 
   return { ok: true }
 }
 
+/** A remote selection is a local conversation ID. Never inherit the active tab's
+ * project or switch to a fallback directory when a project is missing. */
+function botWorkspace(scope: string, sessionId: string, selected?: string): string | undefined {
+  if (scope === '') return defaultChatWorkspace()
+  const saved = loadPiSession(dshHome(), sessionId)?.cwd
+  const candidates = [selected, saved]
+  if (scope.startsWith('id:')) {
+    candidates.push(...settingsService.getRecent().map((path) => dirname(path)))
+  }
+  for (const root of new Set(candidates)) {
+    if (!root || !isPreviewRoot(root)) continue
+    try {
+      if (!lstatSync(root).isDirectory()) continue
+      if (scope === 'path:' + root.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase())
+        return root
+      if (scope.startsWith('id:') && scope === 'id:' + projectRepository.read(root).id) return root
+    } catch {
+      // A removed/moved project must not fall back to the currently open project.
+    }
+  }
+  return undefined
+}
+
 export async function runHarnessTask(
   input: HarnessRunInput,
   trigger?: QueuedRunItem['trigger']
@@ -3303,6 +3419,31 @@ export async function runHarnessTask(
   if (!task && !input?.persistentResume) return { started: false, message: '任务内容为空' }
 
   const key = input.sessionId?.trim() || '__default__'
+  if (input.botScope !== undefined) {
+    if (
+      typeof input.botScope !== 'string' ||
+      key === '__default__' ||
+      task.startsWith('/') ||
+      countRunningSessions() >= MAX_PARALLEL_SESSIONS ||
+      sessionRunners.get(key)?.running ||
+      overflowQueue.some((job) => job.input.sessionId === key)
+    )
+      return { started: false }
+    const workspace = botWorkspace(input.botScope, key, input.workspace)
+    if (!workspace) return { started: false, message: formatBi(directoryUnavailable) }
+    input = {
+      sessionId: key,
+      task,
+      workspace,
+      botScope: input.botScope,
+      sandboxMode: 'workspace-write',
+      mode: input.mode,
+      providerId: input.providerId,
+      model: input.model,
+      thinkingLevel: input.thinkingLevel,
+      continuation: input.continuation
+    }
+  }
   if (input.workflowNode !== undefined || (trigger && input.agentWorkflow !== undefined))
     return { started: false, message: formatBi(invalidWorkflow) }
   if (input.agentWorkflow !== undefined) {
@@ -3776,7 +3917,7 @@ export async function controlHarnessGoal(
       sessionId: sid,
       task: '',
       mode: 'craft',
-      workspace: isRsiGoal(previous) ? previous.resumeOptions?.workspace : runner.workspace,
+      workspace: previous.resumeOptions?.workspace ?? runner.sourceWorkspace,
       sandboxMode: runner.sandboxMode,
       persistentMode: true,
       persistentResume: 'manual',
@@ -4231,7 +4372,13 @@ export async function notifyHarnessCanvasEvent(
           (activeRunner.sessionId === '__default__' ? undefined : activeRunner.sessionId)
       })
     } else {
-      await runHarnessTask({ task: prompt, sessionId: input.sessionId, mode: 'craft' }, 'canvas')
+      const workspace = input.sessionId
+        ? (activeRunner?.sourceWorkspace ?? loadPiSession(dshHome(), input.sessionId)?.cwd)
+        : undefined
+      await runHarnessTask(
+        { task: prompt, sessionId: input.sessionId, mode: 'craft', workspace },
+        'canvas'
+      )
     }
   }
   return { ok: true, event: view }

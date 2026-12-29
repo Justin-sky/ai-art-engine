@@ -1,4 +1,4 @@
-# AI Art Engine (AIArtEngine) — Complete Technical & Product Reference (v9.3.0)
+# AI Art Engine (AIArtEngine) — Complete Technical & Product Reference (v10.0.0)
 
 > Canonical Origin: https://justin-sky.github.io/ai-art-engine/
 > Live Online Machinations v2 Playground: https://justin-sky.github.io/ai-art-engine/playground/
@@ -9,6 +9,8 @@
 > Architecture: Electron + Vue 3 + TypeScript + Typed Multimodal DAG Graph + In-Process Pi Agent Runtime (`src/main/agent/`, On-Demand Lazy MCP Toolset Engine) + Local ONNX Vision + Streamable HTTP MCP Server (`127.0.0.1:43110`)
 
 ---
+
+In Craft chat, use `/workflow` to assign steps to Pi and local agents such as Codex or Claude Code. Star a workflow to reuse its steps and review settings across projects on this device. Local Git sessions use separate worktrees for writable tasks. Bot integrations support notifications and remote sessions via Feishu, WeCom, QQ, Telegram and Discord.
 
 ## 1. What Problem Does AI Art Engine Solve?
 

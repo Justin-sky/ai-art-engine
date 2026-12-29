@@ -17,11 +17,13 @@ const SERVICE = read('src/main/services/skillMarketService.ts')
 const IPC = read('src/shared/ipc.ts')
 
 describe('对话面板：技能与工作流统一入口', () => {
-  it('工作流与技能合流为同一个工具栏技能下拉按钮（不再拆成两个按钮）', () => {
-    const toolbarAt = CHAT.indexOf('class="chat-toolbar"')
-    const skillsAt = CHAT.indexOf('ref="skillsDropdownRef"')
-    expect(toolbarAt).toBeGreaterThan(0)
-    expect(skillsAt).toBeGreaterThan(toolbarAt)
+  it('侧栏和 /skills 共用一个浮层，输入工具栏不再保留技能按钮或计数徽标', () => {
+    expect(CHAT).toContain('@click.stop="onSkillsCommand"')
+    expect(CHAT.match(/ref="skillsDropdownRef"/g)).toHaveLength(1)
+    expect(CHAT).toContain('v-if="skillsOpen"')
+    expect(CHAT).toContain(':aria-label="t(\'studio.chat.skills\')"')
+    expect(CHAT).not.toContain('skills-trigger')
+    expect(CHAT).not.toContain('skills-badge')
     expect(CHAT).not.toContain('ref="workflowsDropdownRef"')
   })
 
@@ -32,13 +34,12 @@ describe('对话面板：技能与工作流统一入口', () => {
     expect(CHAT).not.toContain('fetchSkillMarket')
   })
 
-  it('每次打开面板都重新拉技能与已安装工作流（刚在市场装完就能看到）', () => {
-    const toggle = CHAT.slice(
-      CHAT.indexOf('function toggleSkills'),
-      CHAT.indexOf('function toggleSkills') + 300
-    )
-    expect(toggle).toMatch(/void refreshSessionSkills\(\)/)
-    expect(toggle).toMatch(/void refreshInstalledWorkflows\(\)/)
+  it('每次打开技能面板都刷新列表并聚焦面板', () => {
+    const start = CHAT.indexOf('async function onSkillsCommand')
+    const open = CHAT.slice(start, CHAT.indexOf('async function onModelCommand', start))
+    expect(open).toContain('refreshSessionSkills()')
+    expect(open).toContain('refreshInstalledWorkflows()')
+    expect(open).toContain('skillsDropdownRef.value?.focus(')
   })
 
   it('选中后把引用插入输入框（走既有插入逻辑，不另造一套）', () => {
@@ -193,11 +194,15 @@ describe('会话管理与模型同一行', () => {
     expect(sidebar.match(/@click\.stop="onExportSessionById\(s\.id\)"/g)).toHaveLength(2)
   })
 
-  it('保留共享按钮样式和引用资产入口', () => {
+  it('移除工具栏的 @ 按钮，保留手动输入 @ 引用资产', () => {
     expect(CHAT).toMatch(/\n\.tool-btn \{/)
-    expect(CHAT).not.toMatch(/\n\.chat-toolbar \.tool-btn \{/)
-    expect(CHAT).toContain('class="tool-btn mention"')
-    expect(CHAT).toContain('@click="mentionOpen = true"')
+    expect(CHAT).not.toContain('class="tool-btn mention"')
+    expect(CHAT).not.toContain('studio.chat.mentionButton')
+    const start = CHAT.indexOf('function onComposerInput()')
+    const input = CHAT.slice(start, CHAT.indexOf('function resolveMentionThumb', start))
+    expect(input).toContain('if (/@[^\\s@]*$/.test(before)) mentionOpen.value = true')
+    expect(CHAT).toContain(':open="mentionOpen"')
+    expect(CHAT).toContain('@confirm="onMentionConfirm"')
   })
 
   it('删除做成会话列表里每一项后面的 ×', () => {
@@ -321,39 +326,6 @@ describe('会话管理与模型同一行', () => {
   })
 })
 
-describe('技能触发器只显示图标', () => {
-  it('触发器不再渲染文字标签', () => {
-    expect(CHAT).not.toContain('skills-label')
-    const key = "t('studio.chat.skills')"
-    const at = CHAT.indexOf(key)
-    expect(at, `${key} 仍应作为无障碍名称存在`).toBeGreaterThan(0)
-    // 只出现在 :aria-label 里，不出现在可见文本插值中
-    expect(CHAT.slice(at - 20, at), `${key} 不该出现在可见文本里（应改为 aria-label）`).toContain(
-      'aria-label'
-    )
-  })
-
-  it('图标按钮必须有无障碍名称（否则读屏只会念「按钮」）', () => {
-    expect(CHAT).toMatch(/:aria-label="t\('studio\.chat\.skills'\)"/)
-    // 悬浮说明也保留
-    expect(CHAT).toContain('studio.chat.skillsTitle')
-  })
-
-  it('`.skills-label` 样式规则已删除（不留死规则）', () => {
-    expect(CHAT).not.toMatch(/\n\.skills-label\s*\{/)
-  })
-
-  it('触发器按图标按钮设尺寸，且徽标宽度不撑破', () => {
-    const css = CHAT.slice(CHAT.indexOf('\n.skills-trigger {'))
-    const block = css.slice(0, 400).replace(/\/\*[\s\S]*?\*\//g, '')
-    expect(block).toMatch(/min-width:\s*26px/)
-    expect(block).toMatch(/height:\s*26px/)
-    // 徽标用 min-width 而不是固定宽，多位数也不会撑歪
-    const badge = CHAT.slice(CHAT.indexOf('\n.skills-badge {'))
-    expect(badge.slice(0, 200)).toMatch(/min-width:/)
-  })
-})
-
 describe('/skills 斜杠指令', () => {
   it('指令已注册且带 i18n 描述键', () => {
     expect(CHAT).toMatch(/id: 'skills', name: '\/skills', descKey: 'slashSkillsDesc'/)
@@ -407,30 +379,16 @@ describe('/skills 斜杠指令', () => {
   })
 })
 
-describe('模型上下文环与引用资产按钮同行', () => {
-  it('两者在同一个 `.toolbar-end` 单元里（因此不会被折到两行）', () => {
-    const groupAt = CHAT.indexOf('class="toolbar-end"')
-    expect(groupAt, '工具行末尾应当有一个不可拆分的单元').toBeGreaterThan(0)
-    // 取到该单元闭合（`</div>` 之后紧跟工具栏闭合）
-    const group = CHAT.slice(groupAt, CHAT.indexOf('</div>\n      </div>', groupAt))
-    expect(group, '用量环应在单元内').toContain('class="context-usage"')
-    expect(group, '引用资产按钮应在单元内').toContain('class="tool-btn mention"')
-    // 顺序：环在 @ 左边
-    expect(group.indexOf('class="context-usage"')).toBeLessThan(
-      group.indexOf('class="tool-btn mention"')
-    )
-  })
-
-  it('单元必须是 `flex: none`（自己是一个整体，不与环/@ 各自换行）', () => {
+describe('模型上下文环与本机 Agent 入口', () => {
+  it('二者仍在可换行工具栏的同一组中', () => {
+    const start = CHAT.indexOf('class="toolbar-end"')
+    const group = CHAT.slice(start, CHAT.indexOf('class="mention-chips"', start))
+    expect(group).toContain('class="tool-btn local-agents"')
+    expect(group).toContain('class="context-usage"')
     const css = CHAT.slice(CHAT.indexOf('.chat-toolbar .toolbar-end'))
-    const block = css.slice(0, 240)
-    expect(block).toMatch(/display:\s*flex/)
-    expect(block).toMatch(/flex:\s*none/)
-  })
-
-  it('工具栏确实会换行 —— 这正是必须包成一个单元的原因', () => {
-    const css = CHAT.slice(CHAT.indexOf('.chat-toolbar {'))
-    expect(css.slice(0, 160)).toMatch(/flex-wrap:\s*wrap/)
+    expect(css.slice(0, 240)).toMatch(/flex:\s*none/)
+    const toolbar = CHAT.slice(CHAT.indexOf('.chat-toolbar {'))
+    expect(toolbar.slice(0, 200)).toMatch(/flex-wrap:\s*wrap/)
   })
 
   it('**只此一处**（移走时不能留下旧的）', () => {

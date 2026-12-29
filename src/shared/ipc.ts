@@ -1,4 +1,14 @@
 import type { AppSettings, AssetFolder, AssetInfo, AssetType, ProjectConfig } from './domain'
+import type {
+  BotChannelInput,
+  BotChannelView,
+  BotCommand,
+  BotPlatform,
+  BotBindingView,
+  RemoteBotInput,
+  RemoteBotSettingsInput,
+  RemoteBotSettingsView
+} from './bots'
 import type { ApprovalAnswer, ApprovalRequestView } from './dshApproval'
 import type { ExternalMcpServer } from './externalMcp'
 import type { GitFileDiffInput, GitFileDiffResult, GitStatusResult } from './git'
@@ -214,6 +224,20 @@ export const IpcChannels = {
 
   // Settings
   SETTINGS_GET: 'settings:get',
+  BOT_CHANNELS_GET: 'bots:channels:get',
+  BOT_CHANNELS_SAVE: 'bots:channels:save',
+  BOT_CHANNEL_TEST: 'bots:channel:test',
+  BOT_REMOTE_GET: 'bots:remote:get',
+  BOT_REMOTE_SAVE: 'bots:remote:save',
+  BOT_NOTIFICATION_TEST: 'bots:notification:test',
+  BOT_BIND_START: 'bots:bind-start',
+  BOT_BIND_GET: 'bots:bind-get',
+  BOT_BIND_CANCEL: 'bots:bind-cancel',
+  BOT_COMMAND: 'bots:command',
+  BOT_REPLY: 'bots:reply',
+  BOT_MESSAGES_GET: 'bots:messages:get',
+  BOT_MESSAGES_CLEAR: 'bots:messages:clear',
+  BOT_MESSAGES_CHANGED: 'bots:messages:changed',
   SETTINGS_SET: 'settings:set',
   /**
    * 主进程推送：设置已保存（**广播给所有窗口**）。
@@ -483,6 +507,7 @@ export const IpcChannels = {
   HARNESS_CANVAS_EVENT: 'harness:canvas-event',
   /** Git：采集工程当前变更（对话「变更预览」用；只读，不写仓库） */
   GIT_STATUS: 'git:status',
+  SESSION_WORKTREE: 'git:session-worktree',
   /** Git：读取单文件统一 diff（未跟踪文件返回主进程合成的新增全文） */
   GIT_FILE_DIFF: 'git:file-diff',
   /** 工程：扫描本轮直接落盘的产物（`Output/` / `Cache/` 下的媒体，对话产物卡用；只读） */
@@ -1160,6 +1185,10 @@ export interface SetHarnessSandboxModeInput {
 
 /** Harness：一次对话任务输入（渲染层 → 主进程） */
 export interface HarnessRunInput {
+  /** Request an optional inline follow-up with this interactive chat reply. */
+  suggestNextPrompt?: boolean
+  /** Locally resolved scope of a private bot turn. Never supplied by the message sender. */
+  botScope?: string
   agentWorkflow?: import('./agentWorkflow').AgentWorkflow
   /** Only assigned by the main process during execution. */
   workflowNode?: {
@@ -1886,7 +1915,7 @@ export type HarnessEventCore =
     }
   | { type: 'reasoning'; text: string }
   | { type: 'final'; text: string }
-  | { type: 'done'; runId: string; aborted?: boolean }
+  | { type: 'done'; runId: string; aborted?: boolean; nextPrompt?: string }
   | { type: 'error'; message: string }
   | {
       /** 受限模式下工具或子代理因沙箱权限受阻（未走审批或提权不可用），供界面提示开启完全访问 */
@@ -2380,6 +2409,19 @@ export interface StudioApi {
   listObjectStorageKinds: () => Promise<ObjectStorageKindMeta[]>
 
   getSettings: () => Promise<AppSettings>
+  getBotChannels: () => Promise<BotChannelView[]>
+  saveBotChannels: (input: BotChannelInput[]) => Promise<BotChannelView[]>
+  testBotChannel: (input: BotChannelInput) => Promise<void>
+  getRemoteBots: () => Promise<RemoteBotSettingsView>
+  saveRemoteBots: (input: RemoteBotSettingsInput) => Promise<RemoteBotSettingsView>
+  testBotNotification: (platform: BotPlatform) => Promise<void>
+  startBotBinding: (bot: RemoteBotInput) => Promise<BotBindingView>
+  getBotBinding: (id: string) => Promise<BotBindingView>
+  cancelBotBinding: (id: string) => Promise<BotBindingView>
+  onBotCommand: (handler: (input: BotCommand) => Promise<string>) => () => void
+  getBotMessages: () => Promise<import('./bots').BotMessage[]>
+  clearBotMessages: () => Promise<void>
+  onBotMessagesChanged: (callback: () => void) => () => void
   setSettings: (settings: AppSettings) => Promise<AppSettings>
   /**
    * 订阅「设置已保存」广播（任何窗口保存都会触发）。
@@ -2784,6 +2826,10 @@ export interface StudioApi {
 
   /** Git：采集工程当前变更（AI 对话的变更预览用；只读，不写仓库） */
   getGitStatus: (workspace?: string) => Promise<GitStatusResult>
+
+  sessionWorktree: (
+    input: import('./sessionWorktree').SessionWorktreeInput
+  ) => Promise<import('./sessionWorktree').SessionWorktreeState>
 
   /** Git：读取单个文件的统一 diff（未跟踪文件返回合成的新增全文） */
   getGitFileDiff: (input: GitFileDiffInput) => Promise<GitFileDiffResult>

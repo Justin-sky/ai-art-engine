@@ -15,6 +15,7 @@ const workspaceFullscreenRef = ref(false)
 const chatFullscreenRef = ref(false)
 // A windowed chat-only layout survives entering and leaving native chat fullscreen.
 const chatOnlyRef = ref(false)
+const workspaceVisibilityKey = 'studio.dock.workspaceVisible.v1'
 const nativeHtmlFullscreenRef = ref(false)
 let listenersInstalled = false
 
@@ -180,6 +181,29 @@ function showWorkspace(): void {
   if (chatFullscreenRef.value) exitChatFullscreen()
 }
 
+// Only explicit layout choices persist. Standalone chat and dock teardown also
+// use enterChatOnly/showWorkspace, without changing the next startup layout.
+function setWorkspaceVisible(visible: boolean): void {
+  if (visible) showWorkspace()
+  else enterChatOnly()
+  try {
+    localStorage.setItem(workspaceVisibilityKey, visible ? '1' : '0')
+  } catch {
+    // The current window still works when preference storage is unavailable.
+  }
+}
+
+function restoreWorkspaceVisibility(): void {
+  let hidden = false
+  try {
+    hidden = localStorage.getItem(workspaceVisibilityKey) === '0'
+  } catch {
+    // Keep the default split layout.
+  }
+  if (hidden) enterChatOnly()
+  else showWorkspace()
+}
+
 export function useWorkspaceFullscreen() {
   return {
     isWorkspaceFullscreen: computed(() => workspaceFullscreenRef.value),
@@ -188,6 +212,8 @@ export function useWorkspaceFullscreen() {
     isChatExpanded: computed(() => chatOnlyRef.value || chatFullscreenRef.value),
     enterChatOnly,
     showWorkspace,
+    setWorkspaceVisible,
+    restoreWorkspaceVisibility,
     isNativeHtmlFullscreen: computed(() => nativeHtmlFullscreenRef.value),
     enterWorkspaceFullscreen,
     exitWorkspaceFullscreen,

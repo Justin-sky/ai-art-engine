@@ -131,9 +131,10 @@ function validateBudget(job, body) {
 
 // Per-user history and accounting live in the control plane, outside both worker mounts.
 export class Jobs {
-  constructor(config, runner = runDocker) {
+  constructor(config, runner = runDocker, bots) {
     this.config = config
     this.runner = runner
+    this.bots = bots
     this.active = new Map()
     this.accounts = new Map()
     this.stopping = false
@@ -143,6 +144,24 @@ export class Jobs {
       const path = join(dir, user.id + '.json')
       const data = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { jobs: [] }
       this.accounts.set(user.id, { user, path, data })
+    }
+  }
+
+  // Only public status fields cross the bot boundary. The hub filters opt-in previews.
+  async notify({ user }, job, event = job.status) {
+    const project = job.request.project
+    if (!user.bots.length || !user.projects.includes(project)) return
+    try {
+      await this.bots.publish(user.bots, {
+        event,
+        project,
+        jobId: job.id,
+        url: this.config.origin && this.config.origin + '/#job=' + job.id,
+        preview: event === 'completed' ? job.text : undefined
+      })
+    } catch {
+      // Delivery errors must not change job state or leak endpoint credentials.
+      console.warn('Bot notification failed.')
     }
   }
 
@@ -156,6 +175,7 @@ export class Jobs {
         job.error = 'Server interrupted. Inspect the workspace before retrying.'
         job.updatedAt = now()
         save(account)
+        void this.notify(account, job)
       }
     }
     this.pump()
@@ -237,6 +257,7 @@ export class Jobs {
       job.status = 'cancelled'
       job.updatedAt = now()
       save(account)
+      void this.notify(account, job)
     }
   }
 
@@ -337,6 +358,7 @@ export class Jobs {
             throw new Error()
           const { question, detail } = frame
           active.approval = { id: randomUUID(), question, detail }
+          void this.notify(account, job, 'approval')
           const allow = await new Promise((resolve) => {
             const deny = () => active.answer(false)
             active.answer = (answer) => {
@@ -387,8 +409,9 @@ export class Jobs {
           append(job, { type: e.type, text: e.text })
         } else throw new Error()
       }
+      const { root, network, image } = this.config
       const result = await this.runner({
-        config: this.config,
+        config: { root, network, image },
         owner: user.id,
         project,
         writable,
@@ -435,6 +458,7 @@ export class Jobs {
       job.runtimeMs = (job.runtimeMs ?? 0) + Math.max(0, Date.now() - started)
       job.updatedAt = now()
       save(account)
+      void this.notify(account, job)
     }
   }
 }

@@ -1,0 +1,42 @@
+export const botCommands = {
+  zh: {
+    help: '/list [页码] 查看本机会话\n/use ID 选择会话\n/status 查看状态\n/send 内容 发送一轮任务\n/result [页码] 查看最近答复\n/stop 停止当前任务\n权限审批请在桌面处理。',
+    choose: '请先用 /list 查看会话，再用 /use ID 选择。',
+    empty: '暂无本机会话。',
+    missing: '没有找到唯一匹配的会话，请重新 /list 选择。',
+    busy: '会话正在运行，请先查看 /status 或使用 /stop。',
+    idle: '空闲',
+    running: '运行中',
+    review: '等待桌面确认',
+    paused: '已暂停',
+    failed: '上次任务失败',
+    stopped: '已停止',
+    untitled: '未命名会话',
+    submitted: '已提交。可用 /status 查看状态，/result 查看答复。',
+    stopping: '已请求停止该会话的任务。',
+    unavailable: '未提交。请检查桌面会话、模型和原工程目录，再重试。',
+    noResult: '暂无已完成的答复。',
+    page: '页码超出范围。',
+    expired: '请求已超时，请重试。'
+  },
+  en: {
+    help: '/list [page] Local chats\n/use ID Select a chat\n/status Check status\n/send text Submit one turn\n/result [page] Latest answer\n/stop Stop this task\nApprove requests on desktop.',
+    choose: 'Use /list and then /use ID to select a chat.',
+    empty: 'No local chats yet.',
+    missing: 'No unique match. Select a chat from /list again.',
+    busy: 'Chat busy. Check /status or use /stop first.',
+    idle: 'Idle',
+    running: 'Running',
+    review: 'Waiting for desktop confirmation',
+    paused: 'Paused',
+    failed: 'Last task failed',
+    stopped: 'Stopped',
+    untitled: 'Untitled chat',
+    submitted: 'Submitted. Use /status or /result.',
+    stopping: 'Stop requested for this chat.',
+    unavailable: 'Not submitted. Check the desktop chat, model and original project directory.',
+    noResult: 'No completed answer yet.',
+    page: 'Page out of range.',
+    expired: 'Request expired. Try again.'
+  }
+}

@@ -120,7 +120,7 @@ describe('Pi Agent Core (@earendil-works/pi-agent-core) 全能力接入校验', 
     expect(SERVICE_SRC).toContain('if (runner.running) {\n    runner.queue.push(item)')
     expect(CHAT_PANEL_SRC).toContain('let preparingTask = false')
     expect(CHAT_PANEL_SRC).toMatch(
-      /if \(isSessionRunningInMain\(targetSessionId\)\) \{\s+rt\.running = true\s+if \(workflow\) return\s+enqueueSend\(text/
+      /if \(isSessionRunningInMain\(targetSessionId\)\) \{\s+rt\.running = true\s+if \(workflow(?: \|\| options\.bot)?\) return\s+enqueueSend\(text/
     )
     expect(CHAT_PANEL_SRC).toContain('async function abortCurrentRun(): Promise<void>')
     expect(CHAT_PANEL_SRC).not.toContain('if (!isFirst) return')

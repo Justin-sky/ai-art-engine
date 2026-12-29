@@ -7260,7 +7260,7 @@ const TOOL_DEFS: McpToolDef[] = [
       properties: {}
     },
     handler: async () => {
-      return await readGitStatus()
+      return await readGitStatus(chatGitWorkspace())
     }
   },
   {
@@ -7280,7 +7280,7 @@ const TOOL_DEFS: McpToolDef[] = [
     },
     handler: async (args) => {
       const path = readString(args, 'path')
-      return await readGitFileDiff({ path })
+      return await readGitFileDiff({ path, workspace: chatGitWorkspace() })
     }
   }
 ]
@@ -9029,6 +9029,14 @@ const genGate = new AsyncSemaphore(MCP_GEN_LIMIT, MCP_GEN_LIMIT * 2)
 /** 多会话并行同时调用 graph_edit 时串行落图，避免并发竞态读写 uiActiveCanvasAssetId / uiDraftCanvasCache */
 const graphEditGate = new AsyncSemaphore(1, 32)
 const mcpCallContextStorage = new AsyncLocalStorage<McpRequestContext | undefined>()
+
+// Only an in-process call carries a session ID. An HTTP worker header alone cannot select a checkout.
+function chatGitWorkspace(): string | undefined {
+  const ctx = mcpCallContextStorage.getStore()
+  if (!ctx?.sessionId || !ctx.workerSlot) return
+  const run = resolveHarnessRunForContext(ctx)
+  return run?.sessionId === ctx.sessionId && run.runId === ctx.runId ? run.workspace : ''
+}
 
 function currentMcpRunInfo(): {
   runId?: string

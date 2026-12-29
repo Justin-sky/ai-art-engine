@@ -183,12 +183,48 @@
   min-width: 0;
 }
 
-.chat-panel .composer .composer-editor {
+.chat-panel .composer .composer-editor,
+.chat-panel .composer .composer-suggestion {
   border: 0;
   padding: 3px 5px 6px;
   font-size: 14px;
   background: transparent;
   line-height: 1.6;
+}
+
+.composer-suggestion {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-muted);
+  pointer-events: none;
+  user-select: none;
+}
+
+.composer-editor:not(:empty) + .composer-suggestion {
+  display: none;
+}
+
+.composer-suggestion span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.composer-suggestion kbd {
+  flex: none;
+  padding: 0 5px;
+  margin-top: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
 }
 
 .chat-panel .chat-input .chat-toolbar {
@@ -208,17 +244,13 @@
   bottom: calc(100% + 6px);
 }
 
-.chat-panel
-  .chat-input
-  :is(.tool-btn, .mode-trigger, .skills-trigger, .sandbox-mode-btn:not(.unrestricted)),
+.chat-panel .chat-input :is(.tool-btn, .mode-trigger, .sandbox-mode-btn:not(.unrestricted)),
 .chat-panel .chat-input :deep(.model-trigger) {
   background: transparent;
   border-color: transparent;
 }
 
-.chat-panel
-  .chat-input
-  :is(.tool-btn, .mode-trigger, .skills-trigger, .sandbox-mode-btn):enabled:hover,
+.chat-panel .chat-input :is(.tool-btn, .mode-trigger, .sandbox-mode-btn):enabled:hover,
 .chat-panel .chat-input :deep(.model-trigger:enabled:hover) {
   background: var(--bg-hover);
 }
@@ -280,7 +312,6 @@
 
 @container chat-main (max-width: 320px) {
   .chat-panel .chat-status .chat-workspace,
-  .chat-panel .chat-toolbar .skills-badge,
   .chat-panel .mode-trigger .mode-icon-box {
     display: none;
   }
@@ -305,15 +336,9 @@
     gap: 2px;
   }
 
-  .chat-panel .chat-toolbar :is(.skills-trigger, .mode-trigger, .sandbox-mode-btn) {
+  .chat-panel .chat-toolbar :is(.mode-trigger, .sandbox-mode-btn) {
     gap: 2px;
     padding: 2px;
-  }
-
-  .chat-panel .chat-input .tool-btn.mention {
-    width: 22px;
-    min-width: 22px;
-    padding: 0;
   }
 
   .chat-panel .chat-actions .model-select-wrap {

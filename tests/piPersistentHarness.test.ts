@@ -48,6 +48,7 @@ vi.mock('../src/main/services/projectService', () => ({
 }))
 vi.mock('../src/main/services/settingsService', () => ({
   settingsService: {
+    getRecent: () => [],
     get: () => ({
       models: {
         providers: [
@@ -124,7 +125,8 @@ function waitForIdle() {
 }
 
 beforeEach(async () => {
-  desktop.home = mkdtempSync(join(tmpdir(), 'pi-harness-'))
+  // Git for Windows needs room for its worktree metadata under a long sandbox TEMP.
+  desktop.home = realpathSync.native(mkdtempSync(join(tmpdir(), 'pi-')))
   desktop.events.length = 0
   desktop.questions.length = 0
   request.mockReset().mockResolvedValueOnce(goalCall('update', '已核对目录'))
@@ -256,6 +258,26 @@ function reply(content: string, finish_reason = 'stop', usage?: object) {
 describe('Pi 普通会话中断与续发', () => {
   const normal = { ...start, persistentMode: false, task: '核对构建日志' }
   const resume = { ...normal, task: '继续', canvasContext: 'unrelated-design-board' }
+
+  it('pins private bot turns to their original chat and rejects stale and busy targets', async () => {
+    const workspace = join(desktop.home, 'selected')
+    mkdirSync(workspace)
+    const botScope = 'path:' + workspace.replace(/\\/g, '/').toLowerCase()
+    const remote = { ...normal, workspace, botScope }
+    request.mockReset().mockResolvedValueOnce(reply('ok')).mockResolvedValueOnce(reply('global'))
+    expect((await service.runHarnessTask({ ...remote, botScope: 'id:missing' })).started).toBe(
+      false
+    )
+    expect((await service.runHarnessTask({ ...remote, task: '/goal resume' })).started).toBe(false)
+    expect((await service.runHarnessTask(remote)).started).toBe(true)
+    expect((await service.runHarnessTask(remote)).started).toBe(false)
+    await waitForIdle()
+    expect(loadPiSession(desktop.home, sessionId)?.cwd).toBe(workspace)
+    await service.runHarnessTask({ ...remote, sessionId: 'global', botScope: '' })
+    await waitForIdle()
+    expect(loadPiSession(desktop.home, 'global')?.cwd).toBe(join(desktop.home, 'chat-workspace'))
+    expect(request).toHaveBeenCalledTimes(2)
+  })
 
   it('无工程聊天使用单独目录，不继承其他聊天的选中目录，也不将应用数据目录当作工作区', async () => {
     const selected = join(desktop.home, 'selected')
@@ -406,6 +428,44 @@ describe('Pi 最终回复与事件顺序', () => {
       { type: 'done', sessionId, runId: terminal[0]?.runId }
     ])
   }
+
+  it('同一次请求返回建议，仅在完成事件交给输入框，不写入历史或显示在回复里', async () => {
+    const nextPrompt = '哪些日志需要保留？'
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('已检查。\n<!--studio-next: ' + nextPrompt + ' -->'))
+    await service.runHarnessTask({ ...start, persistentMode: false, suggestNextPrompt: true })
+    await waitForIdle()
+    expect(request).toHaveBeenCalledOnce()
+    expect(String(request.mock.calls[0][1]?.body)).toContain('<!--studio-next:')
+    expectFinal('已检查。')
+    expect(desktop.events.find((e) => e.type === 'done')).toMatchObject({ nextPrompt })
+    const visible = JSON.stringify(desktop.events.filter((e) => e.type !== 'done'))
+    expect(visible).not.toMatch(/studio-next|哪些日志/)
+    const saved = JSON.stringify(loadPiSession(desktop.home, sessionId)?.messages)
+    expect(saved).toContain('已检查。')
+    expect(saved).not.toMatch(/studio-next|哪些日志/)
+  })
+
+  it('不把工具前的临时建议带入最后一轮，也不向非交互作业注入提示', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(goalCall('update', '进度', '准备中。\n<!--studio-next: 旧建议 -->'))
+      .mockResolvedValueOnce(reply('已完成。'))
+    const input = { ...start, persistentMode: false, suggestNextPrompt: true }
+    await service.runHarnessTask(input)
+    await waitForIdle()
+    expectFinal('已完成。')
+    expect(notes()).toMatchObject([{ text: '准备中。' }])
+    expect(JSON.stringify(desktop.events)).not.toMatch(/旧建议|studio-next|nextPrompt/)
+    expect(String(request.mock.calls[1][1]?.body)).not.toContain('旧建议')
+
+    const literal = 'Example\n<!--studio-next: text -->'
+    request.mockReset().mockResolvedValueOnce(reply(literal))
+    const result = await service.runHarnessJobWait(input)
+    expect(result.finalText).toBe(literal)
+    expect(String(request.mock.calls[0][1]?.body)).not.toContain('<!--studio-next:')
+  })
 
   it('保留中间流和 waiter 全文，定稿仅拼接最后一次回答的截断续写', async () => {
     request
@@ -698,6 +758,71 @@ function call(...tools: [string, string, object][]) {
     headers: { 'Content-Type': 'text/event-stream' }
   })
 }
+
+describe('Pi session worktrees', () => {
+  it('isolates queued tool writes, reuses the checkout on resume and keeps the original project identity', async () => {
+    const { git } = await import('../src/main/services/sessionWorktreeGit')
+    const { sessionWorktrees } = await import('../src/main/services/sessionWorktreeService')
+    const workspace = join(desktop.home, 'project')
+    mkdirSync(workspace)
+    await git(workspace, ['init', '--quiet'])
+    const sourceFile = join(workspace, 'notes.txt')
+    const input = { ...start, workspace, persistentMode: false }
+    const identity = { workspace, sessionId }
+    request
+      .mockReset()
+      .mockResolvedValueOnce(call(['write', 'write', { path: sourceFile, content: 'original' }]))
+      .mockResolvedValueOnce(reply('ok'))
+      .mockResolvedValueOnce(
+        call([
+          'edit',
+          'edit',
+          {
+            path: 'notes.txt',
+            oldText: 'original',
+            newText: 'updated'
+          }
+        ])
+      )
+      .mockResolvedValueOnce(reply('updated'))
+    await service.runHarnessTask(input)
+    await service.runHarnessTask({ ...input, task: 'Update notes' })
+    expect(service.isHarnessSessionBusy(sessionId)).toBe(true)
+    await waitForIdle()
+    expect(service.isHarnessSessionBusy(sessionId)).toBe(false)
+    const state = await sessionWorktrees().run({ ...identity, action: 'status' })
+    expect(desktop.events.filter((event) => event.type === 'error')).toEqual([])
+    expect(state.status).toBe('isolated')
+    expect(existsSync(sourceFile)).toBe(false)
+    expect(readFileSync(join(state.workspace, 'notes.txt'), 'utf8')).toBe('updated')
+    expect(loadPiSession(desktop.home, sessionId)?.cwd).toBe(workspace)
+    expect(desktop.questions).toHaveLength(0)
+
+    request.mockResolvedValueOnce(goalCall('pause', 'Paused'))
+    await service.runHarnessTask({ ...start, workspace })
+    await waitForIdle()
+    const saved = loadPiSession(desktop.home, sessionId)
+    expect(saved?.goal?.resumeOptions?.workspace).toBe(workspace)
+    vi.resetModules()
+    service = await import('../src/main/agent/piHarnessService')
+    request.mockResolvedValueOnce(goalCall('complete', 'Done'))
+    expect((await service.controlHarnessGoal({ sessionId, action: 'resume' })).ok).toBe(true)
+    await waitForIdle()
+    const prompt = JSON.parse(String(request.mock.lastCall?.[1]?.body)).messages[0].content
+    expect(prompt).toContain(state.workspace)
+    expect(loadPiSession(desktop.home, sessionId)?.goal?.phase).toBe('completed')
+  })
+
+  it('rejects deleted project roots instead of continuing in the previously selected directory', async () => {
+    const workspace = join(desktop.home, 'missing')
+    await service.runHarnessTask({ ...start, workspace })
+    await waitForIdle()
+    expect(desktop.events.some((event) => event.type === 'error')).toBe(true)
+    expect(request).not.toHaveBeenCalled()
+    expect(service.isHarnessSessionBusy(sessionId)).toBe(false)
+    expect(existsSync(workspace)).toBe(false)
+  })
+})
 
 describe('Pi workflow drafts', () => {
   const input = {

@@ -9,6 +9,7 @@ import {
 export const WORKFLOW_TEMPLATES_KEY = 'studio.chat.workflowTemplates.v1'
 export interface WorkflowTemplate {
   title: string
+  favorite?: boolean
   nodes: (WorkflowPatch & Pick<WorkflowNode, 'title' | 'task' | 'agent'>)[]
 }
 
@@ -17,6 +18,7 @@ export interface WorkflowTemplate {
 export function workflowTemplate(source: WorkflowTemplate, name = source.title): WorkflowTemplate {
   return {
     title: name.trim(),
+    ...(source.favorite === true ? { favorite: true } : {}),
     nodes: source.nodes.map((node) => ({
       title: node.title,
       task: node.task,
@@ -28,6 +30,16 @@ export function workflowTemplate(source: WorkflowTemplate, name = source.title):
       ...(node.swarm ? { swarm: true, maxSubagents: node.maxSubagents } : {})
     }))
   }
+}
+
+/** Slash-command drafts have a generic title, so use their steps in the library. */
+export function workflowLibraryTitle(source: WorkflowTemplate, genericTitle: string): string {
+  if (source.title !== genericTitle) return source.title
+  return source.nodes
+    .map((node) => node.title)
+    .join(' → ')
+    .slice(0, 100)
+    .trim()
 }
 
 /** Revalidate saved settings through the same code as manual edits. */
@@ -49,7 +61,9 @@ export function readWorkflowTemplates(storage: Pick<Storage, 'getItem'>): Workfl
   for (const item of raw) {
     const draft = instantiateTemplate(item)
     if (draft && !result.some((entry) => entry.title === draft.title)) {
-      result.push(workflowTemplate(draft))
+      const entry = workflowTemplate(draft)
+      if (item.favorite === true) entry.favorite = true
+      result.push(entry)
     }
   }
   return result

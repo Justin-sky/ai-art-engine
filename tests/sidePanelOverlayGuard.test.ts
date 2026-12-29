@@ -1,13 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { DockviewApi } from 'dockview-vue'
 import {
   CHAT_PANEL_MIN_WIDTH,
   defaultDockChatWidth,
   rebalanceHorizontalColumns,
+  registerSidePanelDockApi,
+  resolveSidePanelSizeOptions,
   setChatPanelVisible,
   shouldPreventSidePanelDrop,
   shouldPreventSidePanelOverlay,
   sidePanelCollapsed,
+  syncSidePanelCollapseState,
   withChatPanelMinimum
 } from '../src/renderer/src/editor/workbench/sidePanelCollapse'
 
@@ -235,6 +238,34 @@ describe('rebalanceHorizontalColumns & setChatPanelVisible', () => {
     expect(healed.grid).toBe(layout.grid)
     expect(layout.panels.chat.minimumWidth).toBe(240)
     expect(withChatPanelMinimum(healed)).toBe(healed)
+  })
+
+  it('skips deferred sidebar visibility changes until the user leaves chat-only mode', () => {
+    // Dockview exits maximization on every setVisible call, even if visibility is unchanged.
+    let maximized = true
+    const setVisible = vi.fn(() => {
+      maximized = false
+    })
+    const group = { api: { setVisible } }
+    const dock = {
+      hasMaximizedGroup: () => maximized,
+      getPanel: (id: string) => ({
+        id,
+        group,
+        api: { group, setActive() {}, onDidDimensionsChange: () => ({ dispose() {} }) }
+      })
+    } as unknown as DockviewApi
+    try {
+      syncSidePanelCollapseState(dock, resolveSidePanelSizeOptions)
+      expect(maximized).toBe(true)
+      expect(setVisible).not.toHaveBeenCalled()
+
+      maximized = false
+      syncSidePanelCollapseState(dock, resolveSidePanelSizeOptions)
+      expect(setVisible).toHaveBeenCalled()
+    } finally {
+      registerSidePanelDockApi(null)
+    }
   })
 
   it('does not resize or remember a maximized panel', () => {

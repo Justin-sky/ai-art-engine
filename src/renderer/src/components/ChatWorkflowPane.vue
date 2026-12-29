@@ -13,6 +13,7 @@ import type { ChatModelChoice } from '../features/chat/modelThinking'
 import { agentNames } from '../features/chat/agents'
 import { elapsedClock } from '../features/chat/rsi'
 import WorkflowReview from './WorkflowReview.vue'
+import WorkflowStar from './WorkflowStar.vue'
 
 type Action = 'start' | 'pause' | 'resume' | 'stop' | 'retry'
 const props = defineProps<{
@@ -391,6 +392,7 @@ watch([() => selected.value?.id, chart, single, () => props.visible], () => next
       </span>
       <span class="count" :title="l.completed">{{ complete }} / {{ nodes.length }}</span>
       <div class="actions">
+        <WorkflowStar :source="workflow" :disabled="!idle" @manage="emit('templates')" />
         <button
           type="button"
           :disabled="workflowDirty"
@@ -398,7 +400,10 @@ watch([() => selected.value?.id, chart, single, () => props.visible], () => next
           :aria-label="l.templates"
           @click="emit('templates')"
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4Z" /></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <path d="M3 9h18M10 9v12" />
+          </svg>
           <span class="template-action">{{ l.templates }}</span>
         </button>
         <button
@@ -854,7 +859,7 @@ small {
   flex-wrap: wrap;
   margin-left: auto;
 }
-.actions button,
+.actions button:not(.workflow-star),
 .tools button {
   height: 28px;
   padding: 0 9px;
@@ -1305,7 +1310,7 @@ p {
   .flow .step .swarm-label {
     grid-column: 1 / -1;
   }
-  .actions button {
+  .actions button:not(.workflow-star) {
     padding: 0 5px;
   }
   .actions {

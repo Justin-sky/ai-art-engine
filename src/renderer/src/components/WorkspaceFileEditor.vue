@@ -435,6 +435,7 @@ async function saveFile(): Promise<void> {
   try {
     const res = await window.studio.openHarnessFile({
       path: f.absPath,
+      workspace: f.worktreeRoot,
       mode: 'write',
       writeContent: localText.value
     })

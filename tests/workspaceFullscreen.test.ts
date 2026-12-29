@@ -218,6 +218,45 @@ describe('useWorkspaceFullscreen', () => {
     expect(isWorkspaceFullscreen.value).toBe(true)
   })
 
+  it('remembers both workspace choices across dock teardown and standalone chat', () => {
+    const saved = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value)
+    })
+    const layout = useWorkspaceFullscreen()
+    layout.restoreWorkspaceVisibility()
+    expect(layout.isChatOnly.value).toBe(false)
+    layout.setWorkspaceVisible(false)
+    layout.enterChatFullscreen({ requestBrowserFullscreen: false })
+    layout.exitChatFullscreen()
+    layout.showWorkspace()
+    expect(layout.isChatOnly.value).toBe(false)
+    layout.restoreWorkspaceVisibility()
+    expect(layout.isChatOnly.value).toBe(true)
+    expect(layout.isChatFullscreen.value).toBe(false)
+    expect(docTarget.documentElement.requestFullscreen).not.toHaveBeenCalled()
+
+    layout.setWorkspaceVisible(true)
+    layout.enterChatOnly()
+    layout.restoreWorkspaceVisibility()
+    expect(layout.isChatExpanded.value).toBe(false)
+  })
+
+  it('keeps the layout controls usable without local storage', () => {
+    const blocked = () => {
+      throw new Error('Storage unavailable')
+    }
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked })
+    const layout = useWorkspaceFullscreen()
+    layout.setWorkspaceVisible(false)
+    expect(layout.isChatOnly.value).toBe(true)
+    layout.restoreWorkspaceVisibility()
+    expect(layout.isChatOnly.value).toBe(false)
+    layout.setWorkspaceVisible(true)
+    expect(layout.isChatExpanded.value).toBe(false)
+  })
+
   it('places AI Chat fullscreen button on the far right of the AI Chat Dockview tab header instead of top toolbar', () => {
     const studioSrc = readFileSync(resolve('src/renderer/src/views/StudioView.vue'), 'utf8')
     const rightActionsSrc = readFileSync(
@@ -227,12 +266,21 @@ describe('useWorkspaceFullscreen', () => {
 
     expect(studioSrc).not.toContain('<WorkspaceFullscreenBtn')
     expect(studioSrc).toContain(':right-header-actions-component="dockRightHeaderActionsComponent"')
-    expect(studioSrc).toContain('watch(isChatExpanded')
-    expect(studioSrc).toContain('@click="enterChatOnly"')
-    expect(rightActionsSrc).toContain('@click.stop="showWorkspace"')
+    expect(studioSrc).toContain('watch([isChatExpanded, dockApi]')
+    expect(studioSrc).toMatch(/panelOpener\.openPending\(\)[\s\S]*restoreWorkspaceVisibility\(\)/)
+    expect(studioSrc).toContain('@click="setWorkspaceVisible(false)"')
+    expect(rightActionsSrc).toContain('@click.stop="setWorkspaceVisible(true)"')
     expect(studioSrc).toContain('api.maximizeGroup(chatPanel)')
 
     expect(rightActionsSrc).toContain("activePanelId.value === 'chat'")
+    expect(rightActionsSrc).toContain('@click.stop="openSettingsPanel()"')
+    expect(rightActionsSrc).toContain('<SettingsGearIcon')
+    expect(rightActionsSrc.indexOf('class="chat-tab-settings-btn"')).toBeGreaterThan(
+      rightActionsSrc.indexOf('class="chat-workspace-toggle"')
+    )
+    expect(rightActionsSrc.indexOf('class="chat-tab-settings-btn"')).toBeLessThan(
+      rightActionsSrc.indexOf('class="chat-tab-fullscreen-btn"')
+    )
     expect(rightActionsSrc).toContain('class="chat-tab-fullscreen-btn"')
     expect(rightActionsSrc).toContain('toggleChatFullscreen()')
   })

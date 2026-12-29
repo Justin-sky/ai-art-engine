@@ -52,6 +52,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   close: []
+  game: [path?: string]
   open: [file: ChatPreviewFile]
   reveal: [file: ChatPreviewFile]
   prompt: [text: string]
@@ -140,7 +141,7 @@ watch(gameTab, (attached) => {
 onMounted(() => {
   if (!props.sessionId || !props.workspace || props.agents?.remote) return
   try {
-    if (localStorage.getItem(bindingKey) === '1' && !hasTabs.value) openGame()
+    if (localStorage.getItem(bindingKey) === '1' && !hasTabs.value) emit('game')
   } catch {
     /* Optional preference. */
   }
@@ -484,7 +485,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
         type="button"
         class="icon-button preview-play"
         :title="t('studio.chat.gameWorkspace.run')"
-        @click="openGame(playable)"
+        @click="emit('game', playable)"
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5v13l11-6.5Z" /></svg>
       </button>

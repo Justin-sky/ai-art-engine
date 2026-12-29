@@ -4,15 +4,12 @@
   <img src="docs/assets/banner.webp" alt="AI Art Engine — Open-Source Agent-Native Multimodal AI Studio & Game Asset Production Engine" width="820" />
 </a>
 
-<h1>AI Art Engine</h1>
+<h1>AI Art Engine 10.0</h1>
 
 <p>
-  <b>Make a wish. Ship production-ready game & media engineering files.</b><br />
-  <sub>
-    <b>Open-Source · Local-First · Agent-Native (102 MCP Tools) Multimodal AI Creative & Game Asset Engine</b><br />
-    Stop settling for flat dead images — deliver <b>layered editable PSDs (native <code>TySh</code> text)</b>, <b>Unity / Godot 4 UI code</b>, <b>Spine 2D rigs</b>,<br />
-    <b>Machinations game economy sandboxes</b>, <b>AI short dramas + CapCut NLE drafts</b>, <b>Blender / 3D assets</b>, and <b>playable HTML5 games</b>
-  </sub>
+  <b>Give each agent a role, review the results, and reuse the workflow in your next project.</b><br />
+  An open-source, local-first game and film studio for Windows, macOS and Linux.<br />
+  Use chat and a node canvas to create editable PSDs, Unity and Godot interfaces, Spine rigs, 3D assets and CapCut drafts.
 </p>
 
 <p>
@@ -41,15 +38,31 @@
 
 ---
 
-## 🌠 What Is AI Art Engine? (From Flat AI Renders to Editable Production Pipelines)
+## ⭐ 10.0 highlights · Multi-agent workflows you can reuse across projects
 
-Web-based AI generators hand you a **flat bitmap you cannot edit, re-letter, rig, or import into a game engine**. Raw node tools (like standalone ComfyUI) demand manual spaghetti wiring and lack **UI layer splitting, 2D/3D skeletal stages, game economy simulation, and multi-track NLE editing**.
-
-**AI Art Engine** is an open-source, local-first desktop studio (Windows / macOS / Linux) uniting **Wish-Driven Agent Control**, a **Strongly-Typed Multimodal DAG Canvas**, and **10+ Specialized Dive Workbenches**:
+Every inventory slot is full. You have nine potions in a stack that holds ten. If you pick up two more, does one join the stack while the other stays on the ground? Open a local project, select **AI Chat → Craft**, and paste this line to turn that question into an editable three-step workflow.
 
 ```text
-Your Wish ─▶ Agent builds DAG workflow & drives 30+ Cloud/Local Models + Offline Vision ─▶ Dive into Studio Workbenches ─▶ Ship Editable Engineering Files
+/workflow Pi: Inspect inventory logic and tests → Codex: Test picking up 2 potions with 9 stacked and no free slots. Expect 10 stacked and 1 on the ground → Pi: Run the tests and summarize failures
 ```
+
+![An inventory regression workflow with favorites in the sidebar, the chat card in the middle, and the Pi, Codex and Pi steps on the right.](./docs/assets/workflow-10-en.png)
+
+**Review the steps and select Start.** Steps run in order. Each agent receives a summary of earlier results. This example uses a [local Codex client](./docs/AGENT_CLIENTS.md). Install it and sign in first, or assign the second step to Pi as well.
+
+| Goal                                          | How to do it                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Assign work**                               | In the [workflow panel](./docs/PI_AGENT.md#44-在对话中创建-agent-工作流), choose Pi, Codex, Claude Code, OpenCode or Antigravity for each step. Set its model and permissions. Open **Local agents** to check sign-in status and usage limits reported by the client.                                                                         |
+| **Run checks in parallel and review changes** | Enable **Swarm mode** on the inspection step and set a concurrency limit. Pause for review after the test-writing step. Inspect the diff, then resume, send the step back or hand it to another agent. Sending a step back keeps files already written.                                                                                       |
+| **Reuse a workflow**                          | Click **☆** on the chat card or diagram. In another project on the same device, open [Favorite workflows](./docs/AGENT_CLIENTS.md#跨项目收藏工作流) and select **Apply template**. The new draft carries over tasks and step settings. Run history and approvals stay in the original chat. Check any paths in the task text before starting. |
+| **Work on two changes at once**               | Open two chats in the same local Git project. Each chat gets a [separate worktree](./docs/PI_AGENT.md#会话工作树) on its first writable task. All steps in that chat share it. Review changes and select **Merge into project**. Conflicts pause the merge.                                                                                   |
+| **Follow up from your phone**                 | Link Feishu, WeCom, QQ, Telegram or Discord under [Settings → Bot integrations](./docs/BOTS.md). Enable notifications and remote sessions separately. Use direct messages to check progress, send tasks or stop a run. Approve writes on the desktop.                                                                                         |
+
+[Download the desktop app](https://github.com/Justin-sky/ai-art-engine/releases/latest) · [10.0.0 release notes](./CHANGELOG.md#1000--2026-12-29) · [Self-hosted Agent Server and mobile console](./docs/AGENT_SERVER.md)
+
+## 🌠 From a request to an editable project
+
+Describe the result in chat. Pi can coordinate models and local tools on a node canvas. Double-click a node to refine layers, rigs, game balance or timelines in the corresponding workbench, then export the project files.
 
 | The Wish You Make in Chat                                                                       | The Production Deliverable You Ship                                                                                                                             |
 | :---------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -77,7 +90,7 @@ Your Wish ─▶ Agent builds DAG workflow & drives 30+ Cloud/Local Models + Off
 
 ---
 
-## 🔥 8 Flagship Engineering Capabilities
+## 🔥 Creative tools and runtime
 
 ### 1. 🎮 Game UI Layer Split & Atlas Compose → Native `TySh` PSD + Multi-Engine Code
 
@@ -123,11 +136,11 @@ Your Wish ─▶ Agent builds DAG workflow & drives 30+ Cloud/Local Models + Off
 - **3D Director Stage & Offscreen White-Box Previz (`director.stage`)**: 56-bone humanoid rig, **24 procedural motion clips**, 38 full-body/gaze presets, and Cinemachine camera tracks; renders per-shot `.webm` 3D white-box camera moves (`@2`) offscreen to lock downstream video camera trajectories.
 - **Walkable Spatial Worlds & End-to-End 3D Ops**: Generate walkable 3D Gaussian Splatting worlds via **World Labs Marble** and export 600k-tri textured `.glb` meshes; run cloud **auto-rigging, animation retargeting, smart mesh segmentation, retopology & PBR texturing** (Meshy / Tripo / Rodin / Luma / Lux3D); or model live in Blender via the zero-dependency `/mcp/blender` bridge.
 
-### 6. 🧠 In-Process Pi Agent 9.0 Runtime · Lazy MCP Toolsets · Native Sandbox Governance
+### 6. 🧠 Pi Agent runtime, tools and permissions
 
-- **Zero-Subprocess In-Process Pi Agent (`src/main/agent/`)**: v9.0 embeds `@earendil-works/pi-agent-core` and `@earendil-works/pi-ai` directly inside the Electron main process with zero-loopback in-process MCP execution, **6-slot multi-project parallel execution**, specialized domain subagents, and lock-free atomic JSON session persistence (instant cross-provider model switching with zero write-lock conflicts, turn-level rewind/fork, and `.zip` export).
-- **`load_toolset` On-Demand Lazy MCP Engine (Permanently Solving the `<= 128` Tool Ceiling)**: Sessions start with ~24 baseline tools (12 native tools + 12 `studio_core` tools) and dynamically load **6 semantic Studio/Blender toolsets** plus multi-server external MCP tools (`ext:<serverId>`, keyword-scored top 32 tools) with zero-turn intent pre-warming and **LRU eviction (`MAX_ACTIVE_TOOLS = 96 < 128`)** — preserving LLM prompt prefix caches while guaranteeing zero `Invalid 'tools': array too long` errors regardless of how many external MCP servers are attached.
-- **Native Dual-Layer Governance & Live Sandbox Toggle**: `Craft / Plan / Ask` modes are enforced by both exposed toolset filtering and runtime `beforeToolCall` interception; paired with in-process `ask_user` confirmation cards, single-use fail-closed permission approval cards (`Allow Once / Always Allow per Project / Reject`), and a live toolbar toggle between **`🛡️ Restricted Mode` (`workspace-write`) ↔ `🔓 Full Access` (`danger-full-access`)** even mid-turn.
+- **Sessions and delegation**. Pi runs inside the desktop app. Switch models, fork a conversation or export a session. In Craft, use `/swarm` for independent checks or `/workflow` for an ordered sequence with review points.
+- **On-demand tools**. Pi uses `load_toolset` to load canvas, editor, Blender and external MCP tools as needed. Assign canvas operations, media generation and local commands to Pi.
+- **Permissions**. Choose Ask, Plan or Craft for your task. You can make a step read-only or require confirmation before changes. See the [Pi Agent guide](./docs/PI_AGENT.md).
 
 ### 7. 🔌 102 Bi-Directional Local MCP Tools & One-Command External Agent Setup
 
@@ -272,7 +285,11 @@ npm run dist     # Package desktop installers
 
 ---
 
-AI Chat uses Pi by default. In Craft mode, [create a workflow in chat](./docs/PI_AGENT.md#44-在对话中创建-agent-工作流), then choose Pi or an [external agent](./docs/AGENT_CLIENTS.md), select a model and edit the task for each step in the live panel. For remote jobs, use the [self-hosted service and web console](./docs/AGENT_SERVER.md).
+### Monitor tasks and manage chats from your phone
+
+Open **Bot** next to Automations in the chat sidebar to search messages. Choose **Configure bots** or go to **Settings → Bot integrations**. Add one bot per platform and enable **Remote sessions** and **Task notifications** independently. Feishu, WeCom, QQ and Discord default to persistent connections. Telegram uses long polling. All five can reuse the bot credentials to notify your linked account without a separate webhook. QQ restricts proactive messages by permission and quota.
+
+For alerts alone, enable **Task notifications**, choose events and optionally include a result preview. Save, then select **Send test** in the bot list. To control local chats, enable **Remote sessions** and send `/list` in a direct message. Manage groups, channels and existing integrations under **Additional notification targets**. See the [Bot setup guide (Chinese)](./docs/BOTS.md) for HTTP callbacks and platform settings.
 
 ## ❓ Frequently Asked Questions (FAQ)
 

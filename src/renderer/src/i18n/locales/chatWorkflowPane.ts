@@ -1,6 +1,17 @@
 const zh = {
   workflow: '工作流',
   templates: '工作流模板',
+  favorites: '工作流收藏',
+  allTemplates: '全部模板',
+  favorite: '收藏工作流',
+  favorited: '已收藏',
+  unfavorite: '取消收藏',
+  favoriteSaved: '已收藏，可在本机其他项目中使用。',
+  favoriteRemoved: '已取消收藏，仍可在「全部模板」中找到。',
+  noFavorites: '还没有收藏。点击工作流卡片、流程图或模板旁的星标即可收藏。',
+  localFavorites:
+    '本机所有项目共享这些收藏。应用后会在当前对话创建草稿，请核对任务中的路径再执行。',
+  nameConflict: '已有同名模板，内容不同。请换个名称，或确认覆盖原模板。',
   localTemplates: '模板保存在本机，包含任务描述和节点设置。运行记录和文件内容不会保存到模板。',
   templateName: '模板名称',
   saveTemplate: '保存当前流程',
@@ -107,6 +118,18 @@ const zh = {
 const en: typeof zh = {
   workflow: 'Workflow',
   templates: 'Workflow templates',
+  favorites: 'Favorite workflows',
+  allTemplates: 'All templates',
+  favorite: 'Favorite workflow',
+  favorited: 'In favorites',
+  unfavorite: 'Remove from favorites',
+  favoriteSaved: 'Added to favorites for all projects on this device.',
+  favoriteRemoved: 'Removed from favorites. The workflow is still in All templates.',
+  noFavorites:
+    'No favorites yet. Select the star on a workflow card, diagram or template to add one.',
+  localFavorites:
+    'Favorites are available across projects on this device. Apply one to create a draft in this chat. Check task paths before starting.',
+  nameConflict: 'A different template has this name. Choose another name or confirm replacement.',
   localTemplates:
     'Templates stay on this device and include tasks and step settings. Run history and files are excluded.',
   templateName: 'Template name',

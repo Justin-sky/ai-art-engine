@@ -39,6 +39,8 @@ export type CloseEditorsForAssetsResult = { ok: true } | { ok: false; reason: 'g
 export interface WorkspaceOpenedFile {
   id: string
   absPath: string
+  /** Pinned so saving after a chat switch still targets the owning session. */
+  worktreeRoot?: string
   fileName: string
   ext: string
   kind: HarnessFileViewerKind

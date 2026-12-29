@@ -2,6 +2,8 @@
 
 欢迎来到 **AI Art Engine `v9.0.0`** 仓库内技术文档索引（`docs/`）。
 
+- [Bot 消息中心与六平台接入](./BOTS.md) · 桌面会话控制、通知渠道、回调配置及自托管服务的账号隔离。
+
 - **面向创作者的图文手册与专题教程**：托管于静态官网 [`website/`](../website)（线上直达：<https://justin-sky.github.io/ai-art-engine/>，本地预览执行 `npm run site`）。
 - **面向开发者、插件作者与外部 Agent 集成的架构契约**：维护于本目录（`docs/*.md`）。
 - **项目概览与发布记录**：[中文 README](../README.md) · [English README](../README.en.md) · [CHANGELOG.md](../CHANGELOG.md) · [CONTRIBUTING.md](../CONTRIBUTING.md) · [LLM 检索摘要 (`llms.txt`)](https://justin-sky.github.io/ai-art-engine/llms.txt) · [LLM 全量技术参考 (`llms-full.txt`)](https://justin-sky.github.io/ai-art-engine/llms-full.txt)。

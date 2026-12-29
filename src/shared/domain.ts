@@ -677,6 +677,8 @@ export interface AppSettings {
   editor: {
     autoSaveEnabled: boolean
     autoSaveIntervalSec: number
+    /** 回复结束后在空聊天输入框中显示下一步建议，默认开启。 */
+    chatSuggestionsEnabled?: boolean
     /** 节点画布 SLG 全息战术特效开关；缺省为 true（默认开启） */
     canvasVfxEnabled?: boolean
     /** 节点画布动态天气系统与节点物理反馈开关；缺省为 true（默认开启） */
@@ -2587,6 +2589,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editor: {
     autoSaveEnabled: false,
     autoSaveIntervalSec: 30,
+    chatSuggestionsEnabled: true,
     canvasVfxEnabled: true,
     weatherSystemEnabled: true,
     weatherSfxEnabled: true,

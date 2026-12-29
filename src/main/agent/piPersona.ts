@@ -76,6 +76,7 @@ export interface BuildPiSystemPromptOptions {
   mode: ChatMode
   sandboxMode: HarnessSandboxMode
   workspaceRoot: string
+  isolated?: boolean
   projectMemory?: string | null
   toolsetDirectory?: ReadonlyArray<ToolsetDirectorySummary>
 }
@@ -104,6 +105,11 @@ export function buildPiSystemPrompt(opts: BuildPiSystemPromptOptions): string {
   )
 
   const canDraftWorkflow = mode === 'craft' && opts.allowWorkflowDraft && !opts.subagent
+  if (opts.isolated) {
+    lines.push(
+      'This session has its own Git worktree. Use project-relative paths there for all code edits, shell commands and tests. Older messages may refer to a different checkout. Leave changes in this worktree for the user to review and merge.'
+    )
+  }
   if (mode !== 'ask') {
     if ((opts.singleAgent && !opts.subagent) || opts.swarm) {
       lines.push(

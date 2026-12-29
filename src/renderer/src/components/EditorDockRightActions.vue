@@ -4,12 +4,37 @@
       v-if="isChatOnly && !isChatFullscreen"
       type="button"
       class="chat-workspace-toggle"
+      :title="t('studio.panel.showWorkspace')"
+      :aria-label="t('studio.panel.showWorkspace')"
       @pointerdown.stop
       @mousedown.stop
       @dblclick.stop
-      @click.stop="showWorkspace"
+      @click.stop="setWorkspaceVisible(true)"
     >
-      {{ t('studio.panel.showWorkspace') }}
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
+        <rect
+          x="1.5"
+          y="2.5"
+          width="13"
+          height="11"
+          rx="2"
+          stroke="currentColor"
+          stroke-width="1.3"
+        />
+        <rect x="5" y="4" width="6" height="8" rx="0.6" fill="currentColor" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="chat-tab-settings-btn"
+      :title="t('settings.title')"
+      :aria-label="t('settings.title')"
+      @pointerdown.stop
+      @mousedown.stop
+      @dblclick.stop
+      @click.stop="openSettingsPanel()"
+    >
+      <SettingsGearIcon :size="12" />
     </button>
     <button
       type="button"
@@ -23,14 +48,7 @@
       @dblclick.stop
       @click.stop="onToggle"
     >
-      <svg
-        class="chat-tab-fs-svg"
-        viewBox="0 0 16 16"
-        width="13"
-        height="13"
-        fill="none"
-        aria-hidden="true"
-      >
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" aria-hidden="true">
         <path
           v-if="!isChatFullscreen"
           d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"
@@ -48,9 +66,6 @@
           stroke-linejoin="round"
         />
       </svg>
-      <span class="chat-tab-fs-label">
-        {{ isChatFullscreen ? t('studio.fullscreen.exit') : t('studio.fullscreen.enter') }}
-      </span>
     </button>
   </div>
 </template>
@@ -58,8 +73,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { DockviewGroupPanel, IDockviewPanel } from 'dockview-vue'
+import { useSettingsPanelNavigator } from '../composables/useSettingsPanelNavigator'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { useWorkspaceFullscreen } from '../composables/useWorkspaceFullscreen'
+import SettingsGearIcon from './icons/SettingsGearIcon.vue'
 
 type HeaderActionParams = {
   group?: DockviewGroupPanel
@@ -72,7 +89,8 @@ const props = defineProps<{
 }>()
 
 const { t } = useStudioI18n()
-const { isChatFullscreen, toggleChatFullscreen, isChatOnly, showWorkspace } =
+const { openSettingsPanel } = useSettingsPanelNavigator()
+const { isChatFullscreen, toggleChatFullscreen, isChatOnly, setWorkspaceVisible } =
   useWorkspaceFullscreen()
 
 const groupRef = shallowRef<DockviewGroupPanel | null>(null)
@@ -132,9 +150,7 @@ onBeforeUnmount(() => {
 const isChatGroup = computed(() => activePanelId.value === 'chat')
 
 const buttonTitle = computed(() =>
-  isChatFullscreen.value
-    ? t('studio.fullscreen.exitChatTitle')
-    : t('studio.fullscreen.enterChatTitle')
+  isChatFullscreen.value ? t('studio.fullscreen.exit') : t('studio.fullscreen.enter')
 )
 
 function onToggle(): void {
@@ -152,22 +168,18 @@ function onToggle(): void {
 }
 
 .chat-workspace-toggle,
+.chat-tab-settings-btn,
 .chat-tab-fullscreen-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  width: 22px;
   height: 22px;
-  padding: 0 7px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--bg-elevated);
   color: var(--text-muted);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
   transition:
@@ -177,10 +189,15 @@ function onToggle(): void {
 }
 
 .chat-workspace-toggle:hover,
+.chat-tab-settings-btn:hover,
 .chat-tab-fullscreen-btn:hover {
   color: var(--text);
   background: var(--bg-hover);
   border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+}
+
+.chat-tab-settings-btn .settings-gear-icon {
+  color: inherit;
 }
 
 .chat-tab-fullscreen-btn.is-active {
@@ -189,12 +206,8 @@ function onToggle(): void {
   border-color: var(--accent);
 }
 
-.chat-tab-fs-svg {
+.editor-dock-right-actions svg {
   flex-shrink: 0;
   display: block;
-}
-
-.chat-tab-fs-label {
-  line-height: 1;
 }
 </style>

@@ -3,9 +3,10 @@ import { computed } from 'vue'
 import type { AgentWorkflow } from '@shared/agentWorkflow'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { workflowLabels } from '../i18n/locales/chatWorkflowPane'
+import WorkflowStar from './WorkflowStar.vue'
 
 const props = defineProps<{ workflow: AgentWorkflow; busy: boolean }>()
-defineEmits<{ open: []; control: [action: 'start' | 'resume' | 'retry'] }>()
+defineEmits<{ open: []; favorites: []; control: [action: 'start' | 'resume' | 'retry'] }>()
 const { t, locale } = useStudioI18n()
 const l = computed(() => workflowLabels(locale.value))
 const done = computed(() => props.workflow.nodes.filter((n) => n.status === 'completed').length)
@@ -42,6 +43,7 @@ const action = computed(() => {
       </svg>
       <strong :title="workflow.title">{{ workflow.title }}</strong>
       <small>{{ l.completed }} {{ done }} / {{ workflow.nodes.length }}</small>
+      <WorkflowStar :source="workflow" :disabled="busy" @manage="$emit('favorites')" />
     </header>
     <div class="segments">
       <span
