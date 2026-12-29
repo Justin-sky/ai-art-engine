@@ -744,6 +744,7 @@ export default {
         magicrouter: '获取 MagicRouter API Key（mr- 开头）：',
         newapi: 'NewAPI 面板 → 令牌 → 添加令牌，复制 sk- 开头的那串：',
         atlascloud: '获取 Atlas Cloud API Key：',
+        martllm: '获取 MartLLM API Key（mart_ 开头）：',
         loopling: '获取 loopling API Key（lpl_ 开头）：',
         haryai: '获取 HaryAI API Key：',
         tripo: '获取 Tripo API Key：',
@@ -945,6 +946,13 @@ export default {
           'Atlas Cloud 文生图 / 图片编辑：异步 POST /api/v1/model/generateImage 后轮询 prediction；参考图走编辑类模型的 images 字段；目录由公开的 /api/v1/models 拉取。',
         video:
           'Atlas Cloud 视频（文生视频 / 图生视频）：异步 POST /api/v1/model/generateVideo 后轮询 GET /api/v1/model/prediction/{id}；各模型参数名不同，只发送你设置过的选项。'
+      },
+      martllmModalityHint: {
+        text: 'MartLLM（OpenAI 兼容）：/v1/chat/completions；目录由 GET /v1/models 拉取。',
+        image:
+          'MartLLM 图片：POST /v1/images/generations；参考图放在 input_images（链接或本地图片），图片随答复返回。',
+        video:
+          'MartLLM 视频：异步 POST /v1/video/generations 后轮询；模型不支持的时长、画幅或分辨率会改为最接近的一档；失败的任务不计费。'
       },
       looplingModalityHint: {
         video:
