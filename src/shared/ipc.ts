@@ -1208,6 +1208,8 @@ export interface HarnessRunInput {
   }
   gameDevelopment?: GameBinding
   agents?: import('./agents').AgentPlan
+  /** Manual @Codex only. Read the chat's project and explicitly referenced skills. */
+  projectAgent?: 'codex'
   /** Manual @mention only. Pin the current Studio canvas before the turn can be queued. */
   canvasAgent?: { assetId: string; projectRoot: string }
   /** Explicit opt-in for native Pi delegation on this interactive Craft turn only. */
@@ -2776,7 +2778,7 @@ export interface StudioApi {
   writeDshSkillsTemplate: () => Promise<DshSkillsTemplateResult>
 
   /** Skills：查询本次会话可用技能清单（含完整 Claude Code 元数据，供 `/` 斜杠菜单与技能调试视图使用） */
-  getSessionSkills: () => Promise<SessionSkill[]>
+  getSessionSkills: (workspace?: string) => Promise<SessionSkill[]>
 
   /** Skills：探测 GitHub 仓库或子目录中的 Claude Code 技能清单 */
   inspectGitHubSkills: (input: { url: string }) => Promise<GitHubSkillInspectResult>

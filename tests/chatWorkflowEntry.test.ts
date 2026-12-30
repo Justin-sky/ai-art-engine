@@ -29,7 +29,9 @@ describe('对话面板：技能与工作流统一入口', () => {
 
   it('面板同时列本机已安装工作流与独立技能，不是远端目录或内置预设', () => {
     expect(CHAT).toContain('listInstalledWorkflows()')
-    expect(CHAT).toContain('getSessionSkills()')
+    expect(CHAT).toContain('getSessionSkills(root)')
+    expect(CHAT).toContain('if (root === skillWorkspace.value) sessionSkills.value = skills')
+    expect(CHAT).toContain("!slashSkillsOnly.value || s.kind !== 'builtin'")
     // 不该去拉远端目录：这是本机已装内容的入口
     expect(CHAT).not.toContain('fetchSkillMarket')
   })

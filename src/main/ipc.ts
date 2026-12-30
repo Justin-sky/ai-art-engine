@@ -897,7 +897,7 @@ export function registerIpcHandlers(): void {
   handle(IpcChannels.SKILLS_GET_INFO, () => getDshSkillsInfo())
   handle(IpcChannels.SKILLS_OPEN_DIR, () => openDshSkillsDir())
   handle(IpcChannels.SKILLS_WRITE_TEMPLATE, () => writeDshSkillsTemplate())
-  handle(IpcChannels.SKILLS_GET_SESSION, () => getSessionSkills())
+  handle(IpcChannels.SKILLS_GET_SESSION, (workspace?: string) => getSessionSkills(workspace))
   handle(IpcChannels.SKILLS_INSPECT_GITHUB, (input: { url: string }) =>
     inspectGitHubSkillSource(input)
   )

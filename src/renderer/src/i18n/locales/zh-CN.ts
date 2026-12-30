@@ -1979,7 +1979,10 @@ export default {
       // 注意：vue-i18n 会把消息开头（token 起始）的 @ 解析为 linked format，须用 {'@'} 转义
       mentionTitle: '引用资产',
       mentionAgentTitle: '选择本机 Agent 或引用资产',
-      mentionAgentHint: '所选本机客户端会收到任务和当前画布信息。编辑和运行可按次或按对话授权。',
+      mentionAgentHint:
+        'Codex 可使用技能只读分析对话所属的工程。操作画布时，所选客户端会收到当前画布信息。',
+      mentionProjectTarget:
+        'Codex 将只读分析工程「{project}」，并接收你引用的技能说明和相关文件片段。',
       mentionAgentTarget:
         '发送后，{agent} 将收到任务和画布「{canvas}」的信息。编辑和运行可按次或按对话授权。',
       canvasApprovalScope:

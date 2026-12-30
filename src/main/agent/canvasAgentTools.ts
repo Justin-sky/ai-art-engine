@@ -1,5 +1,9 @@
 import { relative } from 'node:path'
-import { canvasAgentLabel, parseCanvasAgentMention } from '@shared/canvasAgentMention'
+import {
+  canvasAgentLabel,
+  manualAgentTask,
+  parseCanvasAgentMention
+} from '@shared/canvasAgentMention'
 import { isDraftAssetId } from '@shared/domain'
 import { defErr, defErrSimple, fail, formatBi } from '@shared/errors/appError'
 import type { HarnessRunInput } from '@shared/ipc'
@@ -15,23 +19,12 @@ export const invalidCanvasTurn = defErrSimple(
   'Open a canvas in this Craft chat’s project and mention one local agent with a task.'
 )
 
-/** Only a manual, single-turn mention can opt into canvas access. No agent plan inherits it. */
-export function resolveCanvasAgentTurn(input: HarnessRunInput, openRoot: string) {
-  const target = input.canvasAgent
+/** Only manual, single-turn mentions can opt into a local client. */
+export function resolveManualAgentTurn(input: HarnessRunInput) {
   const mention = typeof input.task === 'string' && parseCanvasAgentMention(input.task)
   if (
-    !target ||
-    typeof target.assetId !== 'string' ||
-    !target.assetId.trim() ||
-    target.assetId !== target.assetId.trim() ||
-    ['current', 'active'].includes(target.assetId) ||
-    target.projectRoot !== openRoot ||
-    (!openRoot && !isDraftAssetId(target.assetId)) ||
     (input.workspace !== undefined && typeof input.workspace !== 'string') ||
-    (openRoot && input.workspace && relative(openRoot, input.workspace) !== '') ||
     !mention ||
-    !mention.task ||
-    parseCanvasAgentMention(mention.task) ||
     !input.sessionId?.trim() ||
     input.sessionId.trim() === '__default__' ||
     input.mode !== 'craft' ||
@@ -51,7 +44,32 @@ export function resolveCanvasAgentTurn(input: HarnessRunInput, openRoot: string)
     input.persistentGoalId
   )
     return
-  return { ...mention, assetId: target.assetId, projectRoot: target.projectRoot }
+  const task = manualAgentTask(mention)
+  return task ? { mention, task } : undefined
+}
+
+export function resolveCanvasAgentTurn(input: HarnessRunInput, openRoot: string) {
+  const target = input.canvasAgent
+  const turn = resolveManualAgentTurn(input)
+  if (
+    !turn ||
+    input.projectAgent !== undefined ||
+    !target ||
+    typeof target.assetId !== 'string' ||
+    !target.assetId.trim() ||
+    target.assetId !== target.assetId.trim() ||
+    ['current', 'active'].includes(target.assetId) ||
+    target.projectRoot !== openRoot ||
+    (!openRoot && !isDraftAssetId(target.assetId)) ||
+    (openRoot && input.workspace && relative(openRoot, input.workspace) !== '')
+  )
+    return
+  return {
+    id: turn.mention.id,
+    task: turn.task,
+    assetId: target.assetId,
+    projectRoot: target.projectRoot
+  }
 }
 
 type Turn = NonNullable<ReturnType<typeof resolveCanvasAgentTurn>>

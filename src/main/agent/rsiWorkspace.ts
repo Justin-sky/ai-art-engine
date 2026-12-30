@@ -82,7 +82,7 @@ function normalize(path: string): string {
   return normalized
 }
 
-function checkText(value: string): number {
+export function checkProjectText(value: string): number {
   if (typeof value !== 'string') throw fail(invalid)
   if (value.length > MAX_FILE || Buffer.byteLength(value) > MAX_FILE) throw fail(limit)
   if (
@@ -117,7 +117,7 @@ function validate(files: Originals, snapshot = false): void {
     const content = files[path]
     if (snapshot && content === null) continue
     if (content === null) throw fail(invalid)
-    size += checkText(content)
+    size += checkProjectText(content)
     if (size > MAX_TOTAL * multiplier) throw fail(limit)
   }
 }
@@ -276,7 +276,7 @@ export class RsiWorkspace {
       const data = await bytes(handle)
       const text = data.toString('utf8')
       if (!Buffer.from(text).equals(data)) throw fail(invalid)
-      checkText(text)
+      checkProjectText(text)
       return text
     } finally {
       await handle.close()
@@ -309,7 +309,7 @@ export class RsiWorkspace {
   async read(raw: string, files: RsiFiles): Promise<string> {
     const path = this.path(raw)
     if (Object.hasOwn(files, path)) {
-      checkText(files[path])
+      checkProjectText(files[path])
       return files[path]
     }
     const value = await this.original(path)
@@ -320,7 +320,7 @@ export class RsiWorkspace {
   async stage(files: RsiFiles, raw: string, content: string): Promise<RsiFiles> {
     if (this.committing) throw fail(conflict)
     const path = this.path(raw)
-    checkText(content)
+    checkProjectText(content)
     const before = await this.original(path)
     const next = { ...files }
     if (before === content) delete next[path]

@@ -2041,7 +2041,9 @@ export default {
       mentionTitle: 'Reference assets',
       mentionAgentTitle: 'Choose a local agent or reference assets',
       mentionAgentHint:
-        'The selected local client receives your task and canvas details. Approve edits and runs individually or for this chat.',
+        'Codex can use skills to analyze this chat’s project in read-only mode. Canvas tasks share the active canvas with the selected client.',
+      mentionProjectTarget:
+        'Codex will analyze “{project}” in read-only mode and receive the referenced skill instructions and relevant file excerpts.',
       mentionAgentTarget:
         'Sending shares this task and details of “{canvas}” with {agent}. Approve edits and runs individually or for this chat.',
       canvasApprovalScope:

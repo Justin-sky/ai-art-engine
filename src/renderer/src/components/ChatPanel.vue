@@ -20,7 +20,12 @@ import {
   type AgentPlan,
   type ExternalAgentId
 } from '@shared/agents'
-import { canvasAgentLabel, parseCanvasAgentMention } from '@shared/canvasAgentMention'
+import {
+  canvasAgentLabel,
+  parseCanvasAgentMention,
+  type AgentMention
+} from '@shared/canvasAgentMention'
+import { agentMentionTarget, type AgentMentionTarget } from '../features/chat/agentMentionTarget'
 import { agentRunOptions, needsPi, swarmCommand } from '../features/chat/agents'
 import {
   canStartWorkflow,
@@ -37,7 +42,6 @@ import type {
   HarnessCanvasEventView,
   HarnessEvent,
   HarnessGoalView,
-  HarnessRunInput,
   HarnessScheduleView,
   HarnessStatus,
   HarnessSubagentView,
@@ -979,6 +983,7 @@ const SLASH_COMMANDS: readonly SlashCommandDef[] = [
 const slashOpen = ref(false)
 const slashIndex = ref(0)
 const slashFilter = ref('')
+const slashSkillsOnly = ref(false)
 
 const slashItems = computed<SlashMenuItem[]>(() => {
   const q = slashFilter.value.trim().toLowerCase()
@@ -988,7 +993,7 @@ const slashItems = computed<SlashMenuItem[]>(() => {
         (c) => c.name.toLowerCase().includes(q) || (c.id === 'swarm' && q === 'swam')
       )
   const skillItems: SlashSkillItem[] = sessionSkills.value
-    .filter((s) => s.userInvocable !== false)
+    .filter((s) => s.userInvocable !== false && (!slashSkillsOnly.value || s.kind !== 'builtin'))
     .filter(
       (s) =>
         !q ||
@@ -1004,7 +1009,7 @@ const slashItems = computed<SlashMenuItem[]>(() => {
       ...(s.argumentHint ? { argumentHint: s.argumentHint } : {}),
       ...(s.context ? { skillContext: s.context } : {})
     }))
-  return [...builtins, ...skillItems]
+  return slashSkillsOnly.value ? skillItems : [...builtins, ...skillItems]
 })
 
 function closeSlashMenu(): void {
@@ -1013,11 +1018,16 @@ function closeSlashMenu(): void {
   slashIndex.value = 0
 }
 
-/** 光标前是否正在输入斜杠指令（行首或换行后的 `/xxx`） */
-function matchSlashInput(before: string): { filter: string } | null {
-  const m = /(?:^|\n)\/([a-zA-Z0-9_-]*)$/.exec(before)
+/** After @Codex only offer skills, never local commands such as /clear. */
+function matchSlashInput(before: string) {
+  const mention = parseCanvasAgentMention(before)
+  const skillsOnly = mention?.id === 'codex'
+  if (skillsOnly && /\s$/.test(before)) return null
+  const m = skillsOnly
+    ? /^\/([a-zA-Z0-9._-]*)$/.exec(mention.task)
+    : /(?:^|\n)\/([a-zA-Z0-9._-]*)$/.exec(before)
   if (!m) return null
-  return { filter: m[1] ?? '' }
+  return { filter: m[1] ?? '', skillsOnly }
 }
 
 function updateSlashMenuFromCursor(): void {
@@ -1031,6 +1041,7 @@ function updateSlashMenuFromCursor(): void {
     return
   }
   slashFilter.value = hit.filter
+  slashSkillsOnly.value = hit.skillsOnly
   if (!slashOpen.value) {
     slashOpen.value = true
     slashIndex.value = 0
@@ -1047,7 +1058,7 @@ function replaceSlashToken(replacement: string): void {
   el.focus()
   const before = textBeforeCursor()
   const sel = window.getSelection()
-  const m = before.match(/\/[a-zA-Z0-9_-]*$/)
+  const m = before.match(/\/[a-zA-Z0-9._-]*$/)
   if (sel && sel.rangeCount > 0 && m) {
     const r = sel.getRangeAt(0)
     if (r.endOffset >= m[0].length) {
@@ -2210,8 +2221,10 @@ function workflowLoadedHits(workflow: InstalledWorkflowRecordView): number {
 }
 
 async function refreshSessionSkills(): Promise<void> {
+  const root = skillWorkspace.value
   try {
-    sessionSkills.value = await window.studio.getSessionSkills()
+    const skills = await window.studio.getSessionSkills(root)
+    if (root === skillWorkspace.value) sessionSkills.value = skills
   } catch {
     // 技能清单拉取失败不阻塞对话，保持上次快照
   }
@@ -2326,7 +2339,7 @@ const listRef = ref<HTMLElement | null>(null)
 interface QueueItem {
   id: number
   text: string
-  canvasAgent?: HarnessRunInput['canvasAgent']
+  agentTarget?: AgentMentionTarget
   /** 来源消息下标（重发时用于按钮反馈）；手输的消息为 null */
   sourceIndex: number | null
   automation?: boolean
@@ -2610,15 +2623,27 @@ const favoritesLabel = computed(() => workflowLabels(locale.value).favorites)
 const handoffSource = ref<string>()
 const agentModels = ref<Partial<Record<import('@shared/agents').ExternalAgentId, string[]>>>({})
 const agentLabels = computed(() => localAgentLabels(locale.value))
-const canvasRecipient = computed(() => parseCanvasAgentMention(draft.value)?.id)
-const canvasNotice = computed(() => {
-  const id = canvasRecipient.value
-  if (!id) return ''
+const agentMention = computed(() => parseCanvasAgentMention(draft.value))
+function currentAgentTarget(mention: AgentMention) {
+  return agentMentionTarget(
+    mention,
+    getSessionWorkspace(activeId.value),
+    project.rootPath ?? '',
+    activeAgentCanvas
+  )
+}
+const agentNotice = computed(() => {
+  const mention = agentMention.value
+  if (!mention) return ''
   if (mode.value !== 'craft') return t('studio.chat.agents.craftOnly')
-  const canvas = activeAgentCanvas()
-  return canvas
-    ? t('studio.chat.mentionAgentTarget', { agent: canvasAgentLabel(id), canvas: canvas.name })
-    : agentLabels.value.canvasRequired
+  const target = currentAgentTarget(mention)
+  if (typeof target === 'string') return agentLabels.value[target]
+  return target.kind === 'project'
+    ? t('studio.chat.mentionProjectTarget', { project: workspaceLabel.value })
+    : t('studio.chat.mentionAgentTarget', {
+        agent: canvasAgentLabel(mention.id),
+        canvas: target.name
+      })
 })
 const handoffFlow = computed(() => {
   const w = activeWorkflow.value
@@ -2787,7 +2812,7 @@ function enqueueSend(
   targetSessionId: string = activeId.value,
   automation = false,
   runModel = modelForRun(getSessionById(targetSessionId)),
-  canvasAgent?: HarnessRunInput['canvasAgent']
+  agentTarget?: AgentMentionTarget
 ): void {
   // 从检查点恢复不带新消息。主进程已在执行时不能将空白任务排到下一轮。
   if (!text.trim()) return
@@ -2798,7 +2823,7 @@ function enqueueSend(
     sourceIndex,
     automation,
     runModel,
-    canvasAgent,
+    agentTarget,
     forcing: false
   })
   if (!targetSessionId || targetSessionId === activeId.value) {
@@ -2983,6 +3008,11 @@ const fileWorkspace = computed(() => {
 const workspace = computed(() =>
   agentWorkspace.value ? fileWorkspace.value : status.value?.workspace?.trim() || ''
 )
+const skillWorkspace = computed(() => fileWorkspace.value || agentWorkspace.value)
+watch(skillWorkspace, () => {
+  sessionSkills.value = []
+  void refreshSessionSkills()
+})
 watch(
   [activeId, agentWorkspace],
   ([sessionId, root]) => {
@@ -4193,7 +4223,6 @@ watch(currentProjectChatScope, (nextScope, prevScope) => {
   loadHistory(nextScope)
   loadActiveMessages()
   void nextTick(() => retryUnresolvedChatImages())
-  void refreshSessionSkills()
   void refreshInstalledWorkflows()
   void refreshStatus()
 })
@@ -5310,7 +5339,7 @@ async function runTask(
   options: {
     bot?: { scope: string; workspace: string; expiresAt: number }
     workflow?: AgentWorkflow
-    canvasAgent?: HarnessRunInput['canvasAgent']
+    agentTarget?: AgentMentionTarget
     sourceIndex?: number
     sessionId?: string
     swarmFollowUp?: string
@@ -5332,18 +5361,18 @@ async function runTask(
   const session = getSessionById(targetSessionId)
   const runModel = options.runModel ?? modelForRun(session)
   const workflow = options.workflow
-  const canvasAgent = options.canvasAgent
+  const agentTarget = options.agentTarget
   const sourceIndex = options.sourceIndex ?? null
   const planning = !options.automation && !options.resume && /^\/workflow\s+/i.test(text.trim())
 
   if (rt.running || rt.preparingTask || (isForeground() && preparingTask)) {
     if (workflow || options.bot) return
-    enqueueSend(text, sourceIndex, targetSessionId, options.automation, runModel, canvasAgent)
+    enqueueSend(text, sourceIndex, targetSessionId, options.automation, runModel, agentTarget)
     return
   }
   const effectiveMode = options.resume ? 'craft' : isForeground() ? mode.value : rt.mode
   const team = options.resume?.agents
-  const external = !!team || !!canvasAgent
+  const external = !!team || !!agentTarget
   if (team && (options.automation || options.resume?.reason === 'auto' || !validAgentPlan(team))) {
     if (isForeground())
       pushStatus(
@@ -5355,6 +5384,10 @@ async function runTask(
   // Pin the owning session's project before preflight. An empty path intentionally
   // keeps standalone runs in the default chat directory, even after a tab switch.
   const effectiveWorkspace = team?.remote ? '' : getSessionWorkspace(targetSessionId)
+  if (agentTarget?.kind === 'project' && agentTarget.workspace !== effectiveWorkspace) {
+    if (isForeground()) pushStatus(agentLabels.value.local, 'warn')
+    return
+  }
   let executionWorkspace = effectiveWorkspace
   if (team?.remote) {
     pushStatus(t('studio.chat.agents.remoteUnavailable'), 'warn')
@@ -5369,7 +5402,7 @@ async function runTask(
         options.automation
       )
     : executionOptions(
-        workflow || planning || options.bot || canvasAgent
+        workflow || planning || options.bot || agentTarget
           ? null
           : options.resume?.rsi
             ? { persistentMode: true, rsi: options.resume.rsi }
@@ -5398,7 +5431,8 @@ async function runTask(
   rt.justFinished = false
   rt.running = true
   rt.preparingTask = true
-  rt.canvasAgent = !!canvasAgent
+  rt.agents = external
+  rt.canvasAgent = agentTarget?.kind === 'canvas'
   if (isForeground()) {
     lastRoundOutcome.value = 'idle'
     preparingTask = true
@@ -5432,7 +5466,7 @@ async function runTask(
     !options.automation &&
     !options.resume &&
     !team?.remote &&
-    !canvasAgent &&
+    !agentTarget &&
     !isClaudeDrawing(team, text) &&
     !text.trimStart().startsWith('/')
       ? previewPane.value?.gameContext
@@ -5448,13 +5482,13 @@ async function runTask(
     if (isSessionRunningInMain(targetSessionId)) {
       rt.running = true
       if (workflow || options.bot) return
-      enqueueSend(text, sourceIndex, targetSessionId, options.automation, runModel, canvasAgent)
+      enqueueSend(text, sourceIndex, targetSessionId, options.automation, runModel, agentTarget)
       return
     }
     // 环境未就绪时不静默丢弃：把原因作为状态消息告知用户
     if (
       !ready.value &&
-      !canvasAgent &&
+      !agentTarget &&
       (workflow
         ? workflow.nodes.some((n) => n.agent === 'pi' && n.status !== 'completed')
         : needsPi(team))
@@ -5491,7 +5525,6 @@ async function runTask(
       rt.mode = 'craft'
     }
     rt.rsi = !!executionInput.rsi
-    rt.agents = external
     rt.subagents = []
     rt.swarmRound =
       !workflow &&
@@ -5531,8 +5564,8 @@ async function runTask(
     }
     // The harness takes the original project as identity. Snapshot, preview and
     // prompt paths must use the same checkout that will receive tool writes.
-    if (effectiveWorkspace && !rt.rsi && !canvasAgent && !isClaudeDrawing(team, text)) {
-      const writable = effectiveMode !== 'ask'
+    if (effectiveWorkspace && !rt.rsi && !rt.canvasAgent && !isClaudeDrawing(team, text)) {
+      const writable = effectiveMode !== 'ask' && agentTarget?.kind !== 'project'
       const tree = await trees.request({
         action: writable ? 'prepare' : 'status',
         sessionId: targetSessionId,
@@ -5571,7 +5604,7 @@ async function runTask(
     return
   }
   rt.gitRound =
-    !executionWorkspace || canvasAgent || isClaudeDrawing(team, text)
+    !executionWorkspace || agentTarget || isClaudeDrawing(team, text)
       ? undefined
       : {
           workspace: executionWorkspace,
@@ -5626,7 +5659,7 @@ async function runTask(
     }
     if (
       editorPreferences.chatSuggestionsEnabled.value &&
-      !canvasAgent &&
+      !agentTarget &&
       !options.automation &&
       !options.bot &&
       !options.resume &&
@@ -5652,8 +5685,9 @@ async function runTask(
       ...(continuation ? { continuation } : {}),
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
-      ...(!canvasAgent && needsPi(team) ? runModel : {}),
-      ...(canvasAgent ? { canvasAgent: { ...canvasAgent } } : {}),
+      ...(!agentTarget && needsPi(team) ? runModel : {}),
+      ...(agentTarget?.kind === 'canvas' ? { canvasAgent: { ...agentTarget.canvasAgent } } : {}),
+      ...(agentTarget?.kind === 'project' ? { projectAgent: 'codex' as const } : {}),
       ...executionInput,
       ...(rt.swarmRound && !gameDevelopment
         ? {
@@ -5754,25 +5788,15 @@ function setSwarm(enable: boolean): boolean {
  * automated prompts, workflow output, a queued task's later UI state or a bot. */
 async function sendManualTask(text: string, sourceIndex?: number): Promise<void> {
   const mention = parseCanvasAgentMention(text)
-  let canvasAgent: HarnessRunInput['canvasAgent']
+  let agentTarget: AgentMentionTarget | undefined
   if (mention) {
     if (mode.value !== 'craft') return pushStatus(t('studio.chat.agents.craftOnly'), 'warn')
-    if (!mention.task || parseCanvasAgentMention(mention.task))
-      return pushStatus(agentLabels.value.canvasRequest, 'warn')
-    const canvas = activeAgentCanvas()
-    const root = project.rootPath ?? ''
-    const workspace = getSessionWorkspace(activeId.value)
-    if (
-      !canvas ||
-      (workspace &&
-        root &&
-        fileKey({ path: '', workspace }) !== fileKey({ path: '', workspace: root }))
-    )
-      return pushStatus(agentLabels.value.canvasRequired, 'warn')
-    canvasAgent = { assetId: canvas.assetId, projectRoot: root }
+    const target = currentAgentTarget(mention)
+    if (typeof target === 'string') return pushStatus(agentLabels.value[target], 'warn')
+    agentTarget = target
   }
   if (sourceIndex === undefined) resetEditor()
-  await runTask(text, { sourceIndex, canvasAgent })
+  await runTask(text, { sourceIndex, agentTarget })
 }
 
 async function onSend(): Promise<void> {
@@ -5893,6 +5917,7 @@ async function abortCurrentRun(): Promise<void> {
     .slice(sessionStart)
     .some((m) => m?.kind === 'tool' && m.key.startsWith('mcp:') && m.state === 'start')
   function stopCanvasTasks(): void {
+    if (rt.agents && !rt.canvasAgent) return
     if (!rt.canvasAgent && backgroundRunningCount.value === 0) {
       abortPendingMcpTasks()
     } else if (targetSid && (rt.canvasAgent || hasOwnRunningMcpCard)) {
@@ -5920,7 +5945,7 @@ async function abortCurrentRun(): Promise<void> {
     if (!targetSid || targetSid === activeId.value) {
       preparingTask = false
       running.value = false
-      if (!rt.rsi && !rt.canvasAgent) void captureRoundOutputs()
+      if (!rt.rsi && !rt.agents) void captureRoundOutputs()
     }
     void refreshStatus()
   }
@@ -5972,7 +5997,7 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   try {
     await refreshStatus()
     if (rt.running || rt.preparingTask || (fg && preparingTask)) return
-    if (!ready.value && !item.canvasAgent) {
+    if (!ready.value && !item.agentTarget) {
       pushStatus(status.value?.message ?? t('studio.chat.unavailable'), 'error')
       return
     }
@@ -5990,13 +6015,13 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   if (!dequeued) return
   await runTask(dequeued.text, {
     automation: dequeued.automation,
-    canvasAgent: dequeued.canvasAgent,
+    agentTarget: dequeued.agentTarget,
     runModel: dequeued.runModel,
     ...(dequeued.sourceIndex === null ? {} : { sourceIndex: dequeued.sourceIndex }),
     ...(sid ? { sessionId: sid } : {})
   })
   if (
-    !dequeued.canvasAgent &&
+    !dequeued.agentTarget &&
     !rt.running &&
     !rt.preparingTask &&
     !(fg && preparingTask) &&
@@ -6027,13 +6052,13 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
     }
     await runTask(item.text, {
       automation: item.automation,
-      canvasAgent: item.canvasAgent,
+      agentTarget: item.agentTarget,
       runModel: item.runModel,
       ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
       ...(targetSid ? { sessionId: targetSid } : {})
     })
     if (
-      !item.canvasAgent &&
+      !item.agentTarget &&
       !rt.running &&
       !rt.preparingTask &&
       !preparingTask &&
@@ -6066,13 +6091,13 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
   }
   await runTask(item.text, {
     automation: item.automation,
-    canvasAgent: item.canvasAgent,
+    agentTarget: item.agentTarget,
     runModel: item.runModel,
     ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
     ...(targetSid ? { sessionId: targetSid } : {})
   })
   if (
-    !item.canvasAgent &&
+    !item.agentTarget &&
     !rt.running &&
     !rt.preparingTask &&
     !preparingTask &&
@@ -6139,7 +6164,7 @@ async function onSteerNow(): Promise<void> {
 async function onSteerQueued(id: number): Promise<void> {
   const sessionId = activeId.value
   const item = sendQueue.value.find((q) => q.id === id)
-  if (!item || item.canvasAgent) return
+  if (!item || item.agentTarget) return
   if (running.value && typeof window.studio?.steerHarnessTurn === 'function') {
     const res = await window.studio
       .steerHarnessTurn({
@@ -8036,7 +8061,7 @@ onBeforeUnmount(() => {
               <span class="send-queue-actions">
                 <!-- Stage 1：盘中实时转向（不中断当前轮次，直接注入） -->
                 <button
-                  v-if="running && !item.canvasAgent"
+                  v-if="running && !item.agentTarget"
                   type="button"
                   class="queue-btn steer"
                   :disabled="item.forcing"
@@ -8467,8 +8492,8 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-        <div v-if="canvasNotice" class="canvas-recipient" role="status" :title="canvasNotice">
-          {{ canvasNotice }}
+        <div v-if="agentNotice" class="canvas-recipient" role="status" :title="agentNotice">
+          {{ agentNotice }}
         </div>
         <div v-if="referenced.length" class="mention-chips">
           <span v-for="item in referenced" :key="item.path" class="mention-chip" :title="item.path">
@@ -8725,7 +8750,7 @@ onBeforeUnmount(() => {
             </svg>
           </button>
           <button
-            v-if="running && draft.trim() && !canvasRecipient"
+            v-if="running && draft.trim() && !agentMention"
             type="button"
             class="btn steer-btn"
             :title="t('studio.chat.steerNowTitle')"
@@ -8818,7 +8843,7 @@ onBeforeUnmount(() => {
 
     <ChatAssetPicker
       :open="mentionOpen"
-      :allow-canvas-agent="mode === 'craft' && !canvasRecipient"
+      :allow-canvas-agent="mode === 'craft' && !agentMention"
       :excluded-paths="referenced.map((r) => r.path)"
       @agent="onCanvasAgentMention"
       @confirm="onMentionConfirm"

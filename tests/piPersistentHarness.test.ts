@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
@@ -36,10 +44,12 @@ vi.mock('../src/main/services/dshPaths', () => ({
   dshHome: () => desktop.home,
   dshSkillsDir: () => join(desktop.home, 'skills')
 }))
-vi.mock('../src/main/services/claudeSkillRuntime', () => ({
+vi.mock('../src/main/services/claudeSkillRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/main/services/claudeSkillRuntime')>()),
   cleanupLegacyDshSkills: vi.fn(),
   preprocessSkillInvocation: ({ taskText }: { taskText: string }) => ({ taskText })
 }))
+vi.mock('../src/main/services/skillMarketService', () => ({ listInstalledWorkflows: () => [] }))
 vi.mock('../src/main/services/githubSkillInstaller', () => ({}))
 vi.mock('../src/main/services/webArticleExtractService', () => ({}))
 vi.mock('../src/main/services/webSearchService', () => ({}))
@@ -1533,6 +1543,131 @@ describe('Explicit agent delegation', () => {
     task: '@Claude Code 画一张海报',
     canvasAgent: { assetId: 'draft:poster', projectRoot: '' }
   }
+  const projectTurn = (task: string): HarnessRunInput => ({
+    sessionId,
+    mode: 'craft',
+    workspace: join(desktop.home, 'project'),
+    task: '@Codex\u00a0' + task,
+    projectAgent: 'codex'
+  })
+
+  it('lists the same project skills that Codex can use after switching chats', async () => {
+    const local = projectTurn('/balance 查奖励')
+    const dir = join(local.workspace!, '.agents', 'skills', 'balance')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      '---\nname: balance\ndescription: Check balance\n---\nInspect the project-specific reward table.'
+    )
+    const run = await fake()
+    expect(service.getSessionSkills(local.workspace)).toContainEqual(
+      expect.objectContaining({ name: 'balance', scope: 'project' })
+    )
+    const other = join(desktop.home, 'other')
+    mkdirSync(other)
+    expect(service.getSessionSkills(other).some((s) => s.name === 'balance')).toBe(false)
+    expect((await service.runHarnessTask(local)).started).toBe(true)
+    expect((await service.runHarnessTask({ ...local, workspace: other })).started).toBe(true)
+    await waitForIdle()
+    expect(run).toHaveBeenCalledOnce()
+    expect(run.mock.calls[0][0].prompt).toContain('Inspect the project-specific reward table.')
+    expect(desktop.events.some((e) => e.type === 'error' && e.message.includes('balance'))).toBe(
+      true
+    )
+  })
+
+  it.each([
+    '使用工作流「游戏数值与关卡分析」（game-analysis）：可在画布上创建节点\u00a0使用对本项目进行分析',
+    '/game-analysis 分析当前项目'
+  ])('loads the selected skill and reads only the chat project for %s', async (task) => {
+    const run = await fake()
+    const turn = projectTurn(task)
+    const skill = join(desktop.home, 'skills', 'wf-game-analysis')
+    mkdirSync(skill, { recursive: true })
+    writeFileSync(
+      join(skill, 'SKILL.md'),
+      [
+        '---',
+        'name: wf-game-analysis',
+        'description: Level design',
+        '---',
+        'Compare progression against the stage reward curve.'
+      ].join('\n')
+    )
+    writeFileSync(join(turn.workspace!, 'stages.json'), '{"levelReward":4312}')
+    const mcp = await import('../src/main/services/mcpServerService')
+    const call = vi.mocked(mcp.callInProcessMcpTool).mockClear()
+    const trees = await import('../src/main/services/sessionWorktreeService')
+    const begin = vi.spyOn(trees, 'beginSessionWorkspace')
+    run.mockResolvedValueOnce({
+      text: JSON.stringify({ actions: [{ op: 'read', path: 'stages.json' }] })
+    })
+    expect(await service.runHarnessTask(turn)).toEqual({ started: true })
+    await waitForIdle()
+    expect(begin).toHaveBeenCalledWith({ sessionId, workspace: turn.workspace, writable: false })
+    expect(run).toHaveBeenCalledTimes(2)
+    const [first, second] = run.mock.calls.map(([input]) => input)
+    expect(first).toMatchObject({ id: 'codex', locked: true })
+    expect(first.prompt).toContain('This task is read-only')
+    expect(first.prompt).toContain('Compare progression against the stage reward curve.')
+    expect(second.prompt).toContain('4312')
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool',
+        name: 'skill',
+        detail: 'wf-game-analysis',
+        state: 'done'
+      })
+    )
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({ type: 'final', text: 'delegated' })
+    )
+    expect(call).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+    expect(desktop.questions).toHaveLength(0)
+
+    await service.runHarnessTask(projectTurn('继续分析'))
+    await waitForIdle()
+    expect(run.mock.calls[2][0].prompt).not.toContain(
+      'Compare progression against the stage reward curve.'
+    )
+  })
+
+  it('never downgrades a missing skill to a generic project or canvas task', async () => {
+    const run = await fake()
+    await service.runHarnessTask(projectTurn('/unknown-skill analyze'))
+    await waitForIdle()
+    expect(
+      desktop.events.some((e) => e.type === 'error' && e.message.includes('unknown-skill'))
+    ).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('restricts project mentions to manual read-only turns with a project and no canvas access', async () => {
+    const run = await fake()
+    const turn = projectTurn('分析本项目')
+    for (const override of [
+      { mode: 'ask' as const },
+      { workspace: '' },
+      { workspace: join(desktop.home, 'missing') },
+      { task: 'regular chat' },
+      { task: '@Claude review' },
+      { task: '@Codex @Claude review' },
+      { task: '@Codex 整理画布' },
+      { task: '@Codex /canvas Add a title' },
+      { agents: single },
+      { botScope: 'bot' },
+      { canvasAgent: canvasTurn.canvasAgent },
+      { canvasContext: 'studio-data' },
+      { swarm: true },
+      { persistentMode: true }
+    ]) {
+      expect((await service.runHarnessTask({ ...turn, ...override })).started).toBe(false)
+    }
+    expect((await service.runHarnessTask(turn, 'schedule')).started).toBe(false)
+    expect((await service.runHarnessJobWait(turn)).ok).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+  })
   it('routes an explicit mention through the canvas tools and confirms edit and execution separately', async () => {
     const run = await fake()
     const ops = [
