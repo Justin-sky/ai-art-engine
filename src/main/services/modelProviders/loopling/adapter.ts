@@ -1,17 +1,26 @@
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import axios, { type AxiosInstance } from 'axios'
 import type {
   CatalogModel,
+  GenerateImageInput,
+  GenerateImageResult,
   GenerateVideoInput,
   GenerateVideoJob,
   ModelModality,
   ModelProviderInstance
 } from '@shared/modelProvider'
 import { LOOPLING_DEFAULT_BASE_URL, normalizeVideoInputReference } from '@shared/modelProvider'
+import { rewriteAtMentionsForImagePrompt } from '@shared/modelProviders/imagePromptMentions'
 import { defErr, defErrSimple, fail } from '@shared/errors/appError'
 import { dataUrlToBytes } from '@shared/media/gifDecode'
 import type { ModelProviderAdapter, VideoPollResult } from '../types'
-import { createProviderHttpClient, readHttpError, sleep, trimBaseUrl } from '../http'
+import {
+  createProviderHttpClient,
+  LONG_GENERATE_TIMEOUT_MS,
+  readHttpError,
+  sleep,
+  trimBaseUrl
+} from '../http'
 import { PROVIDER_ERRORS } from '../catalog'
 
 type LooplingModel = {
@@ -28,6 +37,9 @@ type LooplingModel = {
     frames?: boolean
     last_frame?: boolean
     sound_always?: boolean
+    /** 仅图片模型 */
+    sizes?: string[]
+    max_reference_images?: number
   }
 }
 
@@ -60,31 +72,54 @@ const E_NO_FILE_ID = defErrSimple(
 const E_SUBMIT_UNCLEAR = defErr<{ detail: string }>(
   'provider.loopling.submit-unclear',
   ({ detail }) =>
-    `没有收到 loopling 的明确答复，视频可能已经开始生成并计费，请先到 https://loopling.ai/developers/usage 确认再重新生成：${detail}`,
+    `没有收到 loopling 的明确答复，这次生成可能已经开始并计费，请先到 https://loopling.ai/developers/usage 确认再重新生成：${detail}`,
   ({ detail }) =>
-    `No clear answer from loopling: the video may have started and be charged. Check https://loopling.ai/developers/usage before generating again: ${detail}`
+    `No clear answer from loopling: this generation may have started and be charged. Check https://loopling.ai/developers/usage before generating again: ${detail}`
 )
 
-/** 结果不明的提交：内容 → Idempotency-Key。再次提交同样内容时沿用，取回原任务而不是再生成一条 */
+/** 结果不明的提交：内容摘要 → Idempotency-Key。再次提交同样内容时沿用，取回原任务而不是再生成一份 */
 const unclearSubmits = new Map<string, string>()
 
-function createLooplingHttpClient(provider: ModelProviderInstance): AxiosInstance {
+function createLooplingHttpClient(
+  provider: ModelProviderInstance,
+  timeoutMs?: number
+): AxiosInstance {
   if (trimBaseUrl(provider.baseUrl) !== LOOPLING_DEFAULT_BASE_URL) throw fail(E_BASE_URL)
-  return createProviderHttpClient(provider)
+  return createProviderHttpClient(provider, timeoutMs)
 }
 
 async function readLooplingError(err: unknown): Promise<string> {
   return (await readHttpError(err)).slice(0, ERROR_MAX_CHARS)
 }
 
-/** loopling 自己的错误体即最终结果（未计费）；409、500、网关页面和断线都说明不了任务是否已创建 */
-function isFinalRefusal(err: unknown): boolean {
+/** loopling 自己的错误体即最终结果（未计费）；409、504（图片还没做完）、server_error、网关页面和断线都不是 */
+function isFinalRefusal(err: unknown, unclear: boolean): boolean {
   if (!axios.isAxiosError(err) || !err.response) return false
   const { status, data } = err.response
-  return Boolean(data?.error?.type && data.error.message) && status !== 409 && status !== 500
+  const { type, message } = data?.error ?? {}
+  if (!type || !message || type === 'server_error') return false
+  // 前一次结果不明时，401 / 403 / 429 也不算：它们在查 Idempotency-Key 之前就返回了
+  return ![409, 504, ...(unclear ? [401, 403, 429] : [])].includes(status)
 }
 
-function toCatalogModel(model: LooplingModel): CatalogModel {
+function toImageCatalogModel(model: LooplingModel): CatalogModel {
+  const limits = model.constraints ?? {}
+  return {
+    id: model.id,
+    name: model.label ?? model.id,
+    modality: 'image',
+    capabilities: {
+      supported_parameters: {
+        resolution: { values: limits.sizes ?? [] },
+        aspect_ratio: { values: limits.aspect_ratios ?? [] },
+        n: { min: 1, max: 4 },
+        input_references: { max: limits.max_reference_images ?? 0 }
+      }
+    }
+  }
+}
+
+function toVideoCatalogModel(model: LooplingModel): CatalogModel {
   const limits = model.constraints ?? {}
   const { min, max } = limits.duration_seconds ?? { min: 1, max: 0 }
   return {
@@ -154,13 +189,19 @@ async function buildVideoBody(
   return { ...body, ...references }
 }
 
-/** 一次生成只用一个 Idempotency-Key：结果不明时带着它重发同一请求，不会多生成一条 */
-async function createGeneration(
+/** 一次生成只用一个 Idempotency-Key：结果不明时带着它重发同一请求，不会多生成一份 */
+async function createGeneration<T, R>(
   client: AxiosInstance,
   provider: ModelProviderInstance,
-  body: Record<string, unknown>
-): Promise<LooplingGeneration & { id: string }> {
-  const content = JSON.stringify([provider.id, body])
+  action: 'videoSubmit' | 'imageGenerate',
+  path: string,
+  body: Record<string, unknown>,
+  read: (data: T) => R
+): Promise<R> {
+  // 参考图会以 data URL 放进 body，只记摘要
+  const content = createHash('sha256')
+    .update(JSON.stringify([provider.id, body]))
+    .digest('hex')
   const earlierKey = unclearSubmits.get(content)
   unclearSubmits.delete(content)
   const key = earlierKey ?? randomUUID()
@@ -170,17 +211,11 @@ async function createGeneration(
   for (let attempt = 1; attempt <= SUBMIT_MAX_ATTEMPTS; attempt++) {
     if (attempt > 1) await sleep(SUBMIT_RETRY_DELAY_MS)
     try {
-      const { data } = await client.post<LooplingGeneration>('/video/generations', body, {
-        headers: { 'Idempotency-Key': key }
-      })
-      if (data?.id) return { ...data, id: data.id }
-      throw fail(PROVIDER_ERRORS.noVideoTaskId)
+      const { data } = await client.post<T>(path, body, { headers: { 'Idempotency-Key': key } })
+      return read(data)
     } catch (err) {
       detail = await readLooplingError(err)
-      if (isFinalRefusal(err)) {
-        if (!unclear) throw fail(PROVIDER_ERRORS.actionFailed, { action: 'videoSubmit', detail })
-        break
-      }
+      if (isFinalRefusal(err, unclear)) throw fail(PROVIDER_ERRORS.actionFailed, { action, detail })
       unclear = true
     }
   }
@@ -209,13 +244,13 @@ export const looplingAdapter: ModelProviderAdapter = {
   },
 
   async fetchCatalog(provider, modality: ModelModality): Promise<CatalogModel[]> {
-    if (modality !== 'video') return []
+    if (modality !== 'image' && modality !== 'video') return []
     const client = createLooplingHttpClient(provider)
     try {
       const { data } = await client.get<{ data?: LooplingModel[] }>('/models')
       return (data.data ?? [])
-        .filter((model) => model.type === 'video' && model.available !== false)
-        .map(toCatalogModel)
+        .filter((model) => model.type === modality && model.available !== false)
+        .map(modality === 'image' ? toImageCatalogModel : toVideoCatalogModel)
     } catch (err) {
       throw fail(PROVIDER_ERRORS.actionFailed, {
         action: 'listModels',
@@ -239,7 +274,17 @@ export const looplingAdapter: ModelProviderAdapter = {
         detail: await readLooplingError(err)
       })
     }
-    const { id, status } = await createGeneration(client, provider, body)
+    const { id, status } = await createGeneration(
+      client,
+      provider,
+      'videoSubmit',
+      '/video/generations',
+      body,
+      (data: LooplingGeneration) => {
+        if (!data?.id) throw fail(PROVIDER_ERRORS.noVideoTaskId)
+        return { ...data, id: data.id }
+      }
+    )
     return {
       jobId: id,
       pollingUrl: `/video/generations/${encodeURIComponent(id)}`,
@@ -278,8 +323,35 @@ export const looplingAdapter: ModelProviderAdapter = {
     throw fail(PROVIDER_ERRORS.unsupportedModality, { kind: 'text', name: NAME })
   },
 
-  async generateImage() {
-    throw fail(PROVIDER_ERRORS.unsupportedModality, { kind: 'image', name: NAME })
+  async generateImage(
+    provider: ModelProviderInstance,
+    modelId: string,
+    input: GenerateImageInput
+  ): Promise<GenerateImageResult> {
+    const client = createLooplingHttpClient(provider, LONG_GENERATE_TIMEOUT_MS)
+    const references = (input.inputReferences ?? []).map((url) => url.trim()).filter(Boolean)
+    const body: Record<string, unknown> = {
+      model: modelId,
+      prompt: rewriteAtMentionsForImagePrompt(input.prompt),
+      response_format: 'url'
+    }
+    if (input.resolution) body.size = input.resolution
+    if (input.aspectRatio) body.aspect_ratio = input.aspectRatio
+    if (input.n && input.n >= 1) body.n = Math.floor(input.n)
+    if (references.length) body.image = references
+
+    return createGeneration(
+      client,
+      provider,
+      'imageGenerate',
+      references.length ? '/images/edits' : '/images/generations',
+      body,
+      (data: { data?: Array<{ url?: string }> }) => {
+        const images = (data?.data ?? []).map((image) => image.url?.trim() ?? '').filter(Boolean)
+        if (!images.length) throw fail(PROVIDER_ERRORS.noImageResult)
+        return { images, model: modelId }
+      }
+    )
   },
 
   async generateSpeech() {

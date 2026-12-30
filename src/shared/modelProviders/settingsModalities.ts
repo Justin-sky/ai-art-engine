@@ -70,7 +70,7 @@ function settingsModalitiesBase(provider: ModelProviderInstance): ModelModality[
   if (provider.providerKind === 'dashscope') return ['text', 'image', 'video', 'audio']
   if (provider.providerKind === 'volcengine-ark') return ['text', 'image', 'video', 'audio']
   if (provider.providerKind === 'magicrouter') return ['text', 'image', 'video']
-  if (provider.providerKind === 'loopling') return ['video']
+  if (provider.providerKind === 'loopling') return ['image', 'video']
   if (provider.providerKind === 'atlascloud') return ['text', 'image', 'video']
   if (provider.providerKind === 'martllm') return ['text', 'image', 'video']
   if (provider.providerKind === 'haryai') return ['image', 'video']

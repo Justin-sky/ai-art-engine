@@ -3778,7 +3778,7 @@ async function refreshModels(): Promise<void> {
     loadGenerateModelOptions('image', preferredRepair)
   ])
   const seedreamOpts = splitRes.options.filter((opt) =>
-    isNativeLayerDecompositionModel(opt.model, opt.label)
+    isNativeLayerDecompositionModel(opt.model, opt.label, opt.providerKind)
   )
   modelOptions.value = seedreamOpts
   selectionKey.value =

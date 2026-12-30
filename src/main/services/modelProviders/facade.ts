@@ -152,7 +152,8 @@ function isImageFailoverEligibleError(err: unknown): boolean {
     isAppError(err) &&
     (err.code === 'provider.haryai.submit-unclear' ||
       err.code === 'provider.atlascloud.submit-unclear' ||
-      err.code === 'provider.martllm.submit-unclear')
+      err.code === 'provider.martllm.submit-unclear' ||
+      err.code === 'provider.loopling.submit-unclear')
   )
     return false
   const msg = err instanceof Error ? err.message : String(err ?? '')
@@ -687,7 +688,7 @@ class ModelProviderFacade {
           const cfg = modalityConfig(p, 'image')
           if (wantedModel && cfg.selectedModelIds.includes(wantedModel)) {
             const name = cfg.catalog?.[wantedModel]?.name
-            if (isNativeLayerDecompositionModel(wantedModel, name)) {
+            if (isNativeLayerDecompositionModel(wantedModel, name, p.providerKind)) {
               return { provider: p, modelId: wantedModel }
             }
           }
@@ -701,7 +702,7 @@ class ModelProviderFacade {
             const clean = m.trim()
             if (!clean) continue
             const name = cfg.catalog?.[clean]?.name
-            if (isNativeLayerDecompositionModel(clean, name)) {
+            if (isNativeLayerDecompositionModel(clean, name, p.providerKind)) {
               return { provider: p, modelId: clean }
             }
           }
@@ -713,7 +714,8 @@ class ModelProviderFacade {
         const resolved = resolveActiveProvider('image', input.providerInstanceId, input.model)
         const resolvedName = modalityConfig(resolved.provider, 'image').catalog?.[resolved.modelId]
           ?.name
-        if (isNativeLayerDecompositionModel(resolved.modelId, resolvedName)) {
+        const { providerKind } = resolved.provider
+        if (isNativeLayerDecompositionModel(resolved.modelId, resolvedName, providerKind)) {
           primary = resolved
         }
       } catch {
@@ -748,7 +750,10 @@ class ModelProviderFacade {
       if (!p.apiKey.trim() && !allowsEmptyApiKey(p)) return false
       if (hasReferences && p.providerKind === 'zhipu') return false
       const entry = modalityConfig(p, 'image').catalog?.[clean]
-      if (input.layerDecomposition && !isNativeLayerDecompositionModel(clean, entry?.name)) {
+      if (
+        input.layerDecomposition &&
+        !isNativeLayerDecompositionModel(clean, entry?.name, p.providerKind)
+      ) {
         return false
       }
       const caps = entry?.capabilities

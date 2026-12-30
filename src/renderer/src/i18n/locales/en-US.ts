@@ -980,6 +980,8 @@ export default {
           'MartLLM video: async POST /v1/video/generations, then polling. A length, shape or resolution the model does not make is moved to its nearest one; a failed job costs nothing.'
       },
       looplingModalityHint: {
+        image:
+          'loopling images: the same API key as for video; the catalog comes from GET /v1/models. Text to image via POST /v1/images/generations, reference images via POST /v1/images/edits; sizes, ratios and the number of references depend on the model.',
         video:
           'loopling video: one API key for video models from several makers; the catalog comes from GET /v1/models. Text to video, first / first + last frame and references, depending on the model. Async POST /v1/video/generations, then polling; local images are uploaded to /v1/files first.'
       },

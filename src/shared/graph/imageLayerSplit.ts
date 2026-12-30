@@ -1992,8 +1992,14 @@ export function buildUiCleanBaseInpaintPrompt(
  * 判断指定的图片模型是否支持 Seedream Pro 原生 `layer_decomposition`（含 Seedream 5.0 Pro / 5.5 Pro / 6.x+ / 任意 Seedream Pro 变体及火山方舟 `ep-*` 接入点）。
  * 当模型未指定（空字符串）时返回 true，由主进程自动路由到已启用的 Seedream Pro 模型；
  * 当明确指定了 Lite 版或 Gemini / GPT-Image / Flux / Qwen / Seedream 4.x 非 Pro 等常规图片模型时返回 false。
+ * loopling 的 Seedream 只返回整张图片，按提供商排除。
  */
-export function isNativeLayerDecompositionModel(model?: string, displayName?: string): boolean {
+export function isNativeLayerDecompositionModel(
+  model?: string,
+  displayName?: string,
+  providerKind?: string
+): boolean {
+  if (providerKind === 'loopling') return false
   const m = model?.trim().toLowerCase() ?? ''
   if (!m) return true
   const combined = `${m} ${displayName?.trim().toLowerCase() ?? ''}`.trim()
