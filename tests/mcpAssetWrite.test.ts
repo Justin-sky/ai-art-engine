@@ -16,7 +16,6 @@ describe('MCP 资产写入：类型白名单', () => {
   it('白名单覆盖常用数据 / 占位型资产', () => {
     for (const type of [
       'screenplay',
-      'gameSystem',
       'world',
       'beat',
       'subgraph',

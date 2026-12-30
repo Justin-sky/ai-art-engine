@@ -1361,6 +1361,8 @@
 </template>
 
 <script setup lang="ts">
+import { numericalFromParams } from '@shared/gameAssets/simulation/node'
+import { numericalBrief } from '@shared/gameAssets/simulation/output'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   DEFAULT_NOVEL_SYSTEM_PROMPT_EN,
@@ -1394,7 +1396,6 @@ import {
   type MxNovelForeshadowingEntry,
   type MxNumericalWorkbench,
   type MxTemplateId,
-  type MxWorkbenchPresetId,
   type NovelGenreId,
   type NovelGenreProfile
 } from '@shared/gameAssets'
@@ -1704,7 +1705,7 @@ const upstreamEconomyNode = computed((): GraphNode | null => {
   const incoming = graphEditorHosts.listIncomingEdges(props.hostId, node.value.id)
   for (const edge of incoming) {
     const src = graphEditorHosts.getNode(props.hostId, edge.sourceNodeId)
-    if (src?.typeId === 'game.economy') return src
+    if (src?.typeId === 'game.economy' || src?.typeId === 'game.economyModel') return src
   }
   return graphEditorHosts.findNode(props.hostId, (n) => n.typeId === 'game.economy')
 })
@@ -1717,7 +1718,7 @@ const upstreamNumericalNode = computed((): GraphNode | null => {
     const src = graphEditorHosts.getNode(props.hostId, edge.sourceNodeId)
     if (src?.typeId === 'game.numerical') return src
   }
-  return graphEditorHosts.findNode(props.hostId, (n) => n.typeId === 'game.numerical')
+  return null
 })
 
 const upstreamOutlineNode = computed((): GraphNode | null => {
@@ -1835,24 +1836,8 @@ const activeWorkbench = computed((): MxNumericalWorkbench => {
     }
     return wb
   }
-  const numNode = upstreamNumericalNode.value
-  if (numNode) {
-    const presetRaw = String(numNode.params.gameNumericalPreset ?? 'short_drama_progression')
-    const rawJson = numNode.params.gameNumericalWorkbenchJson
-    if (typeof rawJson === 'string' && rawJson.trim()) {
-      try {
-        const parsed = JSON.parse(rawJson) as MxNumericalWorkbench
-        if (parsed && typeof parsed === 'object' && parsed.multiplier && parsed.combatKernel) {
-          return withSyncedTotal(parsed)
-        }
-      } catch {
-        // fallback to preset
-      }
-    }
-    return withSyncedTotal(createMxWorkbenchPreset(presetRaw as MxWorkbenchPresetId))
-  }
   const econ = upstreamEconomyNode.value
-  if (econ) {
+  if (econ?.typeId === 'game.economy') {
     const tplRaw = String(econ.params.gameEconomyPreset ?? 'short_drama_reversal_loop')
     const doc = parseMxDocumentJson(
       econ.params.gameEconomyDiagramJson,
@@ -2177,7 +2162,6 @@ const ui = computed(() => {
     exportBookBtn: en ? 'Export Full Book' : '导出全书合集', // cjk-ok
     exportBookDoneBtn: en ? '✓ Exported & Copied' : '✓ 已导出并复制全书', // cjk-ok
     pushToScreenplayBtn: en ? 'Push to Screenplay' : '推送至剧本工作台', // cjk-ok
-    pushToGameSystemBtn: en ? 'Push to Game GDD' : '推送至策划案工作台', // cjk-ok
     outlineHeaderPill: en
       ? `🗺️ Outline · ${totalChapters.value} Chaps`
       : `🗺️ 全书大纲 · ${totalChapters.value}章`, // cjk-ok
@@ -3497,6 +3481,15 @@ function applyNovelAiPreset(promptText: string): void {
 }
 
 function injectNumericalSliceIntoInstruction(): void {
+  const source = upstreamNumericalNode.value
+  if (source) {
+    const d = numericalFromParams(source.params, source.title)
+    instruction.value = [instruction.value.trim(), numericalBrief({ ...d })]
+      .filter(Boolean)
+      .join('\n\n')
+    persistGenerateConfig()
+    return
+  }
   const s = chapterSlice.value
   const gp = activeGenreProfile.value
   const allowed = s.allowedTrumpCards.join('、') || '—'

@@ -18,7 +18,6 @@ import type {
   PlayableSandboxCardSpec,
   PlayableSandboxDialogueNode
 } from './playableGameSandboxCompiler'
-import type { UiStylePreset } from './productionAssetPipeline'
 
 export type OneSentenceGameGenre =
   'survivor' | 'platformer' | 'tower_defense' | 'card_dbg' | 'avg_dialogue'
@@ -544,8 +543,6 @@ export const ONE_SENTENCE_GAME_NODE_KEYS = {
   hero: 'hero_sprite',
   enemy: 'enemy_sprite',
   tile: 'tile_texture',
-  tilePbr: 'tile_pbr',
-  level: 'level_map',
   bgmDsp: 'bgm_dsp',
   sfxDsp: 'sfx_dsp',
   musicGen: 'bgm_source',
@@ -601,12 +598,6 @@ function briefText(spec: GameSpec): string {
   return lines.join('\n')
 }
 
-/**
- * 规格 → GraphPlan（确定性）：
- * 主角 / 敌人 / 地砖三张 1:1 生图 → 专用口 in-hero / in-enemy / in-tile；
- * 关卡 Tiled JSON → in-text；BGM / SFX 两个 game.audioDsp → in-voice；
- * 检测到音频模型时再在 DSP 前面插入 asset.music / asset.sfx。
- */
 export function buildGameGraphPlanFromSpec(
   spec: GameSpec,
   options: BuildGameGraphPlanOptions = {}
@@ -651,23 +642,6 @@ export function buildGameGraphPlanFromSpec(
     }
   })
   nodes.push({
-    key: K.tilePbr,
-    typeId: 'game.pbrTile',
-    title: 'Tile PBR',
-    params: { gameTileSeamless: true, gamePbrMaterialPreset: spec.tile.pbrPreset }
-  })
-  nodes.push({
-    key: K.level,
-    typeId: 'game.levelMap',
-    title: 'Level Map',
-    params: {
-      gameLevelAlgorithm: spec.levelAlgorithm,
-      gameLevelWidth: 32,
-      gameLevelHeight: 20,
-      gameLevelSeed: 1000 + (hashString(spec.title) % 90000)
-    }
-  })
-  nodes.push({
     key: K.bgmDsp,
     typeId: 'game.audioDsp',
     title: 'BGM Loop',
@@ -679,8 +653,6 @@ export function buildGameGraphPlanFromSpec(
     title: 'SFX Variants',
     params: { gameAudioDspMode: 'sfx_variants', gameAudioSynthPreset: spec.sfx.synthPreset }
   })
-
-  edges.push({ from: K.tile, to: K.tilePbr, fromPort: 'out', toPort: 'in' })
 
   if (options.aiMusic) {
     nodes.push({
@@ -708,191 +680,6 @@ export function buildGameGraphPlanFromSpec(
   }
 
   return { title: spec.title, nodes, edges }
-}
-
-function hashString(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return h >>> 0
-}
-
-/**
- * 判断用户的一句话需求是否为「生成全套游戏 UI / 界面设计工作流」（例如「生成原神风格全套UI」「帮我做一套P5风格RPG全套UI界面」）。
- */
-export function isOneSentenceUiSuitePrompt(prompt: string): boolean {
-  const s = String(prompt ?? '').trim()
-  if (!s) return false
-  return /(\bui\b|\bhud\b|全套\s*ui|ui\s*全套|游戏\s*ui|界面套装|全套界面|祈愿界面|角色界面|背包界面|ui\s*suite|ui\s*kit|interface\s*pack)/i.test(
-    s
-  ) // cjk-ok
-}
-
-/**
- * 根据用户的一句话提示词或美术描述，自动推断匹配的 `UiStylePreset` 主题材质风格。
- */
-export function inferUiStylePresetFromPrompt(
-  prompt: string,
-  explicitPreset?: string
-): UiStylePreset {
-  if (
-    explicitPreset === 'dark_iron_parchment' ||
-    explicitPreset === 'royal_gold_enamel' ||
-    explicitPreset === 'arcane_crystal' ||
-    explicitPreset === 'cyber_holo_grid' ||
-    explicitPreset === 'ink_paper_cel' ||
-    explicitPreset === 'celestial_star_gold' ||
-    explicitPreset === 'persona_rebel_red' ||
-    explicitPreset === 'minimal_ark_tech'
-  ) {
-    return explicitPreset
-  }
-  const s = String(prompt ?? '').toLowerCase()
-  if (/原神|genshin|星铁|honkai|崩坏|提瓦特|星轨|白金|二次元幻想|celestial|astral/.test(s)) {
-    // cjk-ok
-    return 'celestial_star_gold'
-  }
-  if (/p5|persona|女神异闻录|怪盗|红黑|潮酷|rebel/.test(s)) {
-    // cjk-ok
-    return 'persona_rebel_red'
-  }
-  if (/明日方舟|arknights|罗德岛|prts|极简战术|现代扁平|机能风/.test(s)) {
-    // cjk-ok
-    return 'minimal_ark_tech'
-  }
-  if (/赛博|cyber|neon|霓虹|科幻|全息|sci-?fi|holo/.test(s)) {
-    // cjk-ok
-    return 'cyber_holo_grid'
-  }
-  if (/水墨|国风|仙侠|古风|修仙|武侠|ink|wuxia|xianxia/.test(s)) {
-    // cjk-ok
-    return 'ink_paper_cel'
-  }
-  if (/皇室|皇家|黄金|圣骑|royal|paladin|enamel/.test(s)) {
-    // cjk-ok
-    return 'royal_gold_enamel'
-  }
-  if (/奥术|水晶|魔法|法师|星界|arcane|crystal|mage/.test(s)) {
-    // cjk-ok
-    return 'arcane_crystal'
-  }
-  return 'dark_iron_parchment'
-}
-
-export type UiSuiteBuildMode = 'ai_generate'
-
-export const ONE_SENTENCE_UI_SUITE_NODE_KEYS = {
-  brief: 'ui_brief',
-  gameSystem: 'ui_game_system',
-  uiSplit: 'ui_split',
-  uiGen: 'ui_gen',
-  uiLayerSplit: 'ui_layer_split'
-} as const
-
-/**
- * 一句话生成「全套游戏 UI 工作流」（`buildUiSuiteGraphPlanFromPrompt`）：
- * `asset.gameSystem` → `ui.split` → `ui.gen` → `image.layerSplit`
- */
-export function buildUiSuiteGraphPlanFromPrompt(
-  prompt: string,
-  options?: {
-    title?: string
-    stylePreset?: string
-    artStyle?: string
-    uiMode?: UiSuiteBuildMode
-  }
-): {
-  title: string
-  stylePreset: UiStylePreset
-  uiMode: UiSuiteBuildMode
-  plan: GraphPlan
-} {
-  const stylePreset = inferUiStylePresetFromPrompt(
-    `${prompt} ${options?.artStyle ?? ''}`,
-    options?.stylePreset
-  )
-  const uiMode: UiSuiteBuildMode = 'ai_generate'
-  const isGenshin = stylePreset === 'celestial_star_gold'
-  const isP5 = stylePreset === 'persona_rebel_red'
-  const isArk = stylePreset === 'minimal_ark_tech'
-
-  const defaultTitle = isGenshin
-    ? '原神星轨幻想全套UI' // cjk-ok
-    : isP5
-      ? '怪盗红黑潮酷全套UI' // cjk-ok
-      : isArk
-        ? '战术终端极简全套UI' // cjk-ok
-        : '独立游戏全套UI工作流' // cjk-ok
-  const title = (options?.title?.trim() || defaultTitle).slice(0, 48)
-
-  const artStylePrompt =
-    options?.artStyle?.trim() ||
-    (isGenshin
-      ? 'Genshin Impact style anime cel-shaded UI, astral gold filigree, luminous elemental glow, masterpiece'
-      : isP5
-        ? 'Persona 5 royal style high-contrast red and black comic cutout UI, bold ink halftone'
-        : isArk
-          ? 'Arknights style modern tactical sci-fi flat UI, sleek techwear, clean lighting'
-          : 'high-detail fantasy game UI, clean vibrant colors, sharp silhouette')
-
-  const K = ONE_SENTENCE_UI_SUITE_NODE_KEYS
-
-  const nodes: GraphPlanNodeSpec[] = [
-    {
-      key: K.brief,
-      typeId: 'note.text',
-      title: `${title} · 使用说明`, // cjk-ok
-      params: {
-        text: [
-          `# ${title}`,
-          `Prompt: ${prompt}`,
-          `UI Style: ${artStylePrompt}`,
-          `标准管线：1) 策划案生成 → 2) UI界面拆分 → 3) UI界面生成 → 4) UI 图层分离（支持九宫格切边、拉伸预览、按钮多态生成与多引擎导出）` // cjk-ok
-        ].join('\n')
-      }
-    },
-    {
-      key: K.gameSystem,
-      typeId: 'asset.gameSystem',
-      title: '1. 游戏系统与UI策划案', // cjk-ok
-      params: {
-        text: `${prompt}\n美术风格要求：${artStylePrompt}` // cjk-ok
-      }
-    },
-    {
-      key: K.uiSplit,
-      typeId: 'ui.split',
-      title: '2. UI 界面拆分' // cjk-ok
-    },
-    {
-      key: K.uiGen,
-      typeId: 'ui.gen',
-      title: '3. UI 界面生成', // cjk-ok
-      params: {
-        generateTransparentBg: true
-      }
-    },
-    {
-      key: K.uiLayerSplit,
-      typeId: 'image.layerSplit',
-      title: '4. UI 图层分离与九宫格导出' // cjk-ok
-    }
-  ]
-
-  const edges: GraphPlanEdgeSpec[] = [
-    { from: K.gameSystem, to: K.uiSplit, fromPort: 'out', toPort: 'in' },
-    { from: K.uiSplit, to: K.uiGen, fromPort: 'out', toPort: 'in' },
-    { from: K.uiGen, to: K.uiLayerSplit, fromPort: 'out-selected', toPort: 'in' }
-  ]
-
-  return {
-    title,
-    stylePreset,
-    uiMode,
-    plan: { title, nodes, edges }
-  }
 }
 
 /**

@@ -1,5 +1,11 @@
 /** Machinations Studio locale slice */
+import { ecoZh } from './economy'
+
+import { simZh } from './simulation'
+
 export default {
+  sim: simZh,
+  eco: ecoZh,
   top: {
     build: '建模',
     scenarios: '方案对比',

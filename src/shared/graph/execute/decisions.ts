@@ -29,8 +29,6 @@ import {
  * 为什么**不再**单独出结构化 JSON 口：
  * - 结论已经落在 `node.params.decisionVerdicts`，Inspector 与卡片直接读它，不需要过端口；
  * - 图引擎没有条件执行，下游拿到 JSON 也没法用字段做分支（`@n` 展开只是把正文插进提示词）；
- * - 本仓库的结构化数据惯例是**走节点参数**：`ui.split` 的 JSON 留自身 params、
- *   `media.review` 的 PASS/FAIL 回标 `mediaReviewStatus` 供下游读——没有「JSON 过文本口」的先例；
  * - 反而有副作用：文本节点在未写 `@` 时会把所有上游正文自动追加进提示词，
  *   于是挂上这条 JSON 边会把原文 JSON 默默灌进下游 prompt。
  */

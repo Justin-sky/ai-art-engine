@@ -169,21 +169,18 @@ export const BUILTIN_LAZY_TOOLSETS: ReadonlyArray<ToolsetCatalogEntry> = [
       'gameplay_job_status',
       'gameplay_inspect',
       'gameplay_candidate',
-      'game_tile_pbr_process',
       'game_audio_variants',
       'game_bundle_export',
       'game_data_table_generate',
-      'game_level_map_generate',
       'game_shader_particle_generate',
       'game_systems_graph_generate',
       'game_one_sentence_create',
-      'game_ui_suite_create',
       'game_playable_preview_compile',
       'machinations_building_blocks',
       'machinations_studio'
     ],
     prewarmPattern:
-      /\b(gameplay_|game_one_sentence|machinations|playable|pbr|tilemap|game_ui_suite)\b|(一句话游戏|可玩游戏|小游戏|肉鸽|幸存者|塔防|视觉小说|卡牌对战|瓦片地图)/i
+      /\b(gameplay_|game_one_sentence|machinations|playable)\b|(一句话游戏|可玩游戏|小游戏|肉鸽|幸存者|塔防|视觉小说|卡牌对战|瓦片地图)/i
   },
   {
     id: 'tutorial_recording',

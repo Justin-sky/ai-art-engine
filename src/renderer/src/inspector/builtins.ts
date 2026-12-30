@@ -23,8 +23,6 @@ import ComposeProcessInspector from '../components/ComposeProcessInspector.vue'
 import SelectNodeInspector from '../components/SelectNodeInspector.vue'
 import GridSplitInspector from '../components/GridSplitInspector.vue'
 import IconPackInspector from '../components/IconPackInspector.vue'
-import LayerSplitInspector from '../components/LayerSplitInspector.vue'
-import UiGenInspector from '../components/UiGenInspector.vue'
 import PromptOptimizeInspector from '../components/PromptOptimizeInspector.vue'
 import DecisionsJudgeInspector from '../components/DecisionsJudgeInspector.vue'
 import MediaReviewInspector from '../components/MediaReviewInspector.vue'
@@ -210,16 +208,6 @@ export const BUILTIN_INSPECTORS: InspectorDefinition[] = [
     nodeTypeId: 'decisions.judge'
   },
   {
-    id: 'studio.graph.uiSplit',
-    component: PromptOptimizeInspector,
-    nodeTypeId: 'ui.split'
-  },
-  {
-    id: 'studio.graph.uiGen',
-    component: UiGenInspector,
-    nodeTypeId: 'ui.gen'
-  },
-  {
     id: 'studio.graph.anim2d',
     component: Anim2dInspector,
     nodeTypeId: 'anim.2d'
@@ -380,15 +368,6 @@ export const BUILTIN_INSPECTORS: InspectorDefinition[] = [
     id: 'studio.graph.iconPack',
     component: IconPackInspector,
     nodeTypeId: 'image.iconPack'
-  },
-  {
-    id: 'studio.graph.layerSplit',
-    component: LayerSplitInspector,
-    match: (target) => {
-      if (target.kind !== 'graph.node') return false
-      const n = target.subject as GraphNode | null
-      return n?.typeId === 'image.layerSplit'
-    }
   },
   {
     id: 'studio.graph.camera',

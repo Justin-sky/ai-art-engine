@@ -33,6 +33,7 @@ import { graphEditorHosts } from '../graph/model/graphEditorHosts'
 import { graphRunHosts } from '../graph/model/graphRunHosts'
 import { semanticTimelineSavePayload } from '../graph/model/semanticTimelineSave'
 import { isGraphEditorOpen } from './openGraphEditors'
+import { matchesAgentCanvas, readAgentCanvas } from './activeAgentCanvas'
 import {
   clearLiveCanvasRunStates,
   openMcpWorkflowAssetEditor,
@@ -42,6 +43,7 @@ import { emitGraphDiffVfx } from '../../graph/vfx/graphVfxEngine'
 
 const GRAPH_EDITOR_OPEN_WAIT_MS = 8_000
 const GRAPH_EDITOR_OPEN_POLL_MS = 50
+const CANVAS_CHANGED = 'The active canvas or project has changed. Please resend your request.'
 
 /** 记录最近一次通过 graph_edit 触达的画布资产与节点 id，供紧随其后的 task_run 精准执行 */
 let lastEditedAssetId = ''
@@ -64,12 +66,7 @@ interface ActiveSessionMcpRunEntry {
 
 const activeSessionMcpRuns = new Map<string, ActiveSessionMcpRunEntry>()
 
-const DUAL_GALLERY_DIRECT_TEXT_TYPES = new Set([
-  'asset.gameSystem',
-  'asset.novel',
-  'novel.outline',
-  'asset.screenplay'
-])
+const DUAL_GALLERY_DIRECT_TEXT_TYPES = new Set(['asset.novel', 'novel.outline', 'asset.screenplay'])
 
 /**
  * 对直接写入正文的文本/策划案/大纲/剧本节点构造已完成运行态（含下游端口所需的 out / out-all），
@@ -129,13 +126,7 @@ function collectExplicitDirectTextOpNodeIds(ops: ReadonlyArray<GraphEditOp>): Se
       rawOp.params && typeof rawOp.params === 'object'
         ? (rawOp.params as Record<string, unknown>)
         : undefined
-    const directText =
-      params?.text ??
-      params?.gameSystemSpecJson ??
-      params?.gameSystemSpec ??
-      rawOp.text ??
-      rawOp.gameSystemSpecJson ??
-      rawOp.gameSystemSpec
+    const directText = params?.text ?? rawOp.text
     if (typeof directText === 'string' && directText.trim().length > 0) {
       ids.add(nodeId)
     }
@@ -167,6 +158,11 @@ function collectSupersededAndDirectDoneNodes(
       directDoneStates.set(nodeId, nextDone)
       continue
     }
+    if (nextNode.typeId === 'game.economyModel') {
+      if (nextNode.params.gameEconomyModelJson !== prevNode?.params?.gameEconomyModelJson)
+        supersededSet.add(nodeId)
+      continue
+    }
     if (nextNode.typeId === 'game.economy') {
       const prevDiagram =
         typeof prevNode?.params?.gameEconomyDiagramJson === 'string'
@@ -181,17 +177,16 @@ function collectSupersededAndDirectDoneNodes(
       }
       continue
     }
+    if (
+      nextNode.typeId === 'game.build' &&
+      prevNode?.params?.gameBuildJson !== nextNode.params?.gameBuildJson
+    ) {
+      supersededSet.add(nodeId)
+      continue
+    }
     if (nextNode.typeId === 'game.numerical') {
-      const prevSpec = String(
-        prevNode?.params?.gameNumericalWorkbenchJson ??
-          (prevNode?.params as Record<string, unknown> | undefined)?.gameNumericalSpecJson ??
-          ''
-      ).trim()
-      const nextSpec = String(
-        nextNode.params?.gameNumericalWorkbenchJson ??
-          (nextNode.params as Record<string, unknown> | undefined)?.gameNumericalSpecJson ??
-          ''
-      ).trim()
+      const prevSpec = String(prevNode?.params?.gameNumericalJson ?? '').trim()
+      const nextSpec = String(nextNode.params?.gameNumericalJson ?? '').trim()
       if (nextSpec && nextSpec !== prevSpec) {
         supersededSet.add(nodeId)
       }
@@ -267,7 +262,7 @@ function reconcileSettledNodeRunStates(
 
 /**
  * AI 会话正常结束、报错或被中止时，定向收敛该会话遗留的在途 MCP 画布运行任务：
- * - 对已在节点内保存了完整正文的文档节点（如逆向还原写入 params.text 的 asset.gameSystem），保留正文并收敛为 done；
+ * - 对已在节点内保存了完整正文的文档节点，保留正文并收敛为 done；
  * - 对真正尚未产出结果的节点，清除悬挂的 running/pending 光圈与许愿池注入态；
  * - 不影响其他并行会话或标记了 keepAliveAfterSessionEnd 的后台整图任务（如一句话游戏卡自动运行）。
  */
@@ -430,6 +425,12 @@ export async function handleTaskRun(payload: McpTaskRunPayload): Promise<void> {
   if (payload.mcpTaskId) {
     handledMcpTaskIds.add(payload.mcpTaskId)
   }
+  const { canvasAgentRoot } = payload
+  const scoped = canvasAgentRoot !== undefined
+  if (scoped && !matchesAgentCanvas(payload.assetId, canvasAgentRoot)) {
+    report(payload.mcpTaskId, 'failed', { error: CANVAS_CHANGED })
+    return
+  }
 
   const startAbortEpoch = mcpTaskAbortEpoch
   const taskStore = useGraphTaskStore()
@@ -458,7 +459,7 @@ export async function handleTaskRun(payload: McpTaskRunPayload): Promise<void> {
   }
 
   const asset = findProjectOrDraftAsset(effectiveAssetId)
-  if (asset) {
+  if (asset && !scoped) {
     openMcpWorkflowAssetEditor(payload.assetId || effectiveAssetId)
     if (!isGraphEditorOpen(effectiveAssetId)) {
       await waitForGraphEditorOpen(effectiveAssetId, startAbortEpoch)
@@ -481,7 +482,7 @@ export async function handleTaskRun(payload: McpTaskRunPayload): Promise<void> {
   const liveGraph = graphEditorHosts.getLiveAssetDocument(effectiveAssetId)
   const storedGraph = (asset?.genParams as Record<string, unknown> | undefined)?.graphJson as
     GraphDocument | undefined
-  const graphJson = liveGraph ?? storedGraph
+  const graphJson = scoped ? liveGraph : (liveGraph ?? storedGraph)
 
   if (!asset || !graphJson || !Array.isArray(graphJson.nodes)) {
     if (sessionEntry) {
@@ -506,6 +507,14 @@ export async function handleTaskRun(payload: McpTaskRunPayload): Promise<void> {
   const validExplicitNodeIds = explicitNodeIds.filter((id) =>
     graphJson.nodes.some((n) => n.id === id && !n.locked)
   )
+  if (
+    scoped &&
+    (!explicitNodeIds.length || validExplicitNodeIds.length !== explicitNodeIds.length)
+  ) {
+    activeSessionMcpRuns.delete(payload.mcpTaskId)
+    report(payload.mcpTaskId, 'failed', { error: 'A requested canvas node is missing or locked' })
+    return
+  }
   // 若调用方显式指定了 nodeIds（如单跑部分配音/单张分镜），只以显式节点为目标，
   // 避免顺着连线把下游尚无需执行的成片节点与其余分支整图一并拉起。
   const targetNodeIds = validExplicitNodeIds.length ? validExplicitNodeIds : downstreamTargetIds
@@ -537,14 +546,15 @@ export async function handleTaskRun(payload: McpTaskRunPayload): Promise<void> {
     ...(targetNodeIds.length ? { targetNodeIds } : {}),
     ...(invalidatedSet.size ? { invalidatedNodeIds: [...invalidatedSet] } : {})
   })
-  const existingActiveTask = !enqueued.ok
-    ? taskStore.tasks.find(
-        (item) =>
-          item.target?.kind === 'asset' &&
-          (item.target.assetId === effectiveAssetId ||
-            item.target.hostId === `asset:${effectiveAssetId}`)
-      )
-    : undefined
+  const existingActiveTask =
+    !scoped && !enqueued.ok
+      ? taskStore.tasks.find(
+          (item) =>
+            item.target?.kind === 'asset' &&
+            (item.target.assetId === effectiveAssetId ||
+              item.target.hostId === `asset:${effectiveAssetId}`)
+        )
+      : undefined
   const result = enqueued.ok
     ? enqueued
     : existingActiveTask
@@ -1114,7 +1124,6 @@ function normalizeNodeUpdateAliases(
     ['expand', 'imageExpand'],
     ['upscale', 'imageUpscale'],
     ['gridSplit', 'imageGridSplit'],
-    ['layerSplit', 'imageLayerSplit'],
     ['lighting', 'lightingSetup'],
     ['emotion', 'emotionPad'],
     ['portrait', 'portraitRetouch'],
@@ -1151,6 +1160,7 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
     ok: boolean,
     extra: {
       assetId?: string
+      graph?: Record<string, unknown>
       nodeIds?: string[]
       applied?: string[]
       warnings?: string[]
@@ -1160,6 +1170,20 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
     void window.studio?.reportMcpGraphEdit?.({ requestId: payload.requestId, ok, ...extra })
   }
   try {
+    const { canvasAgentRoot } = payload
+    const scoped = canvasAgentRoot !== undefined
+    if (scoped && !matchesAgentCanvas(payload.assetId, canvasAgentRoot)) {
+      reply(false, { error: CANVAS_CHANGED })
+      return
+    }
+    if (payload.readGraph) {
+      if (!scoped) throw new Error('Missing canvas scope')
+      reply(true, {
+        assetId: payload.assetId,
+        graph: readAgentCanvas(payload.assetId, payload.readGraph)
+      })
+      return
+    }
     const project = useProjectStore()
     const workspace = useWorkspaceStore()
     const editor = useEditorKernel()
@@ -1177,12 +1201,13 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
     let effectiveAssetId =
       explicitAssetId || activeTargets.defaultGraphAssetId || activeTargets.defaultAssetId
 
-    const effectiveHostId =
-      payload.hostId?.trim() ||
-      (effectiveAssetId === activeTargets.defaultGraphAssetId ||
-      effectiveAssetId === activeTargets.defaultAssetId
-        ? activeTargets.defaultHostId
-        : '')
+    const effectiveHostId = scoped
+      ? `asset:${explicitAssetId}`
+      : payload.hostId?.trim() ||
+        (effectiveAssetId === activeTargets.defaultGraphAssetId ||
+        effectiveAssetId === activeTargets.defaultAssetId
+          ? activeTargets.defaultHostId
+          : '')
 
     const stageOps: Array<Record<string, unknown>> = []
     const projectOps: Array<Record<string, unknown>> = []
@@ -1327,6 +1352,17 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
 
     const totalApplied: string[] = []
     const totalWarnings: string[] = []
+    if (
+      scoped &&
+      (!explicitAssetId ||
+        stageOps.length ||
+        semanticOps.length ||
+        projectOps.length ||
+        assetOps.length ||
+        diveNodeIds.length)
+    ) {
+      throw new Error('Only operations on the active graph are allowed')
+    }
 
     if (stageOps.length > 0) {
       const stageRes = await executeDirectorStageEdit({
@@ -1509,7 +1545,11 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
         )
         effectiveAssetId = draft.id
       }
-    } else if (isDraftAssetId(effectiveAssetId) && !useDraftStore().getDraft(effectiveAssetId)) {
+    } else if (
+      !scoped &&
+      isDraftAssetId(effectiveAssetId) &&
+      !useDraftStore().getDraft(effectiveAssetId)
+    ) {
       useDraftStore().ensureDraftWithId(effectiveAssetId, 'canvas')
     }
 
@@ -1533,6 +1573,7 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
       ? editorDiveRootKey(targetEditorRootKind, effectiveAssetId)
       : ''
     const needsOpenOrFocusEditor =
+      !scoped &&
       payload.openEditor !== false &&
       Boolean(asset) &&
       (!isGraphEditorOpen(effectiveAssetId) ||
@@ -1552,7 +1593,7 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
     const hasSelectOp =
       payload.ops.some((op) => op.op === 'node_select') ||
       graphOps.some((op) => op.op === 'node_select' || op.op === 'select_node')
-    if (hasSelectOp && !isGraphEditorOpen(payload.assetId)) {
+    if (!scoped && hasSelectOp && !isGraphEditorOpen(payload.assetId)) {
       openMcpWorkflowAssetEditor(payload.assetId)
       await waitForGraphEditorOpen(payload.assetId)
     }
@@ -1583,6 +1624,7 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
         const doc = graphEditorHosts.getDocument(effectiveHostId)
         if (doc) return { hostId: effectiveHostId, live: doc }
       }
+      if (scoped) throw new Error(CANVAS_CHANGED)
       const baseHostId = `asset:${effectiveAssetId}`
       const baseDoc = graphEditorHosts.getLiveAssetDocument(effectiveAssetId)
       const targetNodeIds = new Set<string>()
@@ -1696,15 +1738,14 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
         const diveNode = liveResult.graph.nodes.find((n) => n.id === targetDiveNodeId)
         if (diveNode) {
           const diveViewId =
-            diveNode.typeId === 'game.economy'
+            diveNode.typeId === 'game.economy' ||
+            diveNode.typeId === 'game.economyModel' ||
+            diveNode.typeId === 'game.build' ||
+            diveNode.typeId === 'game.numerical'
               ? ('game.workbench' as const)
               : diveNode.typeId === 'asset.novel' || diveNode.typeId === 'novel.outline'
                 ? ('novel.workbench' as const)
-                : diveNode.typeId === 'asset.gameSystem'
-                  ? ('gameSystem.workbench' as const)
-                  : diveNode.typeId === 'ui.split' || diveNode.typeId === 'ui.gen'
-                    ? ('ui.split' as const)
-                    : null
+                : null
           if (diveViewId) {
             const rootKind = asset?.type === 'canvas' || !asset ? 'canvas' : 'asset'
             const expectedRootKey = editorDiveRootKey(rootKind, effectiveAssetId)
@@ -1730,8 +1771,8 @@ export async function handleGraphEdit(payload: McpGraphEditPayload): Promise<voi
           }
         })
       }
-      lastEditedAssetId = effectiveAssetId
-      if (liveResult.touchedNodeIds?.length) {
+      if (!scoped) lastEditedAssetId = effectiveAssetId
+      if (!scoped && liveResult.touchedNodeIds?.length) {
         const pendingExecIds = liveResult.touchedNodeIds.filter((id) => !directDoneStates.has(id))
         if (pendingExecIds.length > 0) {
           lastEditedNodeIdsByAsset.set(effectiveAssetId, pendingExecIds)

@@ -200,9 +200,12 @@ describe('会话管理与模型同一行', () => {
     expect(CHAT).not.toContain('studio.chat.mentionButton')
     const start = CHAT.indexOf('function onComposerInput()')
     const input = CHAT.slice(start, CHAT.indexOf('function resolveMentionThumb', start))
-    expect(input).toContain('if (/@[^\\s@]*$/.test(before)) mentionOpen.value = true')
+    expect(input).toContain('before.match(/@[^\\s@]*$/)')
+    expect(input).toContain('mentionTrigger = range')
+    expect(input).toContain('mentionOpen.value = true')
     expect(CHAT).toContain(':open="mentionOpen"')
     expect(CHAT).toContain('@confirm="onMentionConfirm"')
+    expect(CHAT).toContain('@agent="onCanvasAgentMention"')
   })
 
   it('删除做成会话列表里每一项后面的 ×', () => {

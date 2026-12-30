@@ -197,9 +197,6 @@ export function resolveInstructionVisual(input: {
       diagram: id
     }
   }
-  if (id.startsWith('gameSystem.')) {
-    return { kind: 'grid', grid: { cols: 2, rows: 2 }, diagram: id }
-  }
   if (id.startsWith('reshoot.')) {
     return { kind: 'camera', camera: 'static', diagram: id }
   }

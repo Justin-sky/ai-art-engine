@@ -12,7 +12,6 @@ import { buildPresetSchematicSvg } from '../src/renderer/src/features/graph/pres
 
 const ALL_PRESET_KINDS: InstructionPresetKind[] = [
   'screenplay',
-  'gameSystem',
   'image',
   'video',
   'lipSync',
@@ -25,7 +24,6 @@ const ALL_PRESET_KINDS: InstructionPresetKind[] = [
   'optimize',
   'spatialWorldExtract',
   'beatSplit',
-  'uiSplit',
   'frameAnimGen',
   'svgGen',
   'gameHtmlGen',

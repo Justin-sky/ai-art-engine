@@ -52,14 +52,10 @@ import {
   DEFAULT_OPTIMIZE_SYSTEM_PROMPT_ZH,
   DEFAULT_TO_PROMPT_SYSTEM_PROMPT_EN,
   DEFAULT_TO_PROMPT_SYSTEM_PROMPT_ZH,
-  DEFAULT_UI_SPLIT_SYSTEM_PROMPT_EN,
-  DEFAULT_UI_SPLIT_SYSTEM_PROMPT_ZH,
   defaultOptimizeSystemPrompt,
   defaultToPromptSystemPrompt,
-  defaultUiSplitSystemPrompt,
   resolveOptimizeSystemPrompt,
-  resolveToPromptSystemPrompt,
-  resolveUiSplitSystemPrompt
+  resolveToPromptSystemPrompt
 } from '@shared/graph'
 import GraphNodeRunControl from './GraphNodeRunControl.vue'
 import GraphNodeOutputPreview from './GraphNodeOutputPreview.vue'
@@ -77,7 +73,7 @@ import {
 } from '../features/graph/model/generateModelOptions'
 import { useProjectStore } from '../stores/project'
 
-const TOOL_TYPE_IDS = new Set(['prompt.optimize', 'image.toPrompt', 'ui.split'])
+const TOOL_TYPE_IDS = new Set(['prompt.optimize', 'image.toPrompt'])
 
 const { t, locale, graphTypeLabel } = useStudioI18n()
 const editor = useEditorKernel()
@@ -101,12 +97,10 @@ const hostId = computed(() => {
 const { hasInPort, runStatus, isGraphRunning, blocked, toggleRun } = useGraphNodeRun(node)
 
 const isToPrompt = computed(() => node.value?.typeId === 'image.toPrompt')
-const isUiSplit = computed(() => node.value?.typeId === 'ui.split')
 
 const typeLabel = computed(() => {
   if (node.value?.typeId) return graphTypeLabel(node.value.typeId)
   if (isToPrompt.value) return t('graph.types.image.toPrompt')
-  if (isUiSplit.value) return t('graph.types.ui.split')
   return t('graph.types.prompt.optimize')
 })
 
@@ -144,13 +138,11 @@ async function loadModels(preferredKey?: string): Promise<void> {
 
 function resolveSystemPrompt(raw: string | undefined, nextLocale: string): string {
   if (isToPrompt.value) return resolveToPromptSystemPrompt(raw, nextLocale)
-  if (isUiSplit.value) return resolveUiSplitSystemPrompt(raw, nextLocale)
   return resolveOptimizeSystemPrompt(raw, nextLocale)
 }
 
 function defaultSystemPrompt(nextLocale: string): string {
   if (isToPrompt.value) return defaultToPromptSystemPrompt(nextLocale)
-  if (isUiSplit.value) return defaultUiSplitSystemPrompt(nextLocale)
   return defaultOptimizeSystemPrompt(nextLocale)
 }
 
@@ -158,11 +150,6 @@ function isDefaultSystemPrompt(value: string): boolean {
   if (isToPrompt.value) {
     return (
       value === DEFAULT_TO_PROMPT_SYSTEM_PROMPT_EN || value === DEFAULT_TO_PROMPT_SYSTEM_PROMPT_ZH
-    )
-  }
-  if (isUiSplit.value) {
-    return (
-      value === DEFAULT_UI_SPLIT_SYSTEM_PROMPT_EN || value === DEFAULT_UI_SPLIT_SYSTEM_PROMPT_ZH
     )
   }
   return value === DEFAULT_OPTIMIZE_SYSTEM_PROMPT_EN || value === DEFAULT_OPTIMIZE_SYSTEM_PROMPT_ZH

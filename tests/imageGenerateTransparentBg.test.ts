@@ -21,9 +21,6 @@ describe('imageGenerateParams transparentBg', () => {
     const defaultNode = createNodeFromType('asset.image', { x: 0, y: 0 })
     expect(defaultNode.params.generateTransparentBg).toBe(true)
 
-    const uiGenNode = createNodeFromType('ui.gen', { x: 0, y: 0 })
-    expect(uiGenNode.params.generateTransparentBg).toBe(true)
-
     const readDefault = readImageGenerateParamsFromNode({})
     expect(readDefault.transparentBg).toBe(true)
 

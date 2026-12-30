@@ -5391,7 +5391,7 @@ export function synthesizeUiAssetKitShowcaseRgba(
 
 /**
  * Synthesizes a 16:9 / 9:16 Full-Screen UI Artboard Composite RGBA buffer (`synthesizeFullScreenUiArtboardRgba`)
- * directly from the node's `gameUiArtboardJson` layers (or active `UiScreenBlueprintPreset`),
+ * directly from the artboard layers (or active `UiScreenBlueprintPreset`),
  * embedding the upstream `rawRgba` and `secondarySources` textures into portrait medallions, cards, item slots, and panels
  * with aspect-ratio-preserving cover sampling, clean alpha compositing, ornate borders, sub-grids, and crisp bitmap typography.
  */
@@ -8108,7 +8108,7 @@ export function createProceduralUiSampleRgba(
 
 /**
  * Generates a transparent-background (`alpha = 0` outside silhouette) fantasy relic/potion sprite
- * or grounded chest/crystal prop for `game.spriteProp` when no upstream image is connected.
+ * or grounded chest/crystal prop for a missing input image.
  */
 export function createProceduralSpriteSampleRgba(
   width = 64,
@@ -8208,7 +8208,7 @@ export function createProceduralSpriteSampleRgba(
 }
 
 /**
- * Generates a black-background (`#000000`) procedural 2D VFX seed texture for `game.vfxAlpha`
+ * Generates a black-background (`#000000`) procedural 2D VFX seed texture for compositing
  * across 6 classic indie game VFX archetypes (`slash_arc`, `fire_explosion`, `arcane_vortex`,
  * `lightning_burst`, `heal_aura`, `poison_nova`).
  */

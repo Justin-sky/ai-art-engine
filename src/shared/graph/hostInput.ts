@@ -63,10 +63,6 @@ export function outputsToHostGalleryParams(
         title: item.title,
         text: item.text ?? '',
         createdAt: item.createdAt,
-        ...(item.cleanPrompt ? { cleanPrompt: item.cleanPrompt } : {}),
-        ...(item.screenKind ? { screenKind: item.screenKind } : {}),
-        ...(item.aspectRatio ? { aspectRatio: item.aspectRatio } : {}),
-        ...(item.layerPrompt ? { layerPrompt: item.layerPrompt } : {}),
         ...(item.relativePath ? { relativePath: item.relativePath } : {})
       }))
       params.generatedTexts = [...(params.generatedTexts ?? []), ...items]
@@ -76,7 +72,6 @@ export function outputsToHostGalleryParams(
       const items = value.items.map((item) => ({
         id: item.id,
         ...(item.title ? { title: item.title } : {}),
-        ...(item.layerPrompt ? { layerPrompt: item.layerPrompt } : {}),
         dataUrl: item.dataUrl ?? '',
         createdAt: item.createdAt,
         relativePath: item.relativePath
@@ -829,10 +824,6 @@ export function softResolveSourceOutput(
       id: item.id,
       title: item.title,
       text: item.text ?? '',
-      ...(item.cleanPrompt ? { cleanPrompt: item.cleanPrompt } : {}),
-      ...(item.screenKind ? { screenKind: item.screenKind } : {}),
-      ...(item.aspectRatio ? { aspectRatio: item.aspectRatio } : {}),
-      ...(item.layerPrompt ? { layerPrompt: item.layerPrompt } : {}),
       relativePath: item.relativePath,
       createdAt: item.createdAt
     }))
@@ -855,10 +846,6 @@ export function softResolveSourceOutput(
       }
     }
     if (sourcePort === 'out-all') {
-      return { kind: 'texts', items }
-    }
-    // UI 界面拆分：主出口即为界面提示词数组
-    if (node.typeId === 'ui.split' && (sourcePort === 'out' || !sourcePort)) {
       return { kind: 'texts', items }
     }
     if (sourcePort === 'out' || !sourcePort) {
@@ -926,7 +913,10 @@ export function softResolveSourceOutput(
   }
 
   if (
-    (node.typeId === 'game.economy' || node.typeId === 'game.numerical') &&
+    (node.typeId === 'game.economyModel' ||
+      node.typeId === 'game.economy' ||
+      node.typeId === 'game.build' ||
+      node.typeId === 'game.numerical') &&
     sourcePort === 'out-text'
   ) {
     if (graphValueHasPayload(fromRun)) return fromRun
@@ -941,20 +931,19 @@ export function softResolveSourceOutput(
     if (econText && econText !== '…') {
       return { kind: 'text', text: econText }
     }
+    if (node.typeId === 'game.economyModel') {
+      return { kind: 'text', text: node.params.gameEconomyModelJson?.trim() ?? '' }
+    }
   }
 
   const generatedImages = node.params.generatedImages
   if (Array.isArray(generatedImages) && generatedImages.length) {
-    if (
-      sourcePort === 'out-all' ||
-      (node.typeId === 'ui.gen' && (sourcePort === 'out' || !sourcePort))
-    ) {
+    if (sourcePort === 'out-all') {
       return {
         kind: 'images',
         items: generatedImages.map((item) => ({
           id: item.id,
           ...(item.title ? { title: item.title } : {}),
-          ...(item.layerPrompt ? { layerPrompt: item.layerPrompt } : {}),
           dataUrl: item.dataUrl ?? '',
           relativePath: item.relativePath,
           createdAt: item.createdAt
@@ -965,17 +954,11 @@ export function softResolveSourceOutput(
       const selectedId = node.params.selectedImageId?.trim()
       const picked =
         (selectedId ? generatedImages.find((item) => item.id === selectedId) : undefined) ||
-        (node.typeId === 'ui.gen'
-          ? generatedImages.find((item) => item.title?.startsWith('底图·')) // cjk-ok
-          : undefined) ||
         generatedImages[generatedImages.length - 1]
-      const layerPrompt =
-        picked?.layerPrompt?.trim() || node.params.uiSelectedLayerPrompt?.trim() || undefined
       return {
         kind: 'image',
         id: picked?.id,
         ...(picked?.title ? { title: picked.title } : {}),
-        ...(layerPrompt ? { layerPrompt } : {}),
         dataUrl: picked?.dataUrl ?? '',
         createdAt: picked?.createdAt,
         ...(picked?.relativePath ? { relativePath: picked.relativePath } : {})
@@ -1132,7 +1115,6 @@ export function softResolveSourceOutput(
         typeId === 'asset.screenplay' ||
         typeId === 'asset.novel' ||
         typeId === 'novel.outline' ||
-        typeId === 'asset.gameSystem' ||
         typeId === 'text.select' ||
         typeId === 'note.text' ||
         typeId === 'text.plain' ||

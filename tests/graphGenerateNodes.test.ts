@@ -5,6 +5,7 @@ import {
   isNodeDeletable,
   listAddableNodeTypes
 } from '../src/shared/graph'
+import { GAME_PRODUCTION_NODE_TYPE_IDS } from '../src/shared/graph/nodeRole'
 import { graphOutputNodeId } from '../src/shared/graph/types'
 
 const CANVAS_ADDABLE_NODE_TYPES = [
@@ -15,8 +16,6 @@ const CANVAS_ADDABLE_NODE_TYPES = [
   'novel.outline',
   'asset.novel',
   'asset.screenplay',
-  'asset.gameSystem',
-  'ui.gen',
   'anim.2d',
   'svg.anim',
   'svg.gen',
@@ -33,7 +32,6 @@ const CANVAS_ADDABLE_NODE_TYPES = [
   'image.align',
   'image.emotion',
   'image.iconPack',
-  'image.layerSplit',
   'image.lighting',
   'image.multiAngle',
   'image.portraitTexture',
@@ -54,7 +52,6 @@ const CANVAS_ADDABLE_NODE_TYPES = [
   // 影视流水线（film.workbench 合一工作台 + film.shot 单镜精修；旧四阶段节点 addable=false 仅存档兼容）
   'film.workbench',
   'film.shot',
-  'ui.split',
   'comic.page',
   'model.pose',
   'model.rigSkin',
@@ -70,16 +67,30 @@ const CANVAS_ADDABLE_NODE_TYPES = [
   'text.select',
   'spatialWorld.export',
   'script.run',
-  'game.pbrTile',
-  'game.spriteProp',
-  'game.vfxAlpha',
   'game.audioDsp',
-  'game.levelMap',
+  'game.build',
   'game.economy',
+  'game.economyModel',
   'game.numerical'
 ] as const
 
 describe('graph canvas menu nodes', () => {
+  it('keeps precisely the five tools shown by the game menu', () => {
+    const ids = [
+      'game.audioDsp',
+      'game.build',
+      'game.economy',
+      'game.economyModel',
+      'game.numerical'
+    ]
+    expect([...GAME_PRODUCTION_NODE_TYPE_IDS].sort()).toEqual(ids)
+    expect(
+      listAddableNodeTypes('canvasAsset')
+        .map((x) => x.typeId)
+        .filter((x) => x.startsWith('game.'))
+        .sort()
+    ).toEqual(ids)
+  })
   for (const scope of ['workflow', 'screenplayAsset', 'directorAsset'] as const) {
     it(`${scope} exposes every addable node type except outputs`, () => {
       const typeIds = listAddableNodeTypes(scope)

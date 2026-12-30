@@ -516,7 +516,6 @@
           @select-text-open="onSelectTextOpen"
           @texts-open="onTextsOpen"
           @text-open="onTextOpen"
-          @ui-split-open="onUiSplitOpen"
           @resize-start="onNodeResizeStartWrapped"
           @run-toggle="onNodeRunToggle"
         />
@@ -851,7 +850,6 @@ import {
   composePortraitIdentityLock,
   detectPortraitFaces
 } from '../features/graph/model/portraitCapabilities'
-import { resolveGraphImageUrls } from '../features/graph/model/resolveGraphImageUrls'
 import { saveGraphRunTextForNode } from '../features/graph/saveGraphRunTextForNode'
 import { readGraphRunText } from '../features/graph/readGraphRunText'
 import { resolveAssetText } from '../features/media/resolveAssetText'
@@ -1012,9 +1010,6 @@ import {
   type ImageAlignState,
   type ImageGridSplitState,
   type IconPackState,
-  type ImageLayerSplitState,
-  type ImageLayerSplitNestedRequest,
-  type ImageLayerSplitRepairRequest,
   type Stage2dPose,
   type Stage2dRig,
   type Stage2dSceneState,
@@ -1038,24 +1033,9 @@ import {
   readImageCutoutFromNode,
   readImageGridSplitFromNode,
   readIconPackFromNode,
-  readImageLayerSplitFromNode,
-  isLayerSplitBase,
-  isNativeLayerDecompositionModel,
-  nestLayerSplitResult,
-  mapDecompositionToLayers,
-  placeLayersInParentRect,
-  layerSplitGroupForSource,
-  resolveEffectiveLayerSplitPrompt,
-  isCanvasSafeImageSrc,
-  supportsNativeTransparentImageModel,
-  applyRepairedLayerToState,
-  buildLayerRepairPrompt,
-  finalizeLayerRepairRgba,
-  isExplicitLayerCutoutHint,
-  normalizeLayerRepairResolution,
-  prepareLayerRepairReference,
   stringifyBeatRows,
   isBoundaryOutputNode,
+  GAME_PRODUCTION_NODE_TYPE_IDS,
   isGameProductionNode,
   isGraphOutputTerminalNode,
   parseFilmCast,
@@ -1069,7 +1049,6 @@ import {
   extractGraphFromPngBytes
 } from '@shared/graph'
 import { buildZeroKeyLiveDemoGraph } from '@shared/chatShowcaseStarters'
-import { uiRgbaCodec } from '../features/graph/model/composeImageLayerStack'
 import { buildRecipePosterPngDataUrl } from '../features/graph/model/recipePosterExport'
 import { isVideoJobActive, type VideoJobRecord } from '@shared/videoJob'
 import { SHARED_ERRORS } from '@shared/errors/catalog'
@@ -4058,19 +4037,7 @@ const CONTEXT_MENU_RESOURCE_GROUPS: Array<{
   },
   {
     id: 'game',
-    typeIds: [
-      'game.economy',
-      'game.numerical',
-      'asset.gameSystem',
-      'game.pbrTile',
-      'game.spriteProp',
-      'game.vfxAlpha',
-      'game.audioDsp',
-      'game.levelMap',
-      'ui.split',
-      'ui.gen',
-      'image.layerSplit'
-    ]
+    typeIds: [...GAME_PRODUCTION_NODE_TYPE_IDS]
   },
   {
     id: 'motionFx',
@@ -4172,42 +4139,34 @@ const rootAddableMenuItems = computed(() => {
   const linkTarget = menu.linkToNodeId
     ? graph.nodes.find((n) => n.id === menu.linkToNodeId)
     : undefined
-  const promotedOrder: GraphNodeTypeId[] =
-    linkSource?.typeId === 'novel.outline'
-      ? ['asset.novel', 'text.select', 'asset.gameSystem']
-      : linkSource?.typeId === 'asset.novel'
-        ? ['asset.novel', 'asset.screenplay', 'asset.gameSystem', 'text.translate']
-        : linkSource?.typeId === 'game.economy'
-          ? ['game.numerical', 'novel.outline', 'asset.novel', 'asset.gameSystem', 'ui.split']
-          : linkSource?.typeId === 'game.numerical'
-            ? ['novel.outline', 'asset.novel', 'asset.gameSystem', 'ui.split']
-            : linkSource?.typeId === 'asset.gameSystem'
-              ? ['ui.split', 'asset.novel', 'asset.screenplay']
-              : linkTarget?.typeId === 'game.numerical'
-                ? menu.linkToPortId === 'in-economy'
-                  ? ['game.economy', 'text.plain']
-                  : ['game.economy', 'text.plain']
-                : linkTarget?.typeId === 'asset.gameSystem'
-                  ? menu.linkToPortId === 'in-economy'
-                    ? ['game.economy', 'text.plain']
-                    : menu.linkToPortId === 'in-numerical'
-                      ? ['game.numerical', 'text.plain']
-                      : ['asset.novel', 'novel.outline', 'game.economy', 'game.numerical']
-                  : linkTarget?.typeId === 'novel.outline'
-                    ? menu.linkToPortId === 'in-economy'
-                      ? ['game.economy', 'text.plain']
-                      : menu.linkToPortId === 'in-numerical'
-                        ? ['game.numerical', 'text.plain']
-                        : ['text.plain', 'game.economy', 'game.numerical']
-                    : linkTarget?.typeId === 'asset.novel'
-                      ? menu.linkToPortId === 'in-economy'
-                        ? ['game.economy', 'text.plain']
-                        : menu.linkToPortId === 'in-numerical'
-                          ? ['game.numerical', 'text.plain']
-                          : menu.linkToPortId === 'in-outline'
-                            ? ['novel.outline', 'text.plain']
-                            : ['asset.novel', 'novel.outline', 'game.economy', 'game.numerical']
-                      : []
+  const economySources: GraphNodeTypeId[] = ['game.economyModel', 'game.economy', 'text.plain']
+  const designTargets: GraphNodeTypeId[] = ['novel.outline', 'asset.novel']
+  const promotedOrder = ((): GraphNodeTypeId[] => {
+    if (linkSource?.typeId === 'novel.outline') return ['asset.novel', 'text.select']
+    if (linkSource?.typeId === 'asset.novel')
+      return ['asset.novel', 'asset.screenplay', 'text.translate']
+    if (linkSource?.typeId === 'game.economy')
+      return ['game.economyModel', 'game.numerical', ...designTargets]
+    if (linkSource?.typeId === 'game.economyModel') return ['game.numerical', ...designTargets]
+    if (linkSource?.typeId === 'game.numerical')
+      return ['game.build', 'game.economyModel', ...designTargets]
+    if (linkSource?.typeId === 'game.build') return ['game.economyModel']
+    if (linkTarget?.typeId === 'game.build') return ['game.numerical']
+    if (linkTarget?.typeId === 'game.economyModel' && menu.linkToPortId === 'in-build')
+      return ['game.build']
+    if (linkTarget?.typeId === 'game.economyModel')
+      return menu.linkToPortId === 'in-numerical' ? ['game.numerical'] : ['game.economy']
+    if (linkTarget?.typeId === 'game.numerical') return economySources
+    if (linkTarget?.typeId !== 'asset.novel' && linkTarget?.typeId !== 'novel.outline') return []
+    if (menu.linkToPortId === 'in-economy') return economySources
+    if (menu.linkToPortId === 'in-numerical') return ['game.numerical', 'text.plain']
+    if (linkTarget.typeId === 'asset.novel' && menu.linkToPortId === 'in-outline') {
+      return ['novel.outline', 'text.plain']
+    }
+    if (linkTarget.typeId === 'novel.outline')
+      return ['text.plain', 'game.economyModel', 'game.economy', 'game.numerical']
+    return ['asset.novel', 'novel.outline', 'game.economyModel', 'game.economy', 'game.numerical']
+  })()
   if (!promotedOrder.length) return base
   const byType = new Map(addableMenuItems.value.map((item) => [item.typeId, item]))
   const promoted = promotedOrder
@@ -5117,7 +5076,7 @@ function addNodeFromMenu(item: AddableMenuItem): void {
           const econNode =
             srcIncoming
               .map((e) => graph.nodes.find((n) => n.id === e.source))
-              .find((n) => n?.typeId === 'game.economy') ??
+              .find((n) => n?.typeId === 'game.economy' || n?.typeId === 'game.economyModel') ??
             graph.nodes.find((n) => n.typeId === 'game.economy')
           if (econNode) {
             graph.edges = connectEdgesWithShortcutPrune(graph.edges, {
@@ -5176,7 +5135,12 @@ function addNodeFromMenu(item: AddableMenuItem): void {
               })
             }
           }
-          const econNode = graph.nodes.find((n) => n.typeId === 'game.economy')
+          const econNode =
+            graph.edges
+              .filter((e) => e.target === source.id && e.targetPort === 'in-economy')
+              .map((e) => graph.nodes.find((n) => n.id === e.source))
+              .find((n) => n?.typeId === 'game.economy' || n?.typeId === 'game.economyModel') ??
+            graph.nodes.find((n) => n.typeId === 'game.economy')
           if (econNode) {
             graph.edges = connectEdgesWithShortcutPrune(graph.edges, {
               sourceId: econNode.id,
@@ -6296,17 +6260,6 @@ function openTextNotepad(nodeId: string): void {
 
 function onTextOpen(nodeId: string): void {
   openTextNotepad(nodeId)
-}
-
-/** UI 界面拆分：双击进入内图（懒创建子图资产并打开资产编辑器） */
-function onUiSplitOpen(nodeId: string): void {
-  if (editorDive) {
-    const node = graph.nodes.find((n) => n.id === nodeId)
-    void editorDive.diveView(
-      { viewId: 'ui.split', hostId: graphHostId.value, nodeId },
-      node ? nodeDisplayTitle(node) : undefined
-    )
-  }
 }
 
 function closeTextNotepad(): void {
@@ -8232,8 +8185,7 @@ async function runPortrait(payload?: PortraitEditorPayload): Promise<void> {
 
 /**
  * 编辑器内 AI 处理：以当前画面为参考跑一次图片模型，结果落盘成工程资产并记为
- * 一个新版本（params.portraitLayers），底图切到该版本。与 layerSplit 的嵌套拆分
- * 同一套口径：跑图前记 before、写运行日志与 API 调用记录、结束后进撤销栈。
+ * 一个新版本（params.portraitLayers），底图切到该版本。跑图前记 before、写运行日志与 API 调用记录、结束后进撤销栈。
  */
 async function runPortraitAi(payload: {
   tool: Parameters<typeof buildPortraitAiPrompt>[0]
@@ -9083,7 +9035,7 @@ function saveCrop(payload: { imageCrop: ImageCropState }): void {
   closeCrop()
 }
 
-/** dive 面包屑回退前提交裁剪的实时预览编辑，补记撤销命令。详见 flushLayerSplit。 */
+/** dive 面包屑回退前提交裁剪的实时预览编辑，补记撤销命令。 */
 function flushCrop(): void {
   if (!crop.open) return
   const before = crop.historyBefore
@@ -9153,7 +9105,7 @@ function saveTransform(payload: { imageTransform: ImageTransformState }): void {
   closeTransform()
 }
 
-/** dive 面包屑回退前提交图片变换的实时预览编辑，补记撤销命令。详见 flushLayerSplit。 */
+/** dive 面包屑回退前提交图片变换的实时预览编辑，补记撤销命令。 */
 function flushTransform(): void {
   if (!transform.open) return
   const before = transform.historyBefore
@@ -9603,7 +9555,7 @@ function saveGridSplit(payload: { imageGridSplit: ImageGridSplitState }): void {
   closeGridSplit()
 }
 
-/** dive 面包屑回退前提交网格拆分的实时预览编辑，补记撤销命令。详见 flushLayerSplit。 */
+/** dive 面包屑回退前提交网格拆分的实时预览编辑，补记撤销命令。 */
 function flushGridSplit(): void {
   if (!gridSplit.open) return
   const before = gridSplit.historyBefore
@@ -9676,7 +9628,7 @@ function saveIconPack(payload: { iconPack: IconPackState }): void {
   closeIconPack()
 }
 
-/** dive 面包屑回退前提交图标包参数编辑，补记撤销命令。详见 flushLayerSplit。 */
+/** dive 面包屑回退前提交图标包参数编辑，补记撤销命令。 */
 function flushIconPack(): void {
   if (!iconPack.open) return
   const before = iconPack.historyBefore
@@ -9684,714 +9636,6 @@ function flushIconPack(): void {
   iconPack.historyBefore = null
   recordGraphChange('iconPack', before)
 }
-
-const layerSplit = reactive({
-  open: false,
-  nodeId: '' as string,
-  setup: null as ImageLayerSplitState | null,
-  historyBefore: null as GraphDocument | null,
-  sourceUrl: '',
-  sourceLoading: false,
-  layerUrls: {} as Record<string, string>,
-  generateModel: '',
-  generateProviderInstanceId: '',
-  repairModel: '',
-  repairProviderInstanceId: '',
-  splitting: false,
-  splitError: '',
-  repairing: false,
-  repairError: '',
-  repairDoneMessage: ''
-})
-
-async function resolveGeneratedImageUrls(nodeId: string): Promise<Record<string, string>> {
-  const node = graph.nodes.find((n) => n.id === nodeId)
-  const urls: Record<string, string> = {}
-  if (!node) return urls
-  for (const item of node.params.generatedImages ?? []) {
-    const id = item.id?.trim()
-    if (!id) continue
-    if (item.dataUrl?.trim()) {
-      urls[id] = item.dataUrl.trim()
-      continue
-    }
-    const fileUrl = await resolveAssetFileUrl(item.relativePath)
-    if (fileUrl) urls[id] = fileUrl
-  }
-  return urls
-}
-
-async function onLayerSplitOpen(nodeId: string): Promise<void> {
-  const node = graph.nodes.find((n) => n.id === nodeId)
-  if (!node) return
-  layerSplit.nodeId = nodeId
-  const initialSetup = readImageLayerSplitFromNode(node.params)
-  layerSplit.setup = initialSetup
-  layerSplit.sourceUrl = ''
-  layerSplit.sourceLoading = true
-  layerSplit.layerUrls = {}
-  layerSplit.generateModel = node.params.generateModel ?? ''
-  layerSplit.generateProviderInstanceId = node.params.generateProviderInstanceId ?? ''
-  layerSplit.repairModel = node.params.repairModel ?? ''
-  layerSplit.repairProviderInstanceId = node.params.repairProviderInstanceId ?? ''
-  layerSplit.splitting = false
-  layerSplit.splitError = ''
-  layerSplit.repairing = false
-  layerSplit.repairError = ''
-  layerSplit.repairDoneMessage = ''
-  layerSplit.historyBefore = buildGraphJson()
-  layerSplit.open = true
-  await fillEditorSourceUrl(
-    nodeId,
-    (url) => {
-      layerSplit.sourceUrl = url
-      layerSplit.sourceLoading = false
-    },
-    () => layerSplit.open && layerSplit.nodeId === nodeId,
-    { preferUpstream: true }
-  )
-  const urls = await resolveGeneratedImageUrls(nodeId)
-  if (layerSplit.open && layerSplit.nodeId === nodeId) {
-    layerSplit.layerUrls = { ...urls }
-    layerSplit.sourceLoading = false
-  }
-}
-
-function closeLayerSplit(): void {
-  layerSplit.open = false
-  layerSplit.nodeId = ''
-  layerSplit.setup = null
-  layerSplit.historyBefore = null
-  layerSplit.sourceUrl = ''
-  layerSplit.sourceLoading = false
-  layerSplit.layerUrls = {}
-  layerSplit.generateModel = ''
-  layerSplit.generateProviderInstanceId = ''
-  layerSplit.repairModel = ''
-  layerSplit.repairProviderInstanceId = ''
-  layerSplit.splitting = false
-  layerSplit.splitError = ''
-  layerSplit.repairing = false
-  layerSplit.repairError = ''
-  layerSplit.repairDoneMessage = ''
-}
-
-function mergeExtraLayerSplitImages(
-  node: GraphNode,
-  extra?: GraphImageItem[]
-): GraphImageItem[] | undefined {
-  if (!extra?.length) return node.params.generatedImages
-  const previous = node.params.generatedImages ?? []
-  const byId = new Map(previous.map((item) => [item.id ?? '', item]))
-  for (const item of extra) {
-    const id = item.id?.trim()
-    if (!id) continue
-    byId.set(id, item)
-    if (item.dataUrl?.trim()) {
-      layerSplit.layerUrls = {
-        ...layerSplit.layerUrls,
-        [id]: item.dataUrl.trim()
-      }
-    }
-  }
-  return [...byId.values()]
-}
-
-function previewLayerSplit(payload: {
-  imageLayerSplit: ImageLayerSplitState
-  generateModel: string
-  generateProviderInstanceId: string
-  repairModel?: string
-  repairProviderInstanceId?: string
-  extraGeneratedImages?: GraphImageItem[]
-}): void {
-  if (layerSplit.splitting || layerSplit.repairing) return
-  const node = graph.nodes.find((n) => n.id === layerSplit.nodeId)
-  if (!node) return
-  const generatedImages = mergeExtraLayerSplitImages(node, payload.extraGeneratedImages)
-  node.params = {
-    ...node.params,
-    imageLayerSplit: payload.imageLayerSplit,
-    generateModel: payload.generateModel,
-    generateProviderInstanceId: payload.generateProviderInstanceId,
-    repairModel: payload.repairModel ?? node.params.repairModel ?? '',
-    repairProviderInstanceId:
-      payload.repairProviderInstanceId ?? node.params.repairProviderInstanceId ?? '',
-    ...(generatedImages ? { generatedImages } : {})
-  }
-  layerSplit.repairModel = node.params.repairModel ?? ''
-  layerSplit.repairProviderInstanceId = node.params.repairProviderInstanceId ?? ''
-  scheduleSave()
-  graphEditorHosts.bumpRevision()
-}
-
-function saveLayerSplit(payload: {
-  imageLayerSplit: ImageLayerSplitState
-  generateModel: string
-  generateProviderInstanceId: string
-  repairModel?: string
-  repairProviderInstanceId?: string
-  extraGeneratedImages?: GraphImageItem[]
-}): void {
-  const nodeId = layerSplit.nodeId
-  const node = graph.nodes.find((n) => n.id === nodeId)
-  if (!node) return
-  const before = layerSplit.historyBefore ?? buildGraphJson()
-  const generatedImages = mergeExtraLayerSplitImages(node, payload.extraGeneratedImages)
-  node.params = {
-    ...node.params,
-    imageLayerSplit: payload.imageLayerSplit,
-    generateModel: payload.generateModel,
-    generateProviderInstanceId: payload.generateProviderInstanceId,
-    repairModel: payload.repairModel ?? node.params.repairModel ?? '',
-    repairProviderInstanceId:
-      payload.repairProviderInstanceId ?? node.params.repairProviderInstanceId ?? '',
-    ...(generatedImages ? { generatedImages } : {})
-  }
-  layerSplit.setup = payload.imageLayerSplit
-  layerSplit.generateModel = payload.generateModel
-  layerSplit.generateProviderInstanceId = payload.generateProviderInstanceId
-  layerSplit.repairModel = node.params.repairModel ?? ''
-  layerSplit.repairProviderInstanceId = node.params.repairProviderInstanceId ?? ''
-  scheduleSave()
-  graphEditorHosts.bumpRevision()
-  recordGraphChange('layerSplit', before)
-  closeLayerSplit()
-}
-
-/**
- * dive 面包屑回退时，工具宿主帧会先于弹窗卸载，saveLayerSplit（仅由弹窗 onClose 触发）
- * 无从执行，导致实时预览已改写节点、却没有任何撤销命令入栈，主界面 undo/redo 因而失效。
- * 这里把「开窗快照 historyBefore」与「当前实时预览态」之间的差异补记为一次撤销命令。
- * 不主动关闭弹窗：flush 发生在 popTo 卸载之前，置 open=false 会触发 watch(toolOpen) 二次回退。
- * historyBefore 记完即清空，保证重复 flush 幂等；无变化时 recordGraphChange 自身会跳过。
- */
-function flushLayerSplit(): void {
-  if (!layerSplit.open) return
-  const before = layerSplit.historyBefore
-  if (!before) return
-  layerSplit.historyBefore = null
-  recordGraphChange('layerSplit', before)
-}
-
-async function resolveLayerSplitLayerApiUrl(node: GraphNode, layerId: string): Promise<string> {
-  const item = (node.params.generatedImages ?? []).find((row) => row.id === layerId)
-  if (item) {
-    const urls = await resolveGraphImageUrls([item])
-    const url = urls[0]?.trim()
-    if (url) return url
-  }
-  const preview = layerSplit.layerUrls[layerId]?.trim() ?? ''
-  if (preview.startsWith('data:') || /^https?:\/\//i.test(preview)) return preview
-  return ''
-}
-
-async function splitSelectedLayerSplit(payload: ImageLayerSplitNestedRequest): Promise<void> {
-  const nodeId = layerSplit.nodeId
-  const node = graph.nodes.find((n) => n.id === nodeId)
-  if (!node || layerSplit.splitting) return
-  const state = payload.imageLayerSplit
-  const parent = state.layers.find((layer) => layer.id === payload.layerId)
-  if (!parent) {
-    layerSplit.splitError = t('graph.layerSplit.splitNeedLayer')
-    return
-  }
-  if (layerSplitGroupForSource(state, parent.id)) {
-    layerSplit.splitError = t('graph.layerSplit.splitAlready')
-    return
-  }
-  const sourceUrl = await resolveLayerSplitLayerApiUrl(node, parent.imageId || parent.id)
-  if (!sourceUrl) {
-    layerSplit.splitError = t('graph.layerSplit.splitNeedImage')
-    return
-  }
-
-  const before = buildGraphJson()
-  layerSplit.splitting = true
-  layerSplit.splitError = ''
-  node.params = {
-    ...node.params,
-    imageLayerSplit: state,
-    generateModel: payload.generateModel,
-    generateProviderInstanceId: payload.generateProviderInstanceId,
-    repairModel: payload.repairModel ?? node.params.repairModel ?? '',
-    repairProviderInstanceId:
-      payload.repairProviderInstanceId ?? node.params.repairProviderInstanceId ?? ''
-  }
-
-  const nodeTitle = resolveGraphNodeDisplayTitle(node, {
-    scope: graphScope.value,
-    t: (key, params) => t(key, params ?? {}),
-    graphTypeLabel,
-    fallbackId: node.id
-  })
-  const layerLabel = parent.name?.trim() || parent.id
-  const logBridge = createGraphRunLogBridge({
-    runId: `layer-split-nest-${crypto.randomUUID()}`,
-    title: t('graph.layerSplit.splitLogTitle', { name: nodeTitle }),
-    hostId: graphHostId.value,
-    mode: 'nodeOnly',
-    graph: buildGraphJson(),
-    targetNodeId: node.id,
-    resolveNodeTitle: (item, fallbackId) =>
-      resolveGraphNodeDisplayTitle(item, {
-        scope: graphScope.value,
-        t: (key, params) => t(key, params ?? {}),
-        graphTypeLabel,
-        fallbackId
-      }),
-    startMessage: t('graph.layerSplit.splitLogStart', { layer: layerLabel })
-  })
-  let logClosed = false
-  const finishLog = (ok: boolean, message?: string): void => {
-    if (logClosed) return
-    logClosed = true
-    logBridge.onNodeUpdate(node.id, ok ? { status: 'done' } : { status: 'error', error: message })
-    logBridge.endFromResult(
-      ok
-        ? { ok: true, order: [node.id], states: {} }
-        : { ok: false, order: [node.id], states: {}, error: message },
-      { message }
-    )
-  }
-
-  const rawModel = payload.generateModel?.trim() || ''
-  const rawProviderId = payload.generateProviderInstanceId?.trim() || ''
-  const model = rawModel && isNativeLayerDecompositionModel(rawModel) ? rawModel : undefined
-  const providerInstanceId = model ? rawProviderId || undefined : undefined
-  const effectivePrompt = resolveEffectiveLayerSplitPrompt(payload.prompt, {
-    locale: String(locale.value),
-    sourceTitle: layerLabel
-  })
-  const maxLayers = payload.maxLayers && payload.maxLayers >= 2 ? payload.maxLayers : undefined
-  const apiRequest = {
-    prompt: effectivePrompt,
-    model,
-    providerInstanceId,
-    resolution: payload.resolution,
-    inputReferenceCount: 1,
-    inputReferences: [{ source: 'port' as const, name: layerLabel }],
-    inputReferenceUrls: summarizeReferenceListForLog([sourceUrl]),
-    layerDecomposition: true,
-    ...(maxLayers ? { layerDecompositionMaxImages: maxLayers } : {})
-  }
-
-  try {
-    logBridge.onNodeUpdate(node.id, { status: 'running' })
-    const stamp = Date.now()
-    const apiStarted = Date.now()
-    let result
-    try {
-      result = await window.studio.generateImage({
-        prompt: effectivePrompt,
-        model,
-        providerInstanceId,
-        resolution: payload.resolution,
-        inputReferences: [sourceUrl],
-        layerDecomposition: true,
-        ...(maxLayers ? { layerDecompositionMaxImages: maxLayers } : {})
-      })
-      logBridge.recordApiCall({
-        kind: 'generateImage',
-        request: apiRequest,
-        response: {
-          model: result.model,
-          imageCount: result.layers?.length || result.images?.length || 0,
-          referenceNotes: result.referenceNotes
-        },
-        durationMs: Math.max(0, Date.now() - apiStarted)
-      })
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : String(err)
-      const error = formatProviderErrorForLog(raw, String(locale.value))
-      logBridge.recordApiCall({
-        kind: 'generateImage',
-        request: apiRequest,
-        error,
-        durationMs: Math.max(0, Date.now() - apiStarted)
-      })
-      throw new Error(error)
-    }
-    if (!layerSplit.open || layerSplit.nodeId !== nodeId) {
-      finishLog(true)
-      return
-    }
-    if ((result.layers?.length ?? 0) < 2 && (result.images?.length ?? 0) < 2) {
-      throw fail(SHARED_ERRORS.layerSplitNoLayers)
-    }
-    const mapped = mapDecompositionToLayers({
-      idPrefix: `layerSplit:${node.id}:${stamp}:nest`,
-      apiLayers: result.layers,
-      images: result.images,
-      canvasHint: { width: parent.width, height: parent.height },
-      asCanvasBase: false
-    })
-    if (!mapped.layers.length) {
-      throw fail(SHARED_ERRORS.layerSplitEmpty)
-    }
-    const placed = placeLayersInParentRect(parent, mapped.layers, {
-      width: mapped.canvasWidth,
-      height: mapped.canvasHeight
-    })
-    const groupName = t('graph.layerSplit.splitGroupName', {
-      name: parent.name?.trim() || t('graph.layerSplit.layers')
-    })
-    const nextState = nestLayerSplitResult({
-      state,
-      parentId: parent.id,
-      nestedLayers: placed,
-      groupName,
-      stamp
-    })
-    const createdAt = new Date().toISOString()
-    const newItems: GraphImageItem[] = []
-    for (const [index, item] of mapped.items.entries()) {
-      const relativePath = await saveGraphRunMediaForNode({
-        dataUrl: item.url,
-        key: `layerSplit-nest-${node.id}-${stamp}-${index + 1}`,
-        node,
-        hostAssetId: props.assetId ?? null
-      })
-      newItems.push({
-        id: item.id,
-        title: item.title,
-        dataUrl: '',
-        createdAt,
-        relativePath
-      })
-    }
-    if (!layerSplit.open || layerSplit.nodeId !== nodeId) {
-      finishLog(true, t('graph.layerSplit.splitLogDone', { n: mapped.layers.length }))
-      return
-    }
-    const previous = node.params.generatedImages ?? []
-    const byId = new Map(previous.map((item) => [item.id ?? '', item]))
-    for (const item of newItems) {
-      if (item.id) byId.set(item.id, item)
-    }
-    node.params = {
-      ...node.params,
-      generatedImages: [...byId.values()],
-      imageLayerSplit: nextState,
-      generateModel: payload.generateModel,
-      generateProviderInstanceId: payload.generateProviderInstanceId,
-      repairModel: payload.repairModel ?? node.params.repairModel ?? '',
-      repairProviderInstanceId:
-        payload.repairProviderInstanceId ?? node.params.repairProviderInstanceId ?? ''
-    }
-    layerSplit.setup = nextState
-    layerSplit.generateModel = payload.generateModel
-    layerSplit.generateProviderInstanceId = payload.generateProviderInstanceId
-    layerSplit.repairModel = node.params.repairModel ?? ''
-    layerSplit.repairProviderInstanceId = node.params.repairProviderInstanceId ?? ''
-    layerSplit.layerUrls = await resolveGeneratedImageUrls(nodeId)
-    scheduleSave()
-    graphEditorHosts.bumpRevision()
-    recordGraphChange('layerSplitNested', before)
-    finishLog(true, t('graph.layerSplit.splitLogDone', { n: mapped.layers.length }))
-  } catch (err) {
-    const message = err instanceof Error && err.message.trim() ? err.message.trim() : String(err)
-    layerSplit.splitError = message
-    console.warn('[graph] split selected layer failed', err)
-    finishLog(false, message)
-  } finally {
-    if (!logClosed) finishLog(false)
-    if (layerSplit.nodeId === nodeId) layerSplit.splitting = false
-  }
-}
-
-async function repairSelectedLayerSplit(payload: ImageLayerSplitRepairRequest): Promise<void> {
-  const nodeId = layerSplit.nodeId
-  const node = graph.nodes.find((n) => n.id === nodeId)
-  if (!node || layerSplit.splitting || layerSplit.repairing) return
-
-  const state = payload.imageLayerSplit
-  const target = state.layers.find((layer) => layer.id === payload.layerId)
-  if (!target) {
-    layerSplit.repairError = t('graph.layerSplit.splitNeedLayer')
-    return
-  }
-
-  const mergedExtra = mergeExtraLayerSplitImages(node, payload.extraGeneratedImages)
-  if (mergedExtra) {
-    node.params = { ...node.params, generatedImages: mergedExtra }
-  }
-  const rawInputUrl =
-    payload.layerDataUrl?.trim() ||
-    (await resolveLayerSplitLayerApiUrl(node, target.imageId || target.id))
-  if (!rawInputUrl) {
-    layerSplit.repairError = t('graph.layerSplit.splitNeedImage')
-    return
-  }
-
-  const before = layerSplit.historyBefore ?? buildGraphJson()
-  layerSplit.repairing = true
-  layerSplit.repairError = ''
-  layerSplit.repairDoneMessage = ''
-  node.params = {
-    ...node.params,
-    imageLayerSplit: state,
-    generateModel: payload.generateModel,
-    generateProviderInstanceId: payload.generateProviderInstanceId,
-    repairModel: payload.repairModel ?? node.params.repairModel ?? '',
-    repairProviderInstanceId:
-      payload.repairProviderInstanceId ?? node.params.repairProviderInstanceId ?? ''
-  }
-
-  const nodeTitle = resolveGraphNodeDisplayTitle(node, {
-    scope: graphScope.value,
-    t: (key, params) => t(key, params ?? {}),
-    graphTypeLabel,
-    fallbackId: node.id
-  })
-  const targetIsBase = isLayerSplitBase(target)
-  const layerLabel = targetIsBase
-    ? t('graph.layerSplit.baseLayer')
-    : target.name?.trim() || target.id
-  const logBridge = createGraphRunLogBridge({
-    runId: `layer-split-repair-${crypto.randomUUID()}`,
-    title: t('graph.layerSplit.repairLogTitle', { name: nodeTitle }),
-    hostId: graphHostId.value,
-    mode: 'nodeOnly',
-    graph: buildGraphJson(),
-    targetNodeId: node.id,
-    resolveNodeTitle: (item, fallbackId) =>
-      resolveGraphNodeDisplayTitle(item, {
-        scope: graphScope.value,
-        t: (key, params) => t(key, params ?? {}),
-        graphTypeLabel,
-        fallbackId
-      }),
-    startMessage: t('graph.layerSplit.repairLogStart', { layer: layerLabel })
-  })
-  let logClosed = false
-  const finishLog = (ok: boolean, message?: string): void => {
-    if (logClosed) return
-    logClosed = true
-    logBridge.onNodeUpdate(node.id, ok ? { status: 'done' } : { status: 'error', error: message })
-    logBridge.endFromResult(
-      ok
-        ? { ok: true, order: [node.id], states: {} }
-        : { ok: false, order: [node.id], states: {}, error: message },
-      { message }
-    )
-  }
-
-  const model = payload.repairModel?.trim() || payload.generateModel?.trim() || undefined
-  const providerInstanceId = payload.repairModel?.trim()
-    ? payload.repairProviderInstanceId?.trim() || undefined
-    : payload.generateProviderInstanceId?.trim() || undefined
-  const effectiveResolution = normalizeLayerRepairResolution(payload.resolution)
-
-  try {
-    logBridge.onNodeUpdate(node.id, { status: 'running' })
-    const stamp = Date.now()
-
-    let safeInputUrl = rawInputUrl
-    if (!isCanvasSafeImageSrc(safeInputUrl)) {
-      const srcRel = await saveGraphRunMediaForNode({
-        dataUrl: safeInputUrl,
-        key: `layerSplit-repair-src-${node.id}-${stamp}`,
-        node,
-        hostAssetId: props.assetId ?? null
-      })
-      safeInputUrl = await resolveAssetFileUrl(srcRel)
-    }
-    if (!safeInputUrl || !isCanvasSafeImageSrc(safeInputUrl)) {
-      throw new Error(t('graph.layerSplit.splitNeedImage'))
-    }
-
-    const origRgba = await uiRgbaCodec.decodeImageRgba(safeInputUrl)
-    const explicitCutout = isExplicitLayerCutoutHint(payload.prompt)
-    const requestedTransparentBg =
-      payload.transparentBackground !== undefined
-        ? payload.transparentBackground
-        : !targetIsBase || explicitCutout
-    const nativeTransparent = supportsNativeTransparentImageModel(model)
-    const prepared = prepareLayerRepairReference(origRgba, {
-      nativeTransparent,
-      isBase: targetIsBase,
-      transparentBackground: requestedTransparentBg
-    })
-    const refPngDataUrl = await uiRgbaCodec.encodeRgbaPng(prepared.image)
-    const effectivePrompt = buildLayerRepairPrompt({
-      userInstruction: payload.prompt,
-      layerName: layerLabel,
-      locale: String(locale.value),
-      nativeTransparent,
-      matteRgb: prepared.matteRgb,
-      isBase: targetIsBase,
-      transparentBackground: requestedTransparentBg
-    })
-    const wantTransparentBg = !prepared.keepOpaque
-
-    const apiRequest = {
-      prompt: effectivePrompt,
-      model,
-      providerInstanceId,
-      resolution: effectiveResolution,
-      aspectRatio: prepared.aspectRatio,
-      transparentBackground: wantTransparentBg,
-      inputReferenceCount: 1,
-      inputReferences: [{ source: 'port' as const, name: layerLabel }],
-      inputReferenceUrls: summarizeReferenceListForLog([refPngDataUrl])
-    }
-
-    const apiStarted = Date.now()
-    let result
-    try {
-      result = await window.studio.generateImage({
-        prompt: effectivePrompt,
-        ...(model ? { model } : {}),
-        ...(providerInstanceId ? { providerInstanceId } : {}),
-        resolution: effectiveResolution,
-        aspectRatio: prepared.aspectRatio,
-        transparentBackground: wantTransparentBg,
-        inputReferences: [refPngDataUrl]
-      })
-      logBridge.recordApiCall({
-        kind: 'generateImage',
-        request: apiRequest,
-        response: {
-          model: result.model,
-          imageCount: result.layers?.length || result.images?.length || 0,
-          referenceNotes: result.referenceNotes
-        },
-        durationMs: Math.max(0, Date.now() - apiStarted)
-      })
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : String(err)
-      const error = formatProviderErrorForLog(raw, String(locale.value))
-      logBridge.recordApiCall({
-        kind: 'generateImage',
-        request: apiRequest,
-        error,
-        durationMs: Math.max(0, Date.now() - apiStarted)
-      })
-      throw new Error(error)
-    }
-
-    const rawOutUrl = result?.layers?.[0]?.url?.trim() || result?.images?.[0]?.trim() || ''
-    if (!rawOutUrl) {
-      throw fail(SHARED_ERRORS.noModelImage)
-    }
-
-    let safeOutUrl = rawOutUrl
-    if (!isCanvasSafeImageSrc(safeOutUrl)) {
-      const rawRel = await saveGraphRunMediaForNode({
-        dataUrl: safeOutUrl,
-        key: `layerSplit-repair-raw-${node.id}-${stamp}`,
-        node,
-        hostAssetId: props.assetId ?? null
-      })
-      safeOutUrl = await resolveAssetFileUrl(rawRel)
-    }
-    if (!safeOutUrl || !isCanvasSafeImageSrc(safeOutUrl)) {
-      throw fail(SHARED_ERRORS.noModelImage)
-    }
-
-    const genRgba = await uiRgbaCodec.decodeImageRgba(safeOutUrl)
-    const finalRgba = finalizeLayerRepairRgba(genRgba, origRgba, {
-      cropLeft: prepared.cropLeft,
-      cropTop: prepared.cropTop,
-      workWidth: prepared.workWidth,
-      workHeight: prepared.workHeight,
-      matteRgb: prepared.matteRgb,
-      keepOpaque: prepared.keepOpaque,
-      forceCutout: explicitCutout || (requestedTransparentBg && targetIsBase)
-    })
-    const finalDataUrl = await uiRgbaCodec.encodeRgbaPng(finalRgba)
-
-    const relativePath = await saveGraphRunMediaForNode({
-      dataUrl: finalDataUrl,
-      key: `layerSplit-repair-${node.id}-${stamp}`,
-      node,
-      hostAssetId: props.assetId ?? null
-    })
-    const newImageId = `${target.id}:aiFix:${stamp}`
-    const newItem: GraphImageItem = {
-      id: newImageId,
-      title: layerLabel,
-      dataUrl: '',
-      createdAt: new Date().toISOString(),
-      relativePath
-    }
-    const previous = node.params.generatedImages ?? []
-    const byId = new Map(previous.map((item) => [item.id ?? '', item]))
-    byId.set(newImageId, newItem)
-    const nextState = applyRepairedLayerToState(state, target.id, newImageId)
-
-    node.params = {
-      ...node.params,
-      generatedImages: [...byId.values()],
-      imageLayerSplit: nextState,
-      generateModel: payload.generateModel,
-      generateProviderInstanceId: payload.generateProviderInstanceId,
-      repairModel: payload.repairModel ?? node.params.repairModel ?? '',
-      repairProviderInstanceId:
-        payload.repairProviderInstanceId ?? node.params.repairProviderInstanceId ?? ''
-    }
-    scheduleSave()
-    graphEditorHosts.bumpRevision()
-    recordGraphChange('layerSplitAiRepair', before)
-
-    const doneMsg = t('graph.layerSplit.repairLogDone', { layer: layerLabel })
-    if (layerSplit.open && layerSplit.nodeId === nodeId) {
-      const resolvedUrls = await resolveGeneratedImageUrls(nodeId)
-      layerSplit.layerUrls = {
-        ...resolvedUrls,
-        [newImageId]: resolvedUrls[newImageId] || finalDataUrl
-      }
-      layerSplit.setup = nextState
-      layerSplit.generateModel = payload.generateModel
-      layerSplit.generateProviderInstanceId = payload.generateProviderInstanceId
-      layerSplit.repairModel = node.params.repairModel ?? ''
-      layerSplit.repairProviderInstanceId = node.params.repairProviderInstanceId ?? ''
-      layerSplit.historyBefore = buildGraphJson()
-      layerSplit.repairDoneMessage = doneMsg
-    }
-    finishLog(true, doneMsg)
-  } catch (err) {
-    const message = err instanceof Error && err.message.trim() ? err.message.trim() : String(err)
-    if (layerSplit.nodeId === nodeId) layerSplit.repairError = message
-    console.warn('[graph] ai repair selected layer failed', err)
-    finishLog(false, message)
-  } finally {
-    if (!logClosed) finishLog(false)
-    if (layerSplit.nodeId === nodeId) layerSplit.repairing = false
-  }
-}
-
-watch(
-  () => {
-    if (!layerSplit.open || !layerSplit.nodeId) return ''
-    const node = graph.nodes.find((n) => n.id === layerSplit.nodeId)
-    if (!node) return ''
-    const fp = node.params.imageLayerSplit?.sourceFingerprint ?? ''
-    if (!fp) return ''
-    const layerIds = (node.params.imageLayerSplit?.layers ?? []).map((l) => l.id).join(',')
-    return `${fp}|${node.params.generatedImages?.length ?? 0}|${layerIds}`
-  },
-  async (key) => {
-    if (!layerSplit.open || !key) return
-    const nodeId = layerSplit.nodeId
-    const node = graph.nodes.find((n) => n.id === nodeId)
-    if (!node) return
-    layerSplit.setup = readImageLayerSplitFromNode(node.params)
-    layerSplit.layerUrls = await resolveGeneratedImageUrls(nodeId)
-    if (!layerSplit.sourceUrl) {
-      await fillEditorSourceUrl(
-        nodeId,
-        (url) => {
-          layerSplit.sourceUrl = url
-          layerSplit.sourceLoading = false
-        },
-        () => layerSplit.open && layerSplit.nodeId === nodeId,
-        { preferUpstream: true }
-      )
-    }
-  }
-)
 
 /** Dialog：选取器 + 文本预览；图片/视频预览走全局 MediaPreviewDialog；图片编辑等仅 Dive */
 const graphDialogsApi = {
@@ -10418,7 +9662,6 @@ const graphDialogsApi = {
   transform,
   gridSplit,
   iconPack,
-  layerSplit,
   cutout,
   compose,
   align,
@@ -10489,12 +9732,6 @@ const graphDialogsApi = {
   previewIconPack,
   saveIconPack,
   flushIconPack,
-  closeLayerSplit,
-  previewLayerSplit,
-  saveLayerSplit,
-  splitSelectedLayerSplit,
-  repairSelectedLayerSplit,
-  flushLayerSplit,
   closeCutout,
   saveCutout,
   flushCutout,
@@ -10853,7 +10090,6 @@ function registerNodeToolHost(): void {
       'node.transform': (nodeId) => onTransformOpen(nodeId),
       'node.gridSplit': (nodeId) => onGridSplitOpen(nodeId),
       'node.iconPack': (nodeId) => onIconPackOpen(nodeId),
-      'node.layerSplit': (nodeId) => onLayerSplitOpen(nodeId),
       'node.cutout': (nodeId) => onCutoutOpen(nodeId),
       'node.compose': (nodeId) => onComposeOpen(nodeId),
       'node.align': (nodeId) => onAlignOpen(nodeId),
@@ -11058,7 +10294,6 @@ onMounted(() => {
       if (transform.open && transform.nodeId) void onTransformOpen(transform.nodeId)
       if (gridSplit.open && gridSplit.nodeId) void onGridSplitOpen(gridSplit.nodeId)
       if (iconPack.open && iconPack.nodeId) void onIconPackOpen(iconPack.nodeId)
-      if (layerSplit.open && layerSplit.nodeId) void onLayerSplitOpen(layerSplit.nodeId)
       if (cutout.open && cutout.nodeId) void onCutoutOpen(cutout.nodeId)
       if (compose.open && compose.nodeId) void onComposeOpen(compose.nodeId)
       if (align.open && align.nodeId) void onAlignOpen(align.nodeId)
@@ -11609,10 +10844,6 @@ function onFocusDiveNode(nodeId: string): void {
   const node = graph.nodes.find((n) => n.id === nodeId)
   if (!node) return
   onFocusSelectNode(nodeId)
-  if (node.typeId === 'image.layerSplit') {
-    void onLayerSplitOpen(nodeId)
-    return
-  }
   if (node.typeId === 'image.upscale') {
     void onUpscaleOpen(nodeId)
     return
@@ -11710,20 +10941,17 @@ function onFocusDiveNode(nodeId: string): void {
     return
   }
   if (
-    node.typeId === 'asset.gameSystem' ||
     node.typeId === 'novel.outline' ||
     node.typeId === 'asset.novel' ||
     node.typeId === 'asset.screenplay' ||
     isGameProductionNode(node)
   ) {
     const viewId =
-      node.typeId === 'asset.gameSystem'
-        ? ('gameSystem.workbench' as const)
-        : node.typeId === 'asset.novel' || node.typeId === 'novel.outline'
-          ? ('novel.workbench' as const)
-          : node.typeId === 'asset.screenplay'
-            ? ('screenplay.workbench' as const)
-            : ('game.workbench' as const)
+      node.typeId === 'asset.novel' || node.typeId === 'novel.outline'
+        ? ('novel.workbench' as const)
+        : node.typeId === 'asset.screenplay'
+          ? ('screenplay.workbench' as const)
+          : ('game.workbench' as const)
     const meta = { viewId, hostId: graphHostId.value, nodeId }
     const title = node.title?.trim() || graphTypeLabel(node.typeId ?? '')
     if (editorDive?.rootKey) {
@@ -11753,11 +10981,6 @@ function loadZeroKeyDemoOntoGraph(): void {
   recordGraphChange('load-zero-key-demo', before)
   graphEditorHosts.bumpRevision()
   void refreshFocusStagePreviewUrls()
-  const splitNode = demoDoc.nodes.find((n) => n.id === 'demo-ui-layersplit')
-  if (splitNode) {
-    onFocusSelectNode(splitNode.id)
-    void onLayerSplitOpen(splitNode.id)
-  }
 }
 
 async function exportRecipePoster(): Promise<void> {

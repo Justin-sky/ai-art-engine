@@ -161,7 +161,6 @@ export type AssetType =
   /** 空间世界（World Labs Marble）：生成可交互 3D 世界，产物仍是 GLB 网格 */
   | 'spatialWorld'
   | 'screenplay'
-  | 'gameSystem'
   | 'gamePlay'
   | 'canvas'
   | 'world'
@@ -793,7 +792,6 @@ export const ASSET_TYPE_LABELS: Record<AssetType, string> = {
   model3d: '3D Model',
   spatialWorld: 'World Model',
   screenplay: 'Screenplay',
-  gameSystem: 'Game System Plan',
   gamePlay: 'Playable HTML',
   canvas: 'Series',
   world: 'World Elements',
@@ -813,7 +811,6 @@ export const ASSET_TYPE_LABELS_ZH: Record<AssetType, string> = {
   model3d: '3D 模型',
   spatialWorld: '空间世界',
   screenplay: '剧本',
-  gameSystem: '游戏系统策划案',
   gamePlay: '可玩 HTML',
   canvas: '剧集',
   world: '世界元素',
@@ -849,7 +846,6 @@ export const ASSET_TYPE_ICONS: Record<AssetType, string> = {
   model3d: '🧊',
   spatialWorld: '🌍',
   screenplay: '📜',
-  gameSystem: '🕹️',
   gamePlay: '🎮',
   canvas: '📺',
   world: '🤺',
@@ -2540,8 +2536,6 @@ export function defaultAssetName(type: AssetType, language?: string | null): str
   switch (type) {
     case 'screenplay':
       return en ? 'New Screenplay' : '新建剧本'
-    case 'gameSystem':
-      return en ? 'New Game System Plan' : '新建游戏系统策划案'
     case 'gamePlay':
       return en ? 'New Playable HTML' : '新建可玩 HTML'
     case 'canvas':

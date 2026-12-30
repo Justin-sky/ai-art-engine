@@ -1,3 +1,5 @@
+import { blankBuild } from '../gameAssets/build/kernel'
+import { blankNumerical } from '../gameAssets/simulation/numeric'
 import { COMIC_LAYOUT_TEMPLATES, createComicPage, parseComicPage } from './comicPage'
 import { DEFAULT_EMOTION_PAD, EMOTION_GRID } from './emotionPad'
 import { emptyFilmStoryboard, parseFilmCast, parseFilmStoryboard } from './film/storyboard'
@@ -9,7 +11,6 @@ import { DEFAULT_IMAGE_CUTOUT } from './imageCutout'
 import { DEFAULT_IMAGE_ERASE } from './imageErase'
 import { DEFAULT_IMAGE_EXPAND } from './imageExpand'
 import { DEFAULT_IMAGE_GRID_SPLIT, GRID_SPLIT_PRESETS } from './imageGridSplit'
-import { DEFAULT_IMAGE_LAYER_SPLIT, UI_LAYER_SPLIT_MODES } from './imageLayerSplit'
 import { DEFAULT_IMAGE_MATTE } from './imageMatte'
 import { DEFAULT_IMAGE_REDRAW } from './imageRedraw'
 import {
@@ -27,9 +28,9 @@ import { getNodeType, listNodeTypes, resolveNodeType, type NodeTypeDefinition } 
 import { createDefaultStage2dScene } from './stage2d'
 import { STAGE2D_ACTION_PRESETS } from '../gameAssets/stage2dActionPresets'
 import { createMxTemplate, MX_TEMPLATES, parseMxDocumentJson } from '../gameAssets/machinationsV2'
+import { economyTemplate, templateIds } from '../gameAssets/economy/templates'
 import { createMxWorkbenchPreset, MX_WORKBENCH_PRESETS } from '../gameAssets/gameNumericalWorkbench'
 import { NOVEL_GENRE_PROFILES } from '../gameAssets/novelGenreProfiles'
-import { GAME_SYSTEM_ARCHETYPES } from '../gameAssets/gameSystemDesignBridge'
 import type {
   GraphInspectorKind,
   GraphNode,
@@ -484,19 +485,6 @@ function buildKnownSubDocPrototype(key: string): {
           'iconPack.outputSize': { type: 'enum', enumValues: [0, 128, 256, 512] }
         }
       }
-    case 'imageLayerSplit':
-      return {
-        sample: DEFAULT_IMAGE_LAYER_SPLIT,
-        fieldOverrides: {
-          'imageLayerSplit.uiMode': {
-            type: 'enum',
-            enumValues: [...UI_LAYER_SPLIT_MODES]
-          },
-          'imageLayerSplit.layerCount': { min: 2, max: 8, step: 1 },
-          'imageLayerSplit.selectedLayer': { min: 0, max: 7, step: 1 },
-          'imageLayerSplit.exportAll': { type: 'boolean' }
-        }
-      }
     case 'stage2dScene':
       return {
         sample: createDefaultStage2dScene(),
@@ -592,6 +580,17 @@ function buildKnownSubDocPrototype(key: string): {
           ]
         },
         isJsonString: true
+      }
+    case 'gameEconomyModelJson':
+      return {
+        sample: economyTemplate('empty'),
+        isJsonString: true,
+        presets: templateIds.map((id) => ({
+          id,
+          label: economyTemplate(id).title,
+          description: economyTemplate(id, 'en').title,
+          category: 'gameEconomyModel'
+        }))
       }
     case 'gameEconomyPreset':
       return {
@@ -702,33 +701,10 @@ function buildKnownSubDocPrototype(key: string): {
           category: 'gameEconomyPreset'
         }))
       }
-    case 'gameNumericalPreset':
-      return {
-        fieldOverrides: {
-          gameNumericalPreset: {
-            type: 'enum',
-            enumValues: MX_WORKBENCH_PRESETS.map((w) => w.id),
-            description: '游戏数值系统与战力配表工作台模板预设' // cjk-ok
-          }
-        },
-        presets: MX_WORKBENCH_PRESETS.map((w) => ({
-          id: w.id,
-          label: `${w.nameZh} / ${w.nameEn}`,
-          description: `${w.descZh} (${w.descEn})`,
-          category: 'gameNumericalPreset'
-        }))
-      }
-    case 'gameNumericalWorkbenchJson':
-      return {
-        sample: createMxWorkbenchPreset('slay_the_spire_dbg'),
-        isJsonString: true,
-        presets: MX_WORKBENCH_PRESETS.map((w) => ({
-          id: w.id,
-          label: `${w.nameZh} / ${w.nameEn}`,
-          description: `${w.descZh} (${w.descEn})`,
-          category: 'gameNumericalPreset'
-        }))
-      }
+    case 'gameBuildJson':
+      return { sample: blankBuild(), isJsonString: true }
+    case 'gameNumericalJson':
+      return { sample: blankNumerical(), isJsonString: true }
     case 'novelGenre':
       return {
         fieldOverrides: {
@@ -790,32 +766,6 @@ function buildKnownSubDocPrototype(key: string): {
           'novelForeshadowingJson[].status': {
             type: 'enum',
             enumValues: ['planted', 'escalated', 'paid_off']
-          }
-        }
-      }
-    case 'gameSystemArchetype':
-      return {
-        fieldOverrides: {
-          gameSystemArchetype: {
-            type: 'enum',
-            enumValues: GAME_SYSTEM_ARCHETYPES.map((a) => a.id),
-            description: '游戏系统策划案 8 大品类模板预设' // cjk-ok
-          }
-        },
-        presets: GAME_SYSTEM_ARCHETYPES.map((a) => ({
-          id: a.id,
-          label: `${a.icon} ${a.labelZh} / ${a.labelEn}`,
-          description: a.coreLoopZh,
-          category: 'gameSystemArchetype'
-        }))
-      }
-    case 'gameSystemTargetAspect':
-      return {
-        fieldOverrides: {
-          gameSystemTargetAspect: {
-            type: 'enum',
-            enumValues: ['16:9', '9:16', '1:1'],
-            description: '目标 UI 画幅比例（16:9 横屏 / 9:16 竖屏 / 1:1 弹窗）' // cjk-ok
           }
         }
       }

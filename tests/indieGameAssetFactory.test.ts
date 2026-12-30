@@ -29,15 +29,12 @@ import {
   composeLayeredFrameTemplate,
   compositeIconWithRarityFrame,
   createProceduralMaterialTileRgba,
-  createProceduralStoneTileRgba,
-  decodeWavBytesToPcm,
   deriveCombatBoxesFromAlpha,
   deriveDeterministicUnityGuid,
   derivePbrMapsFromRgba,
   detectNineSliceBorders,
   encodePcmToWavBytes,
   encodePcmToWavDataUrl,
-  encodeRgbaToPngDataUrl,
   exportGodotAudioStreamRandomizerTres,
   exportGodotFullScreenUiTscn,
   exportGodotSpriteFramesTres,
@@ -59,7 +56,6 @@ import {
   processScenePropWithYSortAndShadow,
   processSpriteStrokeAndMipChain,
   renderNineSliceResizedRgba,
-  renderProceduralLevelToPng,
   resamplePitchShiftPcm,
   splitBgmIntroAndSeamlessLoop,
   synthesizeDialogueBoxKit,
@@ -86,9 +82,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   executeGameAudioDspNode,
-  executeGameEconomyNode,
-  executeGameLevelMapNode,
-  executeGamePbrTileNode
+  executeGameEconomyNode
 } from '../src/shared/graph/execute/gameNodes'
 import {
   createNodeFromType,
@@ -783,55 +777,16 @@ describe('Phase 6: Product-Grade Art Bible Lock, Unity .meta GUID Preservation &
   })
 })
 
-describe('Phase 7: Dedicated Game Graph Nodes (game.pbrTile, game.audioDsp, game.levelMap)', () => {
+describe('Game audio graph node', () => {
   it('registers game graph node types in built-in node registry with connectable ports', () => {
-    const pbrDef = getNodeTypeOrThrow('game.pbrTile')
-    expect(pbrDef).toBeDefined()
-    expect(pbrDef.ports.map((p) => p.id)).toEqual(
-      expect.arrayContaining(['in', 'out', 'out-all', 'out-meta'])
-    )
-
     const audioDef = getNodeTypeOrThrow('game.audioDsp')
     expect(audioDef).toBeDefined()
     expect(audioDef.ports.map((p) => p.id)).toEqual(
       expect.arrayContaining(['in', 'out', 'out-all'])
     )
-
-    const levelDef = getNodeTypeOrThrow('game.levelMap')
-    expect(levelDef).toBeDefined()
-    expect(levelDef.ports.map((p) => p.id)).toEqual(
-      expect.arrayContaining(['out', 'out-all', 'out-text'])
-    )
   })
 
-  it('executes game.pbrTile, game.audioDsp, and game.levelMap end-to-end as graph nodes', async () => {
-    // 1. game.pbrTile standalone execution
-    const pbrNode = {
-      id: 'n_pbr',
-      typeId: 'game.pbrTile' as const,
-      title: 'DungeonBrick',
-      x: 0,
-      y: 0,
-      w: 260,
-      h: 220,
-      params: {
-        gameTileSeamless: true,
-        gameTileBlendRatio: 0.2,
-        gamePbrNormalStrength: 3.0,
-        gamePbrInvertRoughness: false
-      }
-    }
-    const pbrOutputs = await executeGamePbrTileNode({ node: pbrNode, inputs: {} })
-    expect(pbrNode.params.generatedImages).toHaveLength(5)
-    expect(pbrOutputs['out-all']?.kind).toBe('images')
-    expect(pbrOutputs['out-meta']?.kind).toBe('text')
-    const metaJson = JSON.parse(
-      pbrOutputs['out-meta']?.kind === 'text' ? pbrOutputs['out-meta'].text : '{}'
-    )
-    expect(metaJson.summary?.seamScoreAfter).toBe(100)
-    expect(metaJson.nineSlice?.borders).toBeDefined()
-    expect(metaJson.physics?.hull?.verticesPx?.length).toBeGreaterThanOrEqual(3)
-
+  it('executes game.audioDsp end-to-end as graph nodes', async () => {
     // 2. game.audioDsp standalone execution (loop_bgm & sfx_variants)
     const audioLoopNode = {
       id: 'n_audio_loop',
@@ -866,40 +821,13 @@ describe('Phase 7: Dedicated Game Graph Nodes (game.pbrTile, game.audioDsp, game
     const sfxOutputs = await executeGameAudioDspNode({ node: audioSfxNode, inputs: {} })
     expect(audioSfxNode.params.generatedVoices).toHaveLength(4)
     expect(sfxOutputs['out-all']?.kind).toBe('voices')
-
-    // 3. game.levelMap execution
-    const levelNode = {
-      id: 'n_level',
-      typeId: 'game.levelMap' as const,
-      title: 'CryptLevel',
-      x: 0,
-      y: 0,
-      w: 260,
-      h: 220,
-      params: {
-        gameLevelAlgorithm: 'bsp_dungeon' as const,
-        gameLevelWidth: 28,
-        gameLevelHeight: 18,
-        gameLevelSeed: 1234
-      }
-    }
-    const levelOutputs = await executeGameLevelMapNode({ node: levelNode, inputs: {} })
-    expect(levelNode.params.generatedImages).toHaveLength(1)
-    expect(levelOutputs.out?.kind).toBe('image')
-    if (levelOutputs.out?.kind === 'image') {
-      expect(levelOutputs.out.dataUrl).toMatch(/^data:image\/png;base64,/)
-    }
-    expect(levelOutputs['out-text']?.kind).toBe('text')
-    if (levelOutputs['out-text']?.kind === 'text') {
-      expect(levelOutputs['out-text'].text).toContain('"tiledversion"')
-    }
   })
 
   it('excludes game.* nodes from isNodeTextCapable/resolveNodeTextContent and routes double-click to game.workbench instead of Notepad', async () => {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
 
-    for (const typeId of ['game.pbrTile', 'game.audioDsp', 'game.levelMap'] as const) {
+    for (const typeId of ['game.audioDsp'] as const) {
       const node = createNodeFromType(typeId, { x: 0, y: 0 })
       node.params.text = '{"hello":"world"}'
       node.params.resultText = 'some result'
@@ -1041,20 +969,9 @@ describe('Phase 7: Dedicated Game Graph Nodes (game.pbrTile, game.audioDsp, game
     // Tiled map Ground layer GID at (3, 4) should be 18 (hazard)
     const groundLayer = edited.tiledMap.layers.find((l) => l.name === 'Ground')
     expect(groundLayer?.data?.[4 * 24 + 3]).toBe(18)
-
-    const levelNode = createNodeFromType('game.levelMap', { x: 0, y: 0 })
-    levelNode.params.gameLevelWidth = 24
-    levelNode.params.gameLevelHeight = 16
-    levelNode.params.gameLevelSeed = 777
-    levelNode.params.gameLevelCustomEdits = JSON.stringify({
-      cells: { '3,4': 'hazard' },
-      entities: [{ type: 'boss_spawn', x: 5, y: 6 }]
-    })
-    await executeGameLevelMapNode({ node: levelNode, inputs: {} })
-    expect(levelNode.params.text).toContain('"custom_boss_spawn_5_6_0"')
   })
 
-  it('benchmarks pro commercial software features across all 4 game nodes (Substance PBR presets, FMOD 8-band spectrum/LUFS/3D spatial, LDtk A* pathfinder, Unity Play-Mode hot-tuner)', async () => {
+  it('benchmarks pro commercial software features across independent asset utilities (Substance PBR presets, FMOD 8-band spectrum/LUFS/3D spatial, LDtk A* pathfinder, Unity Play-Mode hot-tuner)', async () => {
     // 1. Substance 3D Sampler + TexturePacker: 5 Procedural Material Presets + DirectX/OpenGL + Hull vertices
     const presets = [
       'stone_dungeon',
@@ -1067,22 +984,6 @@ describe('Phase 7: Dedicated Game Graph Nodes (game.pbrTile, game.audioDsp, game
       const tile = createProceduralMaterialTileRgba(preset, 32, 32)
       expect(tile.data.length).toBe(32 * 32 * 4)
     }
-
-    const pbrNode = createNodeFromType('game.pbrTile', { x: 0, y: 0 })
-    pbrNode.params.gamePbrMaterialPreset = 'gold_ornament'
-    pbrNode.params.gamePbrNormalFormat = 'directx'
-    pbrNode.params.gamePbrRoughnessContrast = 1.6
-    pbrNode.params.gamePbrAoStrength = 1.4
-    pbrNode.params.gamePbrMetallicScale = 0.85
-    pbrNode.params.gamePbrMaxHullVertices = 10
-    const pbrOut = await executeGamePbrTileNode({ node: pbrNode, inputs: {} })
-    expect(pbrOut.out?.kind).toBe('image')
-    expect(pbrNode.params.gamePbrReport).toContain('Hull ')
-    expect(pbrOut['out-meta']?.kind).toBe('text')
-    const pbrManifest = JSON.parse(
-      pbrOut['out-meta']?.kind === 'text' ? pbrOut['out-meta'].text : '{}'
-    )
-    expect(pbrManifest.physics.hull.verticesPx.length).toBeLessThanOrEqual(10)
 
     // 2. FMOD Studio / Wwise: 8-Band Octave Spectrum + LUFS + 3D Spatial Distance/Occlusion
     const pcm = synthesizeGameSeedPcm('explosion', 22050).channels[0]!
@@ -1176,30 +1077,6 @@ describe('Phase 7: Dedicated Game Graph Nodes (game.pbrTile, game.audioDsp, game
       Math.floor(normalSeed.channels[0]!.length * 1.5)
     )
 
-    // 2. PBR Tile manual 9-Slice borders & Pivot anchor mode
-    const pbrNode = {
-      id: 'n_pbr_custom',
-      typeId: 'game.pbrTile' as const,
-      title: 'CustomSlicePanel',
-      x: 0,
-      y: 0,
-      w: 260,
-      h: 220,
-      params: {
-        gamePbrMaterialPreset: 'gold_ornament' as const,
-        gamePbrPivotMode: 'center' as const,
-        gameNineSliceLeft: 12,
-        gameNineSliceRight: 14,
-        gameNineSliceTop: 10,
-        gameNineSliceBottom: 16
-      }
-    }
-    const pbrOut = await executeGamePbrTileNode({ node: pbrNode, inputs: {} })
-    const meta = JSON.parse(pbrOut['out-meta']?.kind === 'text' ? pbrOut['out-meta'].text : '{}')
-    expect(meta.nineSlice.borders).toEqual({ left: 12, right: 14, top: 10, bottom: 16 })
-    expect(meta.nineSlice.engineConfigs.unity.borderLBRT).toEqual([12, 16, 14, 10])
-    expect(meta.physics.hull.pivotMode).toBe('center')
-
     // 3. Level brush wall painting removes non-singleton entities at that cell
     const baseLevel = generateProceduralLevelMap({
       algorithm: 'bsp_dungeon',
@@ -1238,8 +1115,6 @@ describe('Phase 7: Dedicated Game Graph Nodes (game.pbrTile, game.audioDsp, game
     expect(fullPlayable.html).toContain('playSynthSfx')
 
     // 5. Full-genre expansion: Tower Defense & Labyrinth Maze levels, AutoTile + BMFont in PBR meta, and Tower Defense sandbox mode
-    expect(meta.autoTile?.layout).toBe('wang16')
-    expect(meta.bitmapFont?.fntText).toContain('info face="CustomSlicePanel"')
 
     const tdLevel = generateProceduralLevelMap({
       algorithm: 'tower_defense',
@@ -1395,28 +1270,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     expect(wang16.godotTileSetTres).toContain('[gd_resource type="TileSet"')
     expect(wang16.godotTileSetTres).toContain('terrains_peering_bit/top_side = 0')
     expect(exportGodotTileSetTres(wang16, 'res://brick.png')).toContain('AbyssBrick')
-
-    const nodeOut = await executeGamePbrTileNode({
-      node: {
-        id: 'n_wang16',
-        typeId: 'game.pbrTile',
-        title: 'CaveFloor',
-        x: 0,
-        y: 0,
-        w: 240,
-        h: 180,
-        params: {
-          gamePbrAssetMode: 'autotile_wang16',
-          gamePbrMaterialPreset: 'stone_dungeon'
-        }
-      },
-      inputs: {}
-    })
-    expect(nodeOut['out-meta']?.kind).toBe('text')
-    const meta = JSON.parse(nodeOut['out-meta']?.kind === 'text' ? nodeOut['out-meta'].text : '{}')
-    expect(meta.mode).toBe('autotile_wang16')
-    expect(meta.summary.cellCount).toBe(16)
-    expect(meta.godotTileSetTres).toContain('[gd_resource type="TileSet"')
   })
 
   it('Module 3: processScenePropWithYSortAndShadow & scene_prop node mode compute Y-Sort baseline, contact shadow & footprint hull', async () => {
@@ -1439,27 +1292,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     expect(propRes.ySortBaselineY).toBeGreaterThanOrEqual(36)
     expect(propRes.footprintRect.height).toBeLessThan(20)
     expect(propRes.footprintHull.verticesPx.length).toBeGreaterThanOrEqual(3)
-
-    const nodeOut = await executeGamePbrTileNode({
-      node: {
-        id: 'n_prop',
-        typeId: 'game.pbrTile',
-        title: 'AncientPillar',
-        x: 0,
-        y: 0,
-        w: 240,
-        h: 180,
-        params: {
-          gamePbrAssetMode: 'scene_prop',
-          gamePropShadowOpacity: 0.45,
-          gamePropFootprintRatio: 0.25
-        }
-      },
-      inputs: {}
-    })
-    const meta = JSON.parse(nodeOut['out-meta']?.kind === 'text' ? nodeOut['out-meta'].text : '{}')
-    expect(meta.mode).toBe('scene_prop')
-    expect(meta.ySortBaselineY).toBeGreaterThan(0)
   })
 
   it('Module 4: generateUiButtonFourStates, compositeIconWithRarityFrame & ui_kit node mode produce 4-state button sheets, Godot Theme.tres, and rarity frames', async () => {
@@ -1479,28 +1311,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     expect(rarityRes.width).toBe(32)
     expect(rarityRes.height).toBe(32)
     expect(rarityRes.data[3]).toBe(255)
-
-    const nodeOut = await executeGamePbrTileNode({
-      node: {
-        id: 'n_ui',
-        typeId: 'game.pbrTile',
-        title: 'GoldButton',
-        x: 0,
-        y: 0,
-        w: 240,
-        h: 180,
-        params: {
-          gamePbrAssetMode: 'ui_kit',
-          gameUiSymmetricLock: true,
-          gameIconRarityTier: 'epic'
-        }
-      },
-      inputs: {}
-    })
-    const meta = JSON.parse(nodeOut['out-meta']?.kind === 'text' ? nodeOut['out-meta'].text : '{}')
-    expect(meta.mode).toBe('ui_kit')
-    expect(meta.summary.rarityTier).toBe('epic')
-    expect(meta.godotThemeTres).toContain('StyleBoxTexture')
   })
 
   it('Module 5: extractVfxLuminanceAlpha & vfx_demult node mode convert black-background VFX into clean unpremultiplied linear alpha', async () => {
@@ -1530,26 +1340,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     const centerAlpha = demult.data[(16 * w + 16) * 4 + 3]!
     expect(centerAlpha).toBeGreaterThan(220)
     expect(demult.transparentRatio).toBeGreaterThan(0.2)
-
-    const nodeOut = await executeGamePbrTileNode({
-      node: {
-        id: 'n_vfx',
-        typeId: 'game.pbrTile',
-        title: 'FireSlash',
-        x: 0,
-        y: 0,
-        w: 240,
-        h: 180,
-        params: {
-          gamePbrAssetMode: 'vfx_demult',
-          gameVfxBlackClip: 0.05
-        }
-      },
-      inputs: {}
-    })
-    const meta = JSON.parse(nodeOut['out-meta']?.kind === 'text' ? nodeOut['out-meta'].text : '{}')
-    expect(meta.mode).toBe('vfx_demult')
-    expect(meta.summary.peakAlpha).toBeGreaterThan(0)
   })
 
   it('Module 6: splitBgmIntroAndSeamlessLoop, normalizeIntegratedLufsPcm, bgm_intro_loop node mode & syncGameEngineBundleToDirectory preserve Unity .meta GUIDs', async () => {
@@ -1709,39 +1499,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     expect(hudKit.frameOverlayRgba.length).toBe(128 * 48 * 4)
     expect(hudKit.godotProgressBarTscn).toContain('TextureProgressBar')
 
-    const uiContainerNode = createNodeFromType('game.pbrTile', { x: 0, y: 0 })
-    uiContainerNode.params.gamePbrAssetMode = 'composite_frame'
-    uiContainerNode.params.gameFrameShape = 'rect_card'
-    expect(isGameProductionNode(uiContainerNode)).toBe(true)
-    const frameNodeOut = await executeGamePbrTileNode({
-      node: uiContainerNode,
-      inputs: {}
-    })
-    expect(frameNodeOut['out-all']?.kind).toBe('images')
-    if (frameNodeOut['out-all']?.kind === 'images') {
-      expect(frameNodeOut['out-all'].items).toHaveLength(5)
-    }
-    const frameMeta = JSON.parse(
-      frameNodeOut['out-meta']?.kind === 'text' ? frameNodeOut['out-meta'].text : '{}'
-    )
-    expect(frameMeta.mode).toBe('composite_frame')
-    expect(frameMeta.layoutRects.frameShape).toBe('rect_card')
-    expect(frameMeta.godotFoilShader).toContain('foil_mask_tex')
-
-    // Execute in hud_bar_kit mode
-    uiContainerNode.params.gamePbrAssetMode = 'hud_bar_kit'
-    uiContainerNode.params.gameHudBarPreset = 'shield_cyan'
-    const hudNodeOut = await executeGamePbrTileNode({
-      node: uiContainerNode,
-      inputs: {}
-    })
-    const hudMeta = JSON.parse(
-      hudNodeOut['out-meta']?.kind === 'text' ? hudNodeOut['out-meta'].text : '{}'
-    )
-    expect(hudMeta.mode).toBe('hud_bar_kit')
-    expect(hudMeta.summary.preset).toBe('shield_cyan')
-    expect(hudMeta.godotProgressBarTscn).toContain('TextureProgressBar')
-
     // 1b. Polar/Radial HUD Kit, RPG Dialogue Kit, UI Form Controls Atlas & 16:9 Full-Screen UI Blueprint Exporter
     const radialKit = synthesizeRadialHudKit(baseArt, w, h, {
       stylePreset: 'royal_gold_enamel'
@@ -1778,31 +1535,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     )
     expect(fullScreenCombatTscn).toContain('TopRightMinimapCompass')
     expect(fullScreenCombatTscn).toContain('BottomActionSkillBar')
-
-    const radialNode = createNodeFromType('game.pbrTile', { x: 0, y: 0 })
-    radialNode.params.gamePbrAssetMode = 'radial_hud_kit'
-    const radialOut = await executeGamePbrTileNode({ node: radialNode, inputs: {} })
-    const radialMeta = JSON.parse(
-      radialOut['out-meta']?.kind === 'text' ? radialOut['out-meta'].text : '{}'
-    )
-    expect(radialMeta.mode).toBe('radial_hud_kit')
-    expect(radialMeta.godotRadialHudTscn).toContain('SkillCooldownSlot')
-
-    const dlgNode = createNodeFromType('game.pbrTile', { x: 0, y: 0 })
-    dlgNode.params.gamePbrAssetMode = 'dialogue_kit'
-    const dlgOut = await executeGamePbrTileNode({ node: dlgNode, inputs: {} })
-    const dlgMeta = JSON.parse(dlgOut['out-meta']?.kind === 'text' ? dlgOut['out-meta'].text : '{}')
-    expect(dlgMeta.mode).toBe('dialogue_kit')
-    expect(dlgMeta.godotDialogueSceneTscn).toContain('TypewriterRichText')
-
-    const ctrlNode = createNodeFromType('game.pbrTile', { x: 0, y: 0 })
-    ctrlNode.params.gamePbrAssetMode = 'ui_controls_kit'
-    const ctrlOut = await executeGamePbrTileNode({ node: ctrlNode, inputs: {} })
-    const ctrlMeta = JSON.parse(
-      ctrlOut['out-meta']?.kind === 'text' ? ctrlOut['out-meta'].text : '{}'
-    )
-    expect(ctrlMeta.mode).toBe('ui_controls_kit')
-    expect(ctrlMeta.godotFullControlsThemeTres).toContain('CheckBox/icons/checked')
 
     const allBlueprints = [
       'combat_hud',
@@ -1843,46 +1575,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     expect(strokeMip.mip64.width).toBe(64)
     expect(strokeMip.mip32.width).toBe(32)
 
-    const spritePropNode = createNodeFromType('game.spriteProp', { x: 0, y: 0 })
-    expect(isGameProductionNode(spritePropNode)).toBe(true)
-    const strokeNodeOut = await executeGamePbrTileNode({
-      node: spritePropNode,
-      inputs: {}
-    })
-    const strokeMeta = JSON.parse(
-      strokeNodeOut['out-meta']?.kind === 'text' ? strokeNodeOut['out-meta'].text : '{}'
-    )
-    expect(strokeMeta.mode).toBe('sprite_stroke_mip')
-    expect(strokeMeta.summary.mips).toEqual(['128x128', '64x64', '32x32'])
-
-    const vfxAlphaNode = createNodeFromType('game.vfxAlpha', { x: 0, y: 0 })
-    vfxAlphaNode.params.gameVfxArchetype = 'arcane_vortex'
-    vfxAlphaNode.params.gameVfxPalette = 'arcane_cyan'
-    vfxAlphaNode.params.gameVfxFrameCount = 8
-    expect(isGameProductionNode(vfxAlphaNode)).toBe(true)
-    const vfxNodeOut = await executeGamePbrTileNode({
-      node: vfxAlphaNode,
-      inputs: {}
-    })
-    const vfxMeta = JSON.parse(
-      vfxNodeOut['out-meta']?.kind === 'text' ? vfxNodeOut['out-meta'].text : '{}'
-    )
-    expect(vfxMeta.mode).toBe('vfx_demult')
-    expect(vfxMeta.vfxMode).toBe('vfx_flipbook')
-    expect(vfxMeta.summary.grid).toBe('4x2')
-    expect(vfxMeta.summary.frameCount).toBe(8)
-    expect(vfxMeta.summary.sheetResolution).toBe('512x256')
-    expect(vfxMeta.summary.palette).toBe('arcane_cyan')
-    expect(vfxMeta.godotSpriteFramesTres).toContain('[gd_resource type="SpriteFrames"')
-    expect(vfxMeta.godotVfxShader).toContain('shader_type canvas_item;')
-    expect(vfxMeta.godotVfxShader).toContain('vfx_flow_motion_vectors')
-    expect(vfxMeta.godotVfxPrefabTscn).toContain('Layer0_GroundScorchDecal')
-    expect(vfxMeta.godotVfxPrefabTscn).toContain('Layer3_SparksSubEmitter')
-    expect(vfxMeta.godotVfxPrefabTscn).toContain('Layer4_ShockwaveRefraction')
-    expect(vfxMeta.unityParticleJson.layers.sparksSubEmitter.burstCount).toBe(36)
-    expect(vfxMeta.unityParticleJson.layers.mainFlipbook.litSmokeSelfIllumination).toBe(true)
-    expect(vfxMeta.unityParticleJson.layers.groundScorchDecal.enabled).toBe(true)
-
     // 3. Universal Directed Node Graph & World Route Topology (node_graph_map)
     const dagLevel = generateProceduralLevelMap({
       algorithm: 'node_graph_map',
@@ -1897,70 +1589,6 @@ describe('Phase 13: Production-Grade Indie Game Asset Pipeline (6 Modules + Loca
     // Verify A* pathfinding from start node to boss node is 100% solvable
     const dagConn = analyzeLevelConnectivityAndPacing(dagLevel)
     expect(dagConn.reachable).toBe(true)
-
-    const dagNodeOut = await executeGameLevelMapNode({
-      node: {
-        id: 'n_dag_map',
-        typeId: 'game.levelMap',
-        title: 'WorldRouteDAG',
-        x: 0,
-        y: 0,
-        w: 240,
-        h: 180,
-        params: {
-          gameLevelAlgorithm: 'node_graph_map',
-          gameLevelWidth: 40,
-          gameLevelHeight: 24,
-          gameLevelSeed: 777
-        }
-      },
-      inputs: {}
-    })
-    expect(dagNodeOut.out?.kind).toBe('image')
-    expect(dagNodeOut['out-text']?.kind).toBe('text')
-  })
-
-  it('produces distinct visual outputs across UI Material Style presets and refreshes all 6 component ports on re-run', async () => {
-    const uiNode = createNodeFromType('game.pbrTile', { x: 0, y: 0 })
-    uiNode.params.gamePbrAssetMode = 'ui_full_suite'
-    uiNode.params.gameUiStylePreset = 'celestial_star_gold'
-
-    const goldOut = await executeGamePbrTileNode({ node: uiNode, inputs: {} })
-    expect(goldOut.out?.kind).toBe('image')
-    expect(goldOut['out-medallion']?.kind).toBe('image')
-    expect(goldOut['out-card']?.kind).toBe('image')
-    expect(goldOut['out-slot']?.kind).toBe('image')
-    expect(goldOut['out-hud-bar']?.kind).toBe('image')
-    expect(goldOut['out-radial']?.kind).toBe('image')
-    expect(goldOut['out-dialogue']?.kind).toBe('image')
-
-    const goldMainSrc = goldOut.out?.kind === 'image' ? goldOut.out.dataUrl : ''
-    const goldMedallionSrc =
-      goldOut['out-medallion']?.kind === 'image' ? goldOut['out-medallion'].dataUrl : ''
-    const goldHudBarSrc =
-      goldOut['out-hud-bar']?.kind === 'image' ? goldOut['out-hud-bar'].dataUrl : ''
-    const goldDialogueSrc =
-      goldOut['out-dialogue']?.kind === 'image' ? goldOut['out-dialogue'].dataUrl : ''
-
-    // Switch style preset to ink_paper_cel (even with existing gameUiArtboardJson from celestial_star_gold)
-    uiNode.params.gameUiStylePreset = 'ink_paper_cel'
-    const inkOut = await executeGamePbrTileNode({ node: uiNode, inputs: {} })
-
-    const inkMainSrc = inkOut.out?.kind === 'image' ? inkOut.out.dataUrl : ''
-    const inkMedallionSrc =
-      inkOut['out-medallion']?.kind === 'image' ? inkOut['out-medallion'].dataUrl : ''
-    const inkHudBarSrc =
-      inkOut['out-hud-bar']?.kind === 'image' ? inkOut['out-hud-bar'].dataUrl : ''
-    const inkDialogueSrc =
-      inkOut['out-dialogue']?.kind === 'image' ? inkOut['out-dialogue'].dataUrl : ''
-
-    expect(inkMainSrc).not.toBe(goldMainSrc)
-    expect(inkMedallionSrc).not.toBe(goldMedallionSrc)
-    expect(inkHudBarSrc).not.toBe(goldHudBarSrc)
-    expect(inkDialogueSrc).not.toBe(goldDialogueSrc)
-    // Verify generatedImages replaced rather than endlessly appended (8 screens + 6 components = 14)
-    expect(uiNode.params.generatedImages).toHaveLength(14)
-    expect(uiNode.params.selectedImageId).toBe(uiNode.params.generatedImages?.[0]?.id)
   })
 
   it('Machinations Economy Engine & game.economy node simulate P10/P50/P90 Monte Carlo curves, diagnose balance, and export Godot/Unity scripts', async () => {

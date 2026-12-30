@@ -14,7 +14,7 @@
     </div>
     <!--
       统一挂载当前资产帧或栈底需保活的宿主资产帧（activeOrKeptAssetFrame）：
-      当子图内再下钻到节点工作台视图（如 gameSystem.workbench / novel.workbench / game.workbench）时，
+      当子图内再下钻到节点工作台视图（如 novel.workbench / game.workbench）时，
       仅通过 v-show 隐藏而非卸载重挂 AssetEditor，从而保证 graphEditorHosts 中的宿主图与新建节点不丢失。
     -->
     <template v-if="activeOrKeptAssetFrame">
@@ -81,7 +81,6 @@ const viewRegistry: Record<string, Component> = {
   'semantic.timeline': SemanticTimelineDiveView, // view-id-keep：dive 视图 id（不是节点类型）
   'world.editor': defineAsyncComponent(() => import('./dive/EditorDiveWorldEditorView.vue')),
   'director.stage': defineAsyncComponent(() => import('./dive/EditorDiveDirectorStageView.vue')),
-  'ui.split': defineAsyncComponent(() => import('./dive/EditorDiveUiSplitView.vue')),
   'media.preview': defineAsyncComponent(() => import('./dive/EditorDiveMediaPreview.vue')),
   'node.instruction': defineAsyncComponent(() => import('./dive/EditorDiveInstructionView.vue')),
   'node.notepad': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
@@ -107,7 +106,6 @@ const viewRegistry: Record<string, Component> = {
   'node.transform': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
   'node.gridSplit': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
   'node.iconPack': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
-  'node.layerSplit': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
   'node.cutout': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
   'node.compose': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
   'node.align': defineAsyncComponent(() => import('./dive/EditorDiveNodeToolHost.vue')),
@@ -117,7 +115,6 @@ const viewRegistry: Record<string, Component> = {
   'film.workbench': defineAsyncComponent(() => import('./dive/EditorDiveFilmView.vue')),
   'novel.workbench': defineAsyncComponent(() => import('./dive/EditorDiveNovelView.vue')),
   'screenplay.workbench': defineAsyncComponent(() => import('./dive/EditorDiveScreenplayView.vue')),
-  'gameSystem.workbench': defineAsyncComponent(() => import('./dive/EditorDiveGameSystemView.vue')),
   'game.workbench': defineAsyncComponent(() => import('./dive/EditorDiveGameNodeView.vue')),
   'gamePlay.sandbox': defineAsyncComponent(() => import('./dive/EditorDiveGamePlayView.vue'))
 }
@@ -210,8 +207,6 @@ const viewBindings = computed(() => {
       }
     case 'node.instruction':
       return { ...base, hostId: meta.hostId, nodeId: meta.nodeId }
-    case 'ui.split':
-      return { ...base, hostId: meta.hostId, nodeId: meta.nodeId }
     case 'anim.2d':
       return { ...base, hostId: meta.hostId, nodeId: meta.nodeId }
     case 'comic.page':
@@ -221,8 +216,6 @@ const viewBindings = computed(() => {
     case 'novel.workbench':
       return { ...base, hostId: meta.hostId, nodeId: meta.nodeId }
     case 'screenplay.workbench':
-      return { ...base, hostId: meta.hostId, nodeId: meta.nodeId }
-    case 'gameSystem.workbench':
       return { ...base, hostId: meta.hostId, nodeId: meta.nodeId }
     case 'game.workbench':
       return { ...base, hostId: meta.hostId, nodeId: meta.nodeId }

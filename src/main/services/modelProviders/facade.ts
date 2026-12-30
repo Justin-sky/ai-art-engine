@@ -74,7 +74,7 @@ import {
   supportsNativeTransparentImageModel
 } from '@shared/graph/userPromptSchemes'
 import { supportsGifOutput, supportsSvgOutput } from '@shared/graph/imageGenerateParams'
-import { isNativeLayerDecompositionModel } from '@shared/graph/imageLayerSplit'
+import { isNativeLayerDecompositionModel } from '@shared/imageSources'
 import { SHARED_ERRORS } from '@shared/errors/catalog'
 import { pickSpatialWorldJobs } from '@shared/videoJob'
 import { buildDecisionsRequest } from './decisions'
@@ -725,7 +725,7 @@ class ModelProviderFacade {
         primary = pickSeedreamProCandidate()
       }
       if (!primary) {
-        throw fail(SHARED_ERRORS.layerSplitNoLayers)
+        throw fail(SHARED_ERRORS.missingProviderLayers)
       }
     } else {
       primary = resolveActiveProvider('image', input.providerInstanceId, input.model)

@@ -19,10 +19,8 @@ import {
   resolveOptimizeSystemPrompt,
   resolveNovelSystemPrompt,
   resolveScreenplaySystemPrompt,
-  resolveGameSystemSystemPrompt,
   resolveWorldExtractSystemPrompt,
   resolveBeatSplitSystemPrompt,
-  resolveUiSplitSystemPrompt,
   resolveToPromptSystemPrompt,
   resolveModel3dSystemPrompt,
   resolveSpatialWorldSystemPrompt
@@ -39,10 +37,8 @@ import {
   buildOptimizePrompt,
   buildNovelPrompt,
   buildScreenplayPrompt,
-  buildGameSystemPrompt,
   buildWorldExtractPrompt,
   buildBeatSplitPrompt,
-  buildUiSplitPrompt,
   buildToPromptUserPrompt,
   buildVoicePrompt,
   buildSoundEffectPrompt,
@@ -54,12 +50,11 @@ import { buildAnim2dGridInstruction, resolveFrameAnimGenSystemPrompt } from '../
 import {
   createMxFromTemplate,
   exportMxNarrativeProgressionBrief,
-  extractNovelIpContextForGameSystem,
   parseMxDocumentJson,
-  unwrapEconomyBundleForGameSystem,
   unwrapEconomyBundleForNarrative,
   type MxTemplateId
 } from '../../gameAssets'
+import { readMxDiagramJson } from '../../gameAssets/gameSimulationSettings'
 import { expandIncomingThroughBundles } from '../bundleExpand'
 import { collectIncomingValues } from './incoming'
 import { isProcessingAssetNode } from '../nodeRole'
@@ -73,7 +68,6 @@ export function normalizeLocalScreenplayText(raw: string | undefined): string {
 export type InstructionFinalPreviewKind =
   | 'novel'
   | 'screenplay'
-  | 'gameSystem'
   | 'image'
   | 'video'
   | 'reshoot'
@@ -85,7 +79,6 @@ export type InstructionFinalPreviewKind =
   | 'toPrompt'
   | 'spatialWorldExtract'
   | 'beatSplit'
-  | 'uiSplit'
   | 'frameAnimGen'
   | 'svgGen'
   | 'model3d'
@@ -107,9 +100,6 @@ export function resolveInstructionFinalPreviewKind(
   if (typeId === 'image.toPrompt' || presetKind === 'toPrompt') return 'toPrompt'
   if (presetKind === 'spatialWorldExtract') return 'spatialWorldExtract'
   if (presetKind === 'beatSplit') return 'beatSplit'
-  if (typeId === 'ui.split' || presetKind === 'uiSplit') {
-    return 'uiSplit'
-  }
   if (typeId === 'frame.animGen' || presetKind === 'frameAnimGen') {
     return 'frameAnimGen'
   }
@@ -134,11 +124,6 @@ export function resolveInstructionFinalPreviewKind(
   if (typeId === 'asset.sfx') return 'soundEffect'
   if (typeId === 'asset.voice' || assetType === 'voice' || presetKind === 'voice') return 'voice'
   if (typeId === 'asset.image' || assetType === 'image' || presetKind === 'image') return 'image'
-  // 策划案生成必须排在 screenplay 之前：它的 typeId 是 asset.gameSystem / assetType 是 gameSystem，
-  // 但两者都认不出时会兜底成 screenplay，导致指令窗口显示剧本规范（曾是该 bug 的来源）
-  if (typeId === 'asset.gameSystem' || assetType === 'gameSystem') {
-    return 'gameSystem'
-  }
   if (typeId === 'asset.novel' || typeId === 'novel.outline' || presetKind === 'novel') {
     return 'novel'
   }
@@ -172,10 +157,6 @@ function resolveSystemPromptForPreviewKind(
       return resolveWorldExtractSystemPrompt(raw, locale)
     case 'beatSplit':
       return resolveBeatSplitSystemPrompt(raw, locale)
-    case 'uiSplit':
-      return resolveUiSplitSystemPrompt(raw, locale)
-    case 'gameSystem':
-      return resolveGameSystemSystemPrompt(raw, locale)
     case 'novel':
       return resolveNovelSystemPrompt(raw, locale)
     case 'frameAnimGen':
@@ -221,10 +202,6 @@ function buildUserPromptForPreviewKind(
       return buildWorldExtractPrompt(instruction, locale)
     case 'beatSplit':
       return buildBeatSplitPrompt(instruction, locale)
-    case 'uiSplit':
-      return buildUiSplitPrompt(instruction, locale)
-    case 'gameSystem':
-      return buildGameSystemPrompt(instruction, locale)
     case 'novel':
       return buildNovelPrompt(instruction, locale)
     case 'frameAnimGen':
@@ -267,22 +244,9 @@ export function buildInstructionFinalPromptPreview(input: {
   svgGen?: SvgGenState
 }): string {
   const normalizedSources =
-    input.kind === 'gameSystem'
-      ? input.sources.map((s) => {
-          const unwrapped = unwrapEconomyBundleForGameSystem(s.text)
-          if (unwrapped !== s.text) return { ...s, text: unwrapped }
-          if (
-            !s.text.includes('【上游小说 IP（asset.novel）➔ 游戏系统策划案') && // cjk-ok
-            (/小说名[：:]|【核心设定|第\s*\d+\s*章/.test(s.text) || s.text.length >= 600) // cjk-ok
-          ) {
-            const ipBlock = extractNovelIpContextForGameSystem({ novelText: s.text })
-            return { ...s, text: ipBlock ? `${s.text}\n\n${ipBlock}` : s.text }
-          }
-          return s
-        })
-      : input.kind === 'novel' || input.kind === 'screenplay'
-        ? input.sources.map((s) => ({ ...s, text: unwrapEconomyBundleForNarrative(s.text) }))
-        : input.sources
+    input.kind === 'novel' || input.kind === 'screenplay'
+      ? input.sources.map((s) => ({ ...s, text: unwrapEconomyBundleForNarrative(s.text) }))
+      : input.sources
   const instruction = expandInstructionMentions(input.instructionRaw.trim(), normalizedSources)
   const userPromptBase = buildUserPromptForPreviewKind(
     input.kind,
@@ -373,31 +337,30 @@ function graphValueToMentionSource(value: GraphValue, index: number): Instructio
   return { index, title: `@${index}`, text: '' }
 }
 
-function fallbackMentionTextFromNode(node: GraphNode | undefined, targetNode?: GraphNode): string {
+function fallbackMentionTextFromNode(node: GraphNode | undefined): string {
   if (!node) return ''
-  const isTargetGameSystem =
-    targetNode?.typeId === 'asset.gameSystem' || targetNode?.assetType === 'gameSystem'
+  if (node.typeId === 'game.numerical') {
+    return unwrapEconomyBundleForNarrative(
+      node.params.text?.trim() || node.params.gameNumericalJson || ''
+    )
+  }
+  if (node.typeId === 'game.economyModel') {
+    const raw =
+      normalizeLocalScreenplayText(node.params.text) ||
+      node.params.gameEconomyModelJson?.trim() ||
+      ''
+    return unwrapEconomyBundleForNarrative(raw)
+  }
   if (node.typeId === 'game.economy') {
     const raw = normalizeLocalScreenplayText(node.params.text)
     if (raw) {
-      return isTargetGameSystem
-        ? unwrapEconomyBundleForGameSystem(raw)
-        : unwrapEconomyBundleForNarrative(raw)
+      return unwrapEconomyBundleForNarrative(raw)
     }
-    const diagramRaw = node.params.gameEconomyDiagramJson?.trim() ?? ''
+    const diagramRaw = readMxDiagramJson(node.params)
     const parsedDoc = diagramRaw ? parseMxDocumentJson(diagramRaw) : null
     const doc =
       parsedDoc ??
       createMxFromTemplate((node.params.gameEconomyPreset as MxTemplateId) || 'slay_the_spire_run')
-    if (isTargetGameSystem) {
-      return unwrapEconomyBundleForGameSystem(
-        JSON.stringify({
-          kind: 'machinations_economy_bundle',
-          schemaVersion: 2,
-          document: doc
-        })
-      )
-    }
     if (doc.workbench) {
       return exportMxNarrativeProgressionBrief(doc.workbench, doc)
     }
@@ -409,23 +372,7 @@ function fallbackMentionTextFromNode(node: GraphNode | undefined, targetNode?: G
       .filter(Boolean)
       .join('\n\n')
     const novelBody = galleryChapters || directText
-    if (!isTargetGameSystem) {
-      return novelBody
-    }
-    const ipSpec = extractNovelIpContextForGameSystem({
-      novelText: novelBody,
-      novelGenre: node.params.novelGenre,
-      worldBible: node.params.novelWorldBible,
-      stateLedger: node.params.novelStateLedger,
-      characterRosterJson: node.params.novelCharacterRosterJson,
-      foreshadowingJson: node.params.novelForeshadowingJson,
-      totalChapters: node.params.novelTotalChapters,
-      customStagesText: node.params.novelCustomStagesText,
-      customAxisProtagonist: node.params.novelCustomAxisProtagonist,
-      customAxisAntagonist: node.params.novelCustomAxisAntagonist,
-      customUnlockTerm: node.params.novelCustomUnlockTerm
-    })
-    return [novelBody, ipSpec].filter(Boolean).join('\n\n')
+    return novelBody
   }
   return (
     normalizeLocalScreenplayText(node.params.text) ||
@@ -448,7 +395,6 @@ export function buildMentionSourcesForNode(input: {
   mentionIndexBase?: number
 }): InstructionMentionSource[] {
   const base = Math.max(0, Math.floor(input.mentionIndexBase ?? 0))
-  const targetNode = input.byId.get(input.nodeId)
   const incoming = expandIncomingThroughBundles(input.graph, input.nodeId)
   return incoming.map((edge, i) => {
     const index = portMentionIndex(i, base)
@@ -465,7 +411,7 @@ export function buildMentionSourcesForNode(input: {
       `@${index}`
     const text = keepMentionToken
       ? ''
-      : fromValue?.text?.trim() || fallbackMentionTextFromNode(source, targetNode)
+      : fromValue?.text?.trim() || fallbackMentionTextFromNode(source)
     return { index, title, text, keepMentionToken }
   })
 }

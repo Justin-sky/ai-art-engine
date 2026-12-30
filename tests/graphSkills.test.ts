@@ -82,7 +82,7 @@ describe('nodeCapabilities', () => {
   })
 
   it('exposes the procedural-assets capability for the chat game flow', () => {
-    const cap = getNodeCapability('game.htmlGen')
+    const cap = getNodeCapability('gameplay.assets')
     expect(cap?.kind).toBe('gameplay')
     expect(cap?.titleEn).toContain('procedural')
     for (const token of [
@@ -172,8 +172,8 @@ describe('third-party GitHub skill node capabilities bridge', () => {
       'stage.2d',
       'svg.gen',
       'svg.anim',
-      'ui.split',
-      'ui.gen',
+      'game.audioDsp',
+      'game.numerical',
       'image.iconPack',
       'comic.page',
       'semantic.analyze',
@@ -218,8 +218,8 @@ describe('third-party GitHub skill node capabilities bridge', () => {
       expect(resSlash.taskText).toContain('[Claude Code Skill Active: /frontend-design]')
       expect(resSlash.taskText).toContain('Follow bold typography and clean layout principles.')
       expect(resSlash.taskText).toContain('[AIArtEngine Project Built-in Node Capabilities Bridge]')
-      expect(resSlash.taskText).toContain('`ui.split`')
-      expect(resSlash.taskText).toContain('`ui.gen`')
+      expect(resSlash.taskText).toContain('`game.numerical`')
+      expect(resSlash.taskText).toContain('`game.audioDsp`')
 
       // 2. 自然语言点名已安装的第三方 GitHub 技能
       const resNatural = preprocessSkillInvocation({

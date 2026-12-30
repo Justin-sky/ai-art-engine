@@ -1,3 +1,4 @@
+import { linkedBuild, buildInput } from '@shared/gameAssets/build/node'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
@@ -15,6 +16,19 @@ import {
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { app, ipcMain } from 'electron'
 import { AsyncSemaphore } from '@shared/asyncSemaphore'
+import {
+  economyModelPatch,
+  linkedMechanics,
+  mechanicsInput,
+  readEconomyModelJson
+} from '@shared/gameAssets/economy/node'
+import { linkedNumerical, numericalInput } from '@shared/gameAssets/simulation/node'
+import { economyOperation, economyOperations } from '@shared/gameAssets/economy/operations'
+import {
+  readMxDiagramJson,
+  mxDocumentPatch,
+  resolveGameSimulationSettings
+} from '@shared/gameAssets/gameSimulationSettings'
 import {
   analyzeMxEconomyHealth,
   applyAllMxDiagnosticQuickFixes,
@@ -37,7 +51,6 @@ import {
   exportMxToMermaid,
   exportMxUnityCs,
   generateEngineImporterScript,
-  generateProceduralLevelMap,
   generateUnityMetaFile,
   insertMxBuildingBlockIntoDocument,
   lintMxDocumentTopology,
@@ -59,7 +72,6 @@ import {
   type GameParticlePresetId,
   type GameplaySystemsInput,
   type GameShaderPresetId,
-  type LevelGeneratorAlgorithm,
   type MxDocument,
   type MxGoalSeekMetric,
   type MxTunableKind,
@@ -240,6 +252,7 @@ import { extractWebArticleWithHeadlessBrowser } from './webArticleExtractService
 import { executeStudioWebFetch, executeStudioWebSearch } from './webSearchService'
 import { fetchWebVideoClipsToImports } from './webVideoFetchService'
 import { broadcastToAllWindows } from '../broadcast'
+import { getMainWindowRef } from '../mainWindowRef'
 import {
   compactImageBufferForAgentVision,
   hasBinarySignatureOrNullBytes,
@@ -424,13 +437,11 @@ async function collectTaskRunEconomyDiagnostics(
         (requestedNodeIds.length === 0 || requestedNodeIds.includes(n.id))
     )
     for (const en of econNodes) {
-      const rawDiag = en.params?.gameEconomyDiagramJson
-      if (typeof rawDiag !== 'string' || !rawDiag.trim()) continue
+      const rawDiag = readMxDiagramJson(en.params)
+      if (!rawDiag) continue
       const doc = parseMxDocumentJson(rawDiag, en.params?.gameEconomyPreset, en.title)
-      const sim = runMxSimulation(doc, {
-        steps: Number(en.params?.gameEconomySteps) || doc.settings.steps || 20,
-        seed: Number(en.params?.gameEconomySeed) || doc.settings.seed || 2026
-      })
+      Object.assign(doc.settings, resolveGameSimulationSettings(en.params ?? {}, doc.settings))
+      const sim = runMxSimulation(doc)
       const health = analyzeMxEconomyHealth(doc, sim)
       const topo = health.topologyWarnings ?? lintMxDocumentTopology(doc)
       diagnostics.push({
@@ -922,7 +933,7 @@ const TOOL_DEFS: McpToolDef[] = [
     name: 'asset_write_text',
     title: '写入文本资产',
     description:
-      '把正文写回剧本（screenplay）资产的旁挂文本文件，应用界面会同步刷新。仅支持剧本资产：策划案（gameSystem）等无旁挂文件的文本资产没有独立正文文件，其正文存于资产图文档中——要写入 Agent 撰写的 Markdown 底稿，请用 graph_edit 对该资产的 asset.gameSystem 节点做 node_update，把正文写入 params.text（持久化并同步界面，下游节点优先读取该参数）。',
+      '把正文写回剧本（screenplay）资产的旁挂文本文件，应用界面会同步刷新。仅支持剧本资产。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1002,7 +1013,7 @@ const TOOL_DEFS: McpToolDef[] = [
     name: 'asset_create',
     title: '新建资产',
     description:
-      '在资产库新建一个资产，返回资产 id，应用界面同步出现。支持类型：screenplay 剧本 / gameSystem 策划案 / world 世界观 / beat 分镜 / subgraph 子图 / canvas 自由画布 / image 图片 / video 视频 / voice 声音 / motion2d 2D 动作。**可玩 HTML（gamePlay）不在其中**：游戏请直接走 gameplay_prepare_project → 写 src/** → gameplay_build，构建成功会自动登记资产，手工建空壳没有意义。',
+      '在资产库新建一个资产，返回资产 id，应用界面同步出现。支持类型：screenplay 剧本 / world 世界观 / beat 分镜 / subgraph 子图 / canvas 自由画布 / image 图片 / video 视频 / voice 声音 / motion2d 2D 动作。**可玩 HTML（gamePlay）不在其中**：游戏请直接走 gameplay_prepare_project → 写 src/** → gameplay_build，构建成功会自动登记资产，手工建空壳没有意义。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2552,7 +2563,7 @@ const TOOL_DEFS: McpToolDef[] = [
       '- `assetId` 可选：省略或传 `"current"` 时自动使用最近一次 `graph_edit` 编辑的画布或工程内当前画布（若工程尚无画布会自动新建默认自由画布）；\n' +
       '- `nodeId` / `nodeIds` 可选：传入时只精准执行目标节点及其未就绪的上游依赖；省略时优先执行最近一次 `graph_edit` 创建/修改的节点（若无则执行整张图）；\n' +
       '- `wait` 默认 `true`：阻塞等待画布节点执行完成，并直接返回生成的工程相对路径 `relativePaths`、视觉预览图 `mcpImages`，以及 `game.economy` 节点的仿真遥测与静态拓扑检查 `economyDiagnostics`（无需再调 `task_status` 轮询）；若 `economyDiagnostics` 中存在 `topologyWarnings`、扣血反加血、核心转化器饥饿阻塞（`>=75%`）或终局条件异常，必须调用 `graph_edit` 修正图结构并重新 `task_run` 自愈，严禁把错误节点改名为“草稿（仿真待修正）”或在 `prompt` 写免责声明敷衍交付！\n' +
-      '- 对 `asset.gameSystem` / `asset.novel` / `novel.outline` / `asset.screenplay` 等文档节点：若已通过 `graph_edit` 将完整正文直接写入 `params.text`，节点会自动标记为完成并输出 `out` / `out-all`，**严禁**再对其调用 `task_run`（避免触发耗时的重复生成或让节点悬挂在运行中）；对话内调用 `task_run` 必须保持默认 `wait: true`，严禁传 `wait: false` 把未完成任务遗留到会话结束后。',
+      '- 对 `asset.novel` / `novel.outline` / `asset.screenplay` 等文档节点：若已通过 `graph_edit` 将完整正文直接写入 `params.text`，节点会自动标记为完成并输出 `out` / `out-all`，**严禁**再对其调用 `task_run`（避免触发耗时的重复生成或让节点悬挂在运行中）；对话内调用 `task_run` 必须保持默认 `wait: true`，严禁传 `wait: false` 把未完成任务遗留到会话结束后。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2595,6 +2606,11 @@ const TOOL_DEFS: McpToolDef[] = [
         ...(optionalString(args, 'nodeId') ? [optionalString(args, 'nodeId')!.trim()] : []),
         ...readStringList(args, 'nodeIds')
       ].filter(Boolean)
+      if (
+        mcpCallContextStorage.getStore()?.canvasAgentRoot !== undefined &&
+        !explicitNodeIds.length
+      )
+        throw new Error('Choose the canvas nodes to run')
       const requestedNodeIds = explicitNodeIds.length
         ? [...new Set(explicitNodeIds)]
         : lastMcpGraphEditTarget?.assetId === assetId && lastMcpGraphEditTarget.nodeIds.length
@@ -2850,7 +2866,7 @@ const TOOL_DEFS: McpToolDef[] = [
     name: 'graph_node_types',
     title: '节点类型清单',
     description:
-      '列出能被 graph_edit 添加到宿主资产子图的节点类型（与 graph_edit 的 node_upsert 校验同一白名单，含经济与数值系统 `game.economy` / 创建小说 `asset.novel` / 策划案生成 `asset.gameSystem` / 影视制作工作台 / 2D 舞台 / 宫格切分 / 图标包等新节点）：typeId、名称、分类、端口（连线时 fromPort / toPort 用的 id）与可选默认参数。用于外部 Agent 自发现可建节点，避免用猜的 typeId 被 graph_edit 跳过。需要游戏机制 / 经济系统时查 `game.economy`（默认仅创建单个聚焦核心机制的 `game.economy` 节点，严禁默认创建全套复杂机制或擅自附带创建 `asset.gameSystem` 策划案节点，仅在用户明确要求时才创建完整多图层机制或游戏策划案节点）；需要小说连载时查 `novel.outline` / `asset.novel`；仅在用户明确要求生成游戏系统策划案（GDD）时才查 `asset.gameSystem`。需要影视 / 短剧 / 分镜创作时查 `film.workbench` 与 `film.shot`：`text.plain` → `film.workbench` 一站式完成分镜拆解、导演审核、角色/场景设定图与各镜头关键帧/视频拍摄（参数见 filmStoryboard / filmCast / filmRenderMode / filmWorkbenchRunMode）；需按镜展开节点链或单镜精修时用 `film.workbench` → `film.shot`（out→in，out-cast→in-cast，参数 filmShotRef）→ `asset.image`（out→in-text，out-refs→in-image）→ `asset.video`（out-motion→in-text）。需要 2D 帧动画 / GIF 动图时查 `anim.2d`：一张按行列分格的序列图（sprite sheet）从 in 端口接入，按 animRows / animCols 逐格切成帧 PNG；animGifFps（1–24，默认 0 = 只切帧）> 0 时额外经 out-gif 端口产出 GIF 动图并落盘为工程资产；动作预设与自定义描述见 animPresetId / animInstruction。只读操作，无需打开工程。需要 SVG 矢量图 / 矢量动画（不是位图）时查 `svg.gen` 与 `svg.anim`：`svg.gen` 用文本模型把描述画成 SVG 源码并落盘为工程 .svg 资产（in 接文本指令、in-image 接参考图照图生矢量，自带 SVG 系统提示词）；要帧序列 / GIF 就把它接到 `svg.anim` 的 in 端口（端口类型 svg）烘焙：含 SMIL 动效出多帧 PNG（out / out-all）+ GIF（out-gif），静态 SVG 只出 1 帧、不产 GIF（动效须写在 SVG 自身的 <animate> / <animateTransform> / <set> 里，CSS @keyframes 与 <animateMotion> 不参与求值）。关键参数：svgGenWidth / svgGenHeight（16–2048，默认 512）、svgGenBackground、svgFrames（2–60，默认 12）、svgDurationSec（0 = 自动探测动画周期，上限 30 秒），用 includeParams 查询。',
+      '列出能被 graph_edit 添加到宿主资产子图的节点类型（与 graph_edit 的 node_upsert 校验同一白名单，含游戏机制 `game.economy`、经济模型 `game.economyModel`、数值系统 `game.numerical` 与构筑系统 `game.build` / 创建小说 `asset.novel` / 游戏音频工坊 `game.audioDsp` / 影视制作工作台 / 2D 舞台 / 宫格切分 / 图标包等新节点）：typeId、名称、分类、端口（连线时 fromPort / toPort 用的 id）与可选默认参数。用于外部 Agent 自发现可建节点，避免用猜的 typeId 被 graph_edit 跳过。需要经济模型、资源循环或分层账本时查 `game.economyModel`。需要游戏机制或 Machinations 时查 `game.economy`（默认仅创建单个聚焦核心机制的 `game.economy` 节点，严禁默认创建全套复杂机制，仅在用户明确要求时才创建完整多图层机制或游戏策划案节点）；需要小说连载时查 `novel.outline` / `asset.novel`。需要影视 / 短剧 / 分镜创作时查 `film.workbench` 与 `film.shot`：`text.plain` → `film.workbench` 一站式完成分镜拆解、导演审核、角色/场景设定图与各镜头关键帧/视频拍摄（参数见 filmStoryboard / filmCast / filmRenderMode / filmWorkbenchRunMode）；需按镜展开节点链或单镜精修时用 `film.workbench` → `film.shot`（out→in，out-cast→in-cast，参数 filmShotRef）→ `asset.image`（out→in-text，out-refs→in-image）→ `asset.video`（out-motion→in-text）。需要 2D 帧动画 / GIF 动图时查 `anim.2d`：一张按行列分格的序列图（sprite sheet）从 in 端口接入，按 animRows / animCols 逐格切成帧 PNG；animGifFps（1–24，默认 0 = 只切帧）> 0 时额外经 out-gif 端口产出 GIF 动图并落盘为工程资产；动作预设与自定义描述见 animPresetId / animInstruction。只读操作，无需打开工程。需要 SVG 矢量图 / 矢量动画（不是位图）时查 `svg.gen` 与 `svg.anim`：`svg.gen` 用文本模型把描述画成 SVG 源码并落盘为工程 .svg 资产（in 接文本指令、in-image 接参考图照图生矢量，自带 SVG 系统提示词）；要帧序列 / GIF 就把它接到 `svg.anim` 的 in 端口（端口类型 svg）烘焙：含 SMIL 动效出多帧 PNG（out / out-all）+ GIF（out-gif），静态 SVG 只出 1 帧、不产 GIF（动效须写在 SVG 自身的 <animate> / <animateTransform> / <set> 里，CSS @keyframes 与 <animateMotion> 不参与求值）。关键参数：svgGenWidth / svgGenHeight（16–2048，默认 512）、svgGenBackground、svgFrames（2–60，默认 12）、svgDurationSec（0 = 自动探测动画周期，上限 30 秒），用 includeParams 查询。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2939,6 +2955,10 @@ const TOOL_DEFS: McpToolDef[] = [
       required: []
     },
     handler: (args) => {
+      const ctx = mcpCallContextStorage.getStore()
+      if (ctx?.canvasAgentRoot !== undefined) {
+        return readLiveAgentCanvas(args, ctx.canvasAgentRoot, ctx.signal)
+      }
       assertProjectOpen()
       const rawAssetId = optionalString(args, 'assetId')
       const trimmed = rawAssetId?.trim() ?? ''
@@ -3060,7 +3080,7 @@ const TOOL_DEFS: McpToolDef[] = [
     name: 'graph_edit',
     title: '编辑画布节点图 / 3D 导演台 / 检查器',
     description:
-      '对左侧打开或工程内的宿主画布、任意节点 Dive 视图、3D 导演台（director.stage）以及右侧检查器（Inspector）应用实时编辑操作（**所有图片/视频/配音/对话/音效/音乐/3D模型/空间世界/小说连载/经济与数值系统/游戏系统策划案生成与加工任务均须通过本工具创建或修改画布节点，再调用 `task_run` 在画布上实时执行，严禁仅在聊天中回复长篇纯文本或写本地文件代替画布节点**）：\n' +
+      '对左侧打开或工程内的宿主画布、任意节点 Dive 视图、3D 导演台（director.stage）以及右侧检查器（Inspector）应用实时编辑操作（**所有图片/视频/配音/对话/音效/音乐/3D模型/空间世界/小说连载/经济与数值系统/游戏音频与加工任务均须通过本工具创建或修改画布节点，再调用 `task_run` 在画布上实时执行，严禁仅在聊天中回复长篇纯文本或写本地文件代替画布节点**）：\n' +
       '1. **画布节点创建、修改、连线与 Dive 操作**：`node_upsert` / `node_add` / `node_update`（或 `update_params`） / `apply_preset` / `node_dive` / `node_delete` / `edge_connect` / `edge_delete` / `node_select` / `group_add` / `group_update` / `group_delete` / `auto_layout`。\n' +
       '   - 常用生成节点 `typeId`：\n' +
       '     * 图片生成：`asset.image`（`params: { prompt, aspectRatio, model, providerInstanceId, count, generateTransparentBg, referenceImageUrls }`，默认开启透明背景 `generateTransparentBg: true`——支持透明的模型生成透明图、不支持的模型生成不透明图且生图后不做去背景处理；明确要求非透明场景背景时传 `false`）\n' +
@@ -3071,12 +3091,12 @@ const TOOL_DEFS: McpToolDef[] = [
       '     * 音乐/BGM 生成：`audio.music`（`params: { prompt, lyrics, instrumental, model, providerInstanceId }`）\n' +
       '     * 3D 模型生成与加工：`asset.model3d`（`params: { prompt, style, model, providerInstanceId, referenceImageUrls }`）、`model3d.rig`（骨骼蒙皮）、`model3d.segment`（部件拆分）、`model3d.postProcess`（重拓扑/补全/重定向/格式转换）\n' +
       '     * 空间世界生成与导出：`spatialWorld.generate`（`params: { prompt, model, seed, panoMode, disableRecaption, referenceImageUrls, referenceVideoUrl }`）、`spatialWorld.export`（导出 HQ GLB 网格或 PLY 泼溅）\n' +
-      '     * 经济系统（Machinations 游戏机制与宏观资源建模）：`game.economy`（`params: { prompt, gameEconomyPreset, gameEconomyDiagramJson, gameEconomySteps, gameEconomyMonteCarloRuns }`；**默认按需精简原则**：当用户要求创建游戏机制或经济系统时，默认**只创建单个 `game.economy` 节点**，在默认 `Base` 图层 `{ id: "layer_base", name: "Base", visible: true, locked: false }` 上构建简洁聚焦的核心机制闭环（6~12 个节点或直接选用匹配的 `gameEconomyPreset`），**严禁默认创建全套复杂多图层机制，也严禁擅自附带创建 `asset.gameSystem`（策划案生成）或 `game.numerical`（数值系统）节点**！**仅在用户明确要求**创建“完整机制 / 全套机制 / 所有机制”时，才在 `gameEconomyDiagramJson`（`schema: "mx@2"`）中构建覆盖各核心子系统的完整复杂机制（20~32 个节点）并按功能分类放入不同 `layers` 图层——`layers[0]` 固定保留 `Base` 默认层，每个 `node` 指定对应 `layerId`，省略 `x`/`y` 自动执行多图层横向泳道排版。**`mx@2` 六大铁律与仿真自愈门禁**：① `converter/source -> pool` 恒为加法（`+`），任何扣血/漏怪/消耗生命必须写成 `hp_pool -> drain` 减法，严禁写成 `leak_converter -> hp_pool`；② `resource` 边的 `formula` 可直接引用任意 `register`/`pool` 节点 id（如 `"wave_scale"`、`"min(enemy_pool, defense_dps)"`），而 `state` 边做数值修正必须带正负号 `"+1"`/`"-2"`/`"+20%"`，做激活门控必须带比较符 `">=1"`/`"<=0"`，严禁写无符号纯数字 `"1"`；③ `end` 节点的多条入向 `state` 边按 `AND`（全部满足）判定且永远不产出资源（严禁从 `end` 连出 `resource` 边）；④ 避免多个无条件 `automatic` 转化器同池抢占与同回合无条件自动建造+自动拆卖死循环（拆卖用 `interactive` + `botCondition` 或 `state` 门控，单局/每日节点须加 `wave_count <= 1` 等波次门控隔离时间尺度）；⑤ 自动补给/赠送转化器向封顶池（`capacity = C`）推送 `+A` 时必须加 `pool -> converter` 的 `"<=C-A"` 余量状态门控（如向 `cap 120` 体力池赠 `+60` 须加 `"<=60"`），避免池满时连续容量阻塞；⑥ 高消耗转化器（如 `-40` 精英关）与低阈值补给分支（如 `<=40` 道具补体力）共用同一池时，高消耗门控须设为实际成本 `">=40"`（严禁设为 `">=80"` 造成池值卡在死区导致道具分支 0 次触发）；运行 `task_run` 后必须检查 `economyDiagnostics`（`topologyWarnings` / `starvedConverters` / `idleNodes`），若有告警或死分支必须立即 `graph_edit` 修正重跑，严禁改名“草稿（仿真待修正）”敷衍交付！仅在用户明确要求串联下游时，输出端口 `out-text`【经济系统】可连入 `game.numerical`、`novel.outline`、`asset.novel` 或 `asset.gameSystem` 的 `in-economy`）\n' +
-      '     * 数值系统（仅在用户明确要求战斗数值配表或策划案专属数值表时创建）：`game.numerical`（`params: { prompt, gameNumericalPreset, gameNumericalWorkbenchJson }`；游戏/小说模式支持 `preset: "slay_the_spire_dbg" | "hearthstone_tcg" | "onmyoji_atb" | "balatro_roguelike" | "survivor_brotato" | "short_drama_progression"`；非战斗类策划案如中医教学/实训仿真/数字孪生/工具应用会自动进入纯净「策划案专属数值表（domainTables）」模式——严禁为其传入 `short_drama_progression` 预设，也严禁将同画布上无关的小说/短剧 `game.economy` 节点连入该节点！只需将 `game.numerical` 的 `out-text`【数值系统】连入对应 `asset.gameSystem` 的 `in-numerical`）\n' +
+      '     * 经济模型 `game.economyModel` 使用独立的 `gameEconomyModelJson` 字段，传入完整 economy@1 模型或选择 preset（empty、factory、market、draft、defense）。通过 machinations_studio 的 economy_attach 写入模型。需要映射游戏机制时才连接 `game.economy (out-text)` → `game.economyModel (in)`。\n' +
+      '     * 游戏机制（Machinations）：`game.economy`（`params: { prompt, gameEconomyPreset, gameEconomyDiagramJson, gameEconomySteps, gameEconomyMonteCarloRuns }`；**默认按需精简原则**：当用户要求创建游戏机制或 Machinations 图时，默认**只创建单个 `game.economy` 节点**，在默认 `Base` 图层 `{ id: "layer_base", name: "Base", visible: true, locked: false }` 上构建简洁聚焦的核心机制闭环（6~12 个节点或直接选用匹配的 `gameEconomyPreset`），**严禁默认创建全套复杂多图层机制，也严禁擅自附带创建 `game.numerical`（数值系统）节点**！**仅在用户明确要求**创建“完整机制 / 全套机制 / 所有机制”时，才在 `gameEconomyDiagramJson`（`schema: "mx@2"`）中构建覆盖各核心子系统的完整复杂机制（20~32 个节点）并按功能分类放入不同 `layers` 图层——`layers[0]` 固定保留 `Base` 默认层，每个 `node` 指定对应 `layerId`，省略 `x`/`y` 自动执行多图层横向泳道排版。**`mx@2` 六大铁律与仿真自愈门禁**：① `converter/source -> pool` 恒为加法（`+`），任何扣血/漏怪/消耗生命必须写成 `hp_pool -> drain` 减法，严禁写成 `leak_converter -> hp_pool`；② `resource` 边的 `formula` 可直接引用任意 `register`/`pool` 节点 id（如 `"wave_scale"`、`"min(enemy_pool, defense_dps)"`），而 `state` 边做数值修正必须带正负号 `"+1"`/`"-2"`/`"+20%"`，做激活门控必须带比较符 `">=1"`/`"<=0"`，严禁写无符号纯数字 `"1"`；③ `end` 节点的多条入向 `state` 边按 `AND`（全部满足）判定且永远不产出资源（严禁从 `end` 连出 `resource` 边）；④ 避免多个无条件 `automatic` 转化器同池抢占与同回合无条件自动建造+自动拆卖死循环（拆卖用 `interactive` + `botCondition` 或 `state` 门控，单局/每日节点须加 `wave_count <= 1` 等波次门控隔离时间尺度）；⑤ 自动补给/赠送转化器向封顶池（`capacity = C`）推送 `+A` 时必须加 `pool -> converter` 的 `"<=C-A"` 余量状态门控（如向 `cap 120` 体力池赠 `+60` 须加 `"<=60"`），避免池满时连续容量阻塞；⑥ 高消耗转化器（如 `-40` 精英关）与低阈值补给分支（如 `<=40` 道具补体力）共用同一池时，高消耗门控须设为实际成本 `">=40"`（严禁设为 `">=80"` 造成池值卡在死区导致道具分支 0 次触发）；运行 `task_run` 后必须检查 `economyDiagnostics`（`topologyWarnings` / `starvedConverters` / `idleNodes`），若有告警或死分支必须立即 `graph_edit` 修正重跑，严禁改名“草稿（仿真待修正）”敷衍交付！仅在用户明确要求串联下游时，输出端口 `out-text`【经济系统】可连入 `game.numerical`、`novel.outline`、`asset.novel` 的 `in-economy`）\n' +
+      '     * 构筑系统 `game.build` 使用 params.gameBuildJson（build@1），自定义属性、组件、槽位、标签、羁绊和方案。将数值系统 out-text 接入 in-numerical，构筑系统 out-text 接到经济模型 in-build，并直接连接数值系统与经济模型。\n' +
+      '     * 数值系统 `game.numerical` 仅使用 params.gameNumericalJson 自定义 numerical@1 文档（id、title、revision、seed、runs、inputs、tables、formulas、processes）。禁止添加玩法预设或按标题推断。联动时将 game.numerical 的 out-text 连到 game.economyModel 的 in-numerical，将 game.economy 的 out-text 连到同一模型的 in，并在 economyPlan.simulation 中明确绑定。\n' +
       '     * 小说大纲（World Bible + 分卷总纲 + 逐章细纲）：`novel.outline`（输入端口 `in`、`in-economy`、`in-numerical`；将 `out` 广播连入下游每一个章节 `asset.novel` 的 `in-outline` 端口，各章节点会自动按章号 t 切片提取专属细纲）\n' +
-      '     * 创建小说 / 马尔可夫链章节节点：`asset.novel`（推荐每章独立节点串联：第1章 → 第2章 → 第3章；输入端口：`in`【上一章】接 `C_{t-1} (out)`、`in-outline`【小说大纲】接 `novel.outline (out)`、`in-economy`【经济系统】接 `game.economy (out-text)`、`in-numerical`【数值系统】接 `game.numerical (out-text)`；输出端口：`out`【下一章】输出本章正文供下一章串联、`out-all`【全部】汇总第1..t章全部累计章节，在用户明确要求改编下游策划案或剧本时可在末章连入 `asset.gameSystem (in)` 或 `asset.screenplay (in)`）\n' +
-      '     * 策划案生成（游戏系统与模块规格 GDD，**仅在用户明确要求生成游戏策划案 / 系统策划案 / GDD 时创建，创建游戏机制时严禁默认附带创建**）：`asset.gameSystem`（`params: { prompt, text, gameSystemArchetype, gameSystemTargetAspect }`；**两步轻量建图铁律**：第一步必须先用极简 `node_upsert`（`< 500` 字，仅传 `title` + 精炼 `prompt` + `gameSystemArchetype`）立即创建画布与节点使其在工作区实时可见，**严禁在单次 `node_upsert` 中塞入数千字完整策划案 Markdown 或嵌套 JSON**，以免触发 `max_tokens` 输出截断丢弃工具调用或内部双引号 JSON 语法报错；第二步再调用 `task_run` 生成，或分步用 `node_update` 写入 `params.text` 且内部引用一律用反引号/中文直角引号「」代替裸双引号；输入端口：`in`【文本】接收末章小说 `out-all` 或立项文本、`in-economy`【经济系统】接收 `game.economy (out-text)`、`in-numerical`【数值系统】接收 `game.numerical (out-text)`；输出端口 `out` / `out-all` 可按需连 `ui.split` 的 `in`）\n' +
-      '     * 游戏 UI 生成：单张界面用 `asset.image -> image.layerSplit`，多界面系统用 `asset.gameSystem -> ui.split -> ui.gen -> image.layerSplit`\n' +
+      '     * 创建小说 / 马尔可夫链章节节点：`asset.novel`（推荐每章独立节点串联：第1章 → 第2章 → 第3章；输入端口：`in`【上一章】接 `C_{t-1} (out)`、`in-outline`【小说大纲】接 `novel.outline (out)`、`in-economy`【经济系统】接 `game.economy (out-text)`、`in-numerical`【数值系统】接 `game.numerical (out-text)`；输出端口：`out`【下一章】输出本章正文供下一章串联、`out-all`【全部】汇总第1..t章全部累计章节，在用户明确要求改编下游剧本时可在末章连入 `asset.screenplay (in)`）\n' +
       '   - 在 `params` 中传入 `referenceImageUrls` / `firstFrameImageUrl` / `lastFrameImageUrl` / `referenceVideoUrl` 时，系统会自动在画布上创建锁定的上游参考媒体节点并连线到对应端口；\n' +
       '   - 省略 `assetId` 时自动作用于当前左侧打开的画布（若工程尚无画布会自动创建并打开默认自由画布）；返回值包含 `assetId` 与本次触达的 `nodeIds`，可直接传给 `task_run` 执行。\n' +
       '2. **3D 导演台实时操作**：当左侧打开了 3D 导演台 / 3D 分镜预演时，可直接在 `ops` 中传入 3D 舞台操作：`object_update` / `hide_object` / `show_object` / `lock_object` / `unlock_object` / `object_add` / `object_delete` / `object_duplicate` / `object_copy` / `object_paste` / `object_select` / `camera_update` / `camera_add` / `camera_delete` / `lighting_preset` / `environment_update` / `viewport_update` / `ai_blocking` / `cinemachine_pack` / `storyboard_previz` / `capture_shot` / `anim_control`；\n' +
@@ -3169,7 +3189,7 @@ const TOOL_DEFS: McpToolDef[] = [
               typeId: {
                 type: 'string',
                 description:
-                  'node_upsert / node_add 必填，如 asset.image / asset.video / voice.tts / audio.sfx / audio.music / asset.model3d / spatialWorld.generate / game.economy / asset.novel / asset.gameSystem / text.plain'
+                  'node_upsert / node_add 必填，如 asset.image / asset.video / voice.tts / audio.sfx / audio.music / asset.model3d / spatialWorld.generate / game.economy / game.economyModel / asset.novel / game.numerical / game.build / game.audioDsp / text.plain'
               },
               title: { type: 'string' },
               preset: {
@@ -3180,7 +3200,7 @@ const TOOL_DEFS: McpToolDef[] = [
               openDive: {
                 type: 'boolean',
                 description:
-                  '是否在左侧主视口自动 Dive 进入该节点的专属工作台（如经济与数值台 / 小说工作台 / 策划案生成台）'
+                  '是否在左侧主视口自动 Dive 进入该节点的专属工作台（如经济与数值台 / 小说工作台 / 游戏音频工坊）'
               },
               locked: { type: 'boolean', description: '节点或 3D 对象锁定状态' },
               params: {
@@ -3321,9 +3341,11 @@ const TOOL_DEFS: McpToolDef[] = [
       const requestId = randomUUID()
       pendingMcpGraphEditResults.delete(requestId)
       notifyChatCanvasOperation()
-      broadcastToAllWindows(IpcChannels.MCP_GRAPH_EDIT, {
+      const canvasAgentRoot = mcpCallContextStorage.getStore()?.canvasAgentRoot
+      sendCanvasRequest(IpcChannels.MCP_GRAPH_EDIT, {
         requestId,
         assetId,
+        ...(canvasAgentRoot !== undefined ? { canvasAgentRoot } : {}),
         ...(nodeId ? { nodeId } : {}),
         ...(hostId ? { hostId } : {}),
         ops: rawOps,
@@ -3344,7 +3366,7 @@ const TOOL_DEFS: McpToolDef[] = [
               resolveOrEnsureCanvasAsset('', { autoCreateCanvas: false })?.id ||
               ''
             const touchedNodeIds = report.nodeIds ?? []
-            if (resolvedAssetId) {
+            if (resolvedAssetId && canvasAgentRoot === undefined) {
               if (isDraftAssetId(resolvedAssetId)) {
                 const draftAsset = getOrEnsureDraftCanvasSnapshot(resolvedAssetId)
                 const prevGraph = ((draftAsset.genParams as Record<string, unknown> | undefined)
@@ -5341,98 +5363,6 @@ const TOOL_DEFS: McpToolDef[] = [
     }
   },
   {
-    name: 'game_tile_pbr_process',
-    title: '游戏瓦片无缝拼接与PBR贴图派生 / Tile Seamless & PBR & 9-Slice',
-    description:
-      '对 2D/3D 游戏贴图或 UI 资产执行本地工程化处理：1) makeSeamless=true 将地表/背景纹理处理为 100% 零接缝平铺贴图（C1 平滑正弦对偶混合）；2) derivePbr=true 由单张颜色图派生 Normal（法线，支持 OpenGL/DirectX）、Roughness（粗糙度）、Height（高度）、AO（环境光遮蔽）、Metallic（金属度）与 glTF 标准 ORM 打包贴图；3) detectNineSlice=true 自动检测 UI 面板/按钮的 9-Slice 九宫格拉伸边距并输出 Godot/Unity/CSS 配置；4) autoTileLayout 生成 grid3x3 / wang16 / blob47 Auto-Tile 掩码图集清单。产物自动落入工程 Assets/GameAssets/ 并登记入库。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        assetId: { type: 'string', description: '源图片资产 ID（与 relativePath 二选一）' },
-        relativePath: { type: 'string', description: '工程内源图片相对路径（与 assetId 二选一）' },
-        makeSeamless: { type: 'boolean', description: '是否执行无缝平铺边缘融合（默认 false）' },
-        blendRatio: {
-          type: 'number',
-          description: '无缝边缘融合带比例（0.02~0.45，默认 0.18）'
-        },
-        wrapX: { type: 'boolean', description: '水平方向是否无缝闭合（默认 true）' },
-        wrapY: { type: 'boolean', description: '垂直方向是否无缝闭合（默认 true）' },
-        derivePbr: {
-          type: 'boolean',
-          description: '是否派生 PBR 材质贴图（Normal / Roughness / AO / ORM 等，默认 false）'
-        },
-        pbrMaps: {
-          type: 'array',
-          items: {
-            type: 'string',
-            enum: ['normal', 'roughness', 'height', 'ao', 'metallic', 'orm']
-          },
-          description: '需保存的 PBR 贴图通道列表（默认 ["normal","roughness","ao","orm"]）'
-        },
-        normalFormat: {
-          type: 'string',
-          enum: ['opengl', 'directx'],
-          description: '法线绿通道方向：opengl (+Y, Unity/Godot/Blender) 或 directx (-Y, Unreal)'
-        },
-        normalStrength: { type: 'number', description: '法线凹凸强度（0.2~12，默认 2.5）' },
-        roughnessContrast: { type: 'number', description: '粗糙度对比度（0.2~3，默认 1.2）' },
-        aoStrength: { type: 'number', description: 'AO 环境光遮蔽强度（0~2，默认 0.85）' },
-        metallicScale: { type: 'number', description: '金属度基准缩放（0~2，默认 0.25）' },
-        detectNineSlice: {
-          type: 'boolean',
-          description: '是否自动检测 UI 九宫格拉伸切线并生成 <name>_9slice.json（默认 false）'
-        },
-        colorTolerance: {
-          type: 'number',
-          description: '九宫格中心平铺区色差容忍度（2~80，默认 14）'
-        },
-        autoTileLayout: {
-          type: 'string',
-          enum: ['grid3x3', 'wang16', 'blob47'],
-          description: '若指定则生成对应規格的 Auto-Tile 掩码图集清单 <name>_autotile.json'
-        },
-        tileWidth: { type: 'number', description: 'Auto-Tile 单格像素宽度（默认 64）' },
-        tileHeight: { type: 'number', description: 'Auto-Tile 单格像素高度（默认 64）' },
-        extractPhysicsHull: {
-          type: 'boolean',
-          description:
-            '是否自动从 Alpha 通道提取 2D 碰撞多边形（CollisionPolygon2D / PolygonCollider2D）及攻防判定框（Hurtbox / Hitbox / GroundSensor），输出 <name>_physics.json（默认 false）'
-        },
-        maxHullVertices: {
-          type: 'number',
-          description: '碰撞多边形最大顶点数（4~24，默认 8）'
-        },
-        physicsPivot: {
-          type: 'string',
-          enum: ['bottom_center', 'center', 'top_left'],
-          description: '碰撞多边形原点锚定方式（默认 "bottom_center" 脚底中心）'
-        },
-        outputDir: {
-          type: 'string',
-          description: '输出目录（必须以 Assets/ 开头，缺省为 Assets/GameAssets/<资产名>）'
-        }
-      }
-    },
-    handler: async (args) => {
-      assertProjectOpen()
-      const assetId = optionalString(args, 'assetId')?.trim()
-      const relativePath = optionalString(args, 'relativePath')?.trim()
-      if (!assetId && !relativePath) {
-        throw new Error('请提供 assetId 或 relativePath')
-      }
-      if (assetId && !isDraftAssetId(assetId)) {
-        findAssetOrThrow(assetId)
-      }
-      const res = (await runRenderJob('game-tile-pbr-process', args)) as Record<string, unknown>
-      const savedPaths = Array.isArray(res?.savedPaths) ? (res.savedPaths as string[]) : []
-      const mcpImages = readVisualCheckImagesForRelativePaths(savedPaths, 3)
-      return {
-        ...res,
-        ...(mcpImages.length ? { mcpImages } : {})
-      }
-    }
-  },
-  {
     name: 'game_audio_variants',
     title: '游戏音效变体矩阵与BGM无缝循环 / Game SFX Variants & Seamless BGM',
     description:
@@ -5887,80 +5817,6 @@ const TOOL_DEFS: McpToolDef[] = [
     }
   },
   {
-    name: 'game_level_map_generate',
-    title: '程序化2D游戏关卡地图生成与Tiled(.tmj)导出',
-    description:
-      '生成全品类可玩 2D 游戏关卡地图：支持 BSP 二叉空间分割地牢（bsp_dungeon）、元胞自动机有机洞穴（cellular_cave）、横版平台跳跃关卡（platformer_course）与肉鸽割草竞技场（arena_waves）。自动计算 Wang-16 自动瓦片掩码并放置出生点、Boss、宝箱、商店与陷阱实体，导出标准 Tiled (.tmj) 地图文件与可视化 ASCII 预览到 Assets/GameLevels/。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        levelName: { type: 'string', description: '关卡名称（默认 stage_01）' },
-        algorithm: {
-          type: 'string',
-          enum: ['bsp_dungeon', 'cellular_cave', 'platformer_course', 'arena_waves'],
-          description: '关卡拓扑生成算法（默认 bsp_dungeon）'
-        },
-        width: { type: 'number', description: '关卡网格列数（16~128，默认 40）' },
-        height: { type: 'number', description: '关卡网格行数（12~128，默认 26）' },
-        tileWidth: { type: 'number', description: '单格瓦片像素宽（默认 32）' },
-        tileHeight: { type: 'number', description: '单格瓦片像素高（默认 32）' },
-        seed: { type: 'number', description: '确定性随机种子（默认 42）' },
-        tilesetImage: { type: 'string', description: '关联的瓦片集贴图文件名（默认 tileset.png）' }
-      }
-    },
-    handler: (args) => {
-      assertProjectOpen()
-      const root = projectService.getRoot()
-      const rawName =
-        (optionalString(args, 'levelName') || 'stage_01')
-          .trim()
-          .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]+/g, '_') || 'stage_01'
-      const algoRaw = optionalString(args, 'algorithm') ?? 'bsp_dungeon'
-      const algorithm: LevelGeneratorAlgorithm =
-        algoRaw === 'cellular_cave' || algoRaw === 'platformer_course' || algoRaw === 'arena_waves'
-          ? algoRaw
-          : 'bsp_dungeon'
-
-      const level = generateProceduralLevelMap({
-        levelName: rawName,
-        algorithm,
-        width: typeof args.width === 'number' ? args.width : undefined,
-        height: typeof args.height === 'number' ? args.height : undefined,
-        tileWidth: typeof args.tileWidth === 'number' ? args.tileWidth : undefined,
-        tileHeight: typeof args.tileHeight === 'number' ? args.tileHeight : undefined,
-        seed: typeof args.seed === 'number' ? args.seed : undefined,
-        tilesetImage: optionalString(args, 'tilesetImage')
-      })
-
-      const outRelDir = `Assets/GameLevels/${rawName}`
-      mkdirSync(join(root, outRelDir), { recursive: true })
-
-      const tmjRelPath = `${outRelDir}/${rawName}.tmj`
-      const jsonRelPath = `${outRelDir}/${rawName}_level.json`
-      const asciiRelPath = `${outRelDir}/${rawName}_preview.txt`
-
-      writeFileSync(join(root, tmjRelPath), level.tiledTmjText, 'utf8')
-      writeFileSync(join(root, jsonRelPath), JSON.stringify(level, null, 2), 'utf8')
-      writeFileSync(join(root, asciiRelPath), level.asciiPreview + '\n', 'utf8')
-
-      return {
-        ok: true,
-        levelName: rawName,
-        algorithm: level.algorithm,
-        dimensions: {
-          width: level.width,
-          height: level.height,
-          tileWidth: level.tileWidth,
-          tileHeight: level.tileHeight
-        },
-        roomCount: level.rooms.length,
-        entityCount: level.entities.length,
-        asciiPreview: level.asciiPreview,
-        writtenFiles: [tmjRelPath, jsonRelPath, asciiRelPath]
-      }
-    }
-  },
-  {
     name: 'game_shader_particle_generate',
     title: '跨引擎核心游戏Shader与GPU粒子发射器预设导出',
     description:
@@ -6178,97 +6034,6 @@ const TOOL_DEFS: McpToolDef[] = [
           ok: true,
           assetId: result.assetId,
           detail: `${spec.genre} · ${spec.camera} · ${spec.difficulty}`,
-          oneSentenceGame: card
-        })
-        return result
-      } catch (err) {
-        mcpActivityService.end(activityId, {
-          ok: false,
-          error: err instanceof Error ? err.message : String(err)
-        })
-        throw err
-      }
-    }
-  },
-  {
-    name: 'game_ui_suite_create',
-    title: '一句话生成全套游戏UI工作流', // cjk-ok
-    description:
-      'Turn a one-sentence game UI request (e.g. "生成原神风格全套UI", "P5红黑风格全套UI", "明日方舟极简战术全套UI", "暗黑哥特全套UI") into a complete Game UI canvas workflow (`asset.gameSystem` → `ui.split` → `ui.gen` → `image.layerSplit`).', // cjk-ok
-    inputSchema: {
-      type: 'object',
-      properties: {
-        prompt: {
-          type: 'string',
-          description: "The user's original one-sentence UI suite request (required)."
-        },
-        title: {
-          type: 'string',
-          description: 'Optional UI suite title (e.g. "原神星轨幻想全套UI").' // cjk-ok
-        },
-        stylePreset: {
-          type: 'string',
-          enum: [
-            'celestial_star_gold',
-            'persona_rebel_red',
-            'minimal_ark_tech',
-            'dark_iron_parchment',
-            'royal_gold_enamel',
-            'arcane_crystal',
-            'cyber_holo_grid',
-            'ink_paper_cel'
-          ],
-          description:
-            'Optional UI theme preset: celestial_star_gold (Genshin style), persona_rebel_red (P5 style), minimal_ark_tech (Arknights style), cyber_holo_grid, ink_paper_cel, royal_gold_enamel, arcane_crystal, or dark_iron_parchment.'
-        },
-        artStyle: {
-          type: 'string',
-          description: 'Optional English art style prompt for the upstream AI image generators.'
-        }
-      },
-      required: ['prompt']
-    },
-    handler: async (args) => {
-      assertProjectOpen()
-      const prompt = readString(args, 'prompt')
-      const activityId = mcpActivityService.begin({
-        tool: 'game_one_sentence_create',
-        title: prompt.slice(0, 40),
-        detail: 'building 8-screen UI suite workflow…'
-      })
-      try {
-        const result = await createOneSentenceGame(
-          {
-            prompt,
-            spec: {
-              ...(args as Record<string, unknown>),
-              uiSuiteOnly: true
-            } as PartialGameSpecInput
-          },
-          createOneSentenceGameDeps()
-        )
-        if (!result.ok || !result.assetId || !result.gameSpec) {
-          mcpActivityService.end(activityId, { ok: false, error: result.error || 'failed' })
-          return result
-        }
-        const spec = result.gameSpec
-        const card: OneSentenceGameCardInfo = {
-          assetId: result.assetId,
-          title: spec.title,
-          genre: spec.genre,
-          camera: spec.camera,
-          difficulty: spec.difficulty,
-          artStyle: spec.artStyle,
-          audioSfx: 'procedural',
-          audioBgm: 'procedural',
-          scopeNotes: spec.scopeNotes,
-          autoRun: result.autoRun === true,
-          ...(result.mcpTaskId ? { mcpTaskId: result.mcpTaskId } : {})
-        }
-        mcpActivityService.end(activityId, {
-          ok: true,
-          assetId: result.assetId,
-          detail: `8-Screen Full UI Suite · ${spec.title}`,
           oneSentenceGame: card
         })
         return result
@@ -6616,8 +6381,10 @@ const TOOL_DEFS: McpToolDef[] = [
   },
   {
     name: 'machinations_studio',
-    title: '机制设计高阶算子与导出 (Machinations Studio)',
+    title: '游戏机制与经济模型 (Machinations Studio)',
     description:
+      '构筑系统 game.build 使用 build@1。build_validate、build_run、build_trace 为只读操作，读取 nodeId 或 buildDocument。可接数值系统或传 numericalDocument，build_trace 指定 row、column 和 seed。\n' +
+      '独立的经济模型节点 game.economyModel 使用 economy@1。支持 economy_templates、economy_inspect、economy_validate、economy_run、economy_compare、economy_sweep、economy_optimize、economy_balance（balance 包含 params、resource、target、可选 owner）、economy_trace、economy_simulation_trace、economy_explain（transaction 指定交易号）、economy_export 和 economy_attach。numerical_validate 和 numerical_run 读取指定的数值节点或 numericalDocument。指定 economyTemplate、economyPlan 或已有经济模型节点。仅 economy_attach 且 apply 为 true 时写入 game.economyModel，不会改写游戏机制。其他经济操作只读。\n' +
       '对画布上的 `game.economy` 节点（或直接传入的 `mxDocJson`）运行 Machinations 工作室高阶算子。支持 `op`：\n' +
       '- `quick_fix`：一键自动诊断并闭环修复当前机制图的全部拓扑错误、饥饿转化器、死区门控锁、封顶池爆仓、资源枯竭与通胀失控（默认 `apply: true` 写回画布）；\n' +
       '- `goal_seek`：逆向目标求解器（Auto-Balancer），在 `[minVal, maxVal]` 内自动搜索令目标节点在指定回合达到 `targetValue` 的最优参数/连线速率/初始值/容量；\n' +
@@ -6630,7 +6397,15 @@ const TOOL_DEFS: McpToolDef[] = [
       properties: {
         op: {
           type: 'string',
-          enum: ['quick_fix', 'goal_seek', 'curve_solve', 'parameter_sweep', 'matrix_2d', 'export'],
+          enum: [
+            'quick_fix',
+            'goal_seek',
+            'curve_solve',
+            'parameter_sweep',
+            'matrix_2d',
+            'export',
+            ...economyOperations
+          ],
           description: '算子类型'
         },
         assetId: {
@@ -6640,16 +6415,70 @@ const TOOL_DEFS: McpToolDef[] = [
         nodeId: {
           type: 'string',
           description:
-            '可选：画布上的 `game.economy` 节点 ID（省略时自动定位画布上的 `game.economy` 节点）'
+            '构筑操作指定 game.build 节点。经济模型操作指定 game.economyModel 节点。游戏机制操作指定 game.economy 节点。'
         },
         mxDocJson: {
           type: 'string',
           description: '可选：直接传入 mx@2 JSON 字符串（省略时从画布上的 `game.economy` 节点读取）'
         },
+        economyTemplate: {
+          type: 'string',
+          enum: ['defense', 'factory', 'market', 'draft', 'empty', 'native'],
+          description: '小妖卫道、工厂、交易、共享卡池、自定义和映射机制图'
+        },
+        buildDocument: {
+          type: 'object',
+          description: 'build@1 document for build and joint operations'
+        },
+        row: { type: 'string', description: 'First loadout id for build_trace' },
+        column: { type: 'string', description: 'Second loadout id for build_trace' },
+        enumerate: { type: 'boolean', description: 'Run the combination search' },
+        matrix: { type: 'boolean', description: 'Run a mirrored matrix' },
+        numericalDocument: {
+          type: 'object',
+          description: 'numerical@1 document for numerical and joint operations'
+        },
+        numericalInputs: { type: 'object', description: 'Input overrides for numerical_run' },
+        actionId: { type: 'string' },
+        transaction: { type: 'string' },
+        balance: { type: 'object', additionalProperties: true },
+        eventKind: { type: 'string', enum: ['mechanics', 'decision', 'drop', 'process'] },
+        search: {
+          type: 'object',
+          description:
+            '{axes:[{key,values}],goals:[{kind:balance|issued|consumed|metric,key,target,weight?,min?,max?,stat?}]}'
+        },
+        economyPlan: {
+          type: 'object',
+          description: '完整 economy@1 对象，和 economyTemplate 二选一'
+        },
+        locale: { type: 'string', enum: ['zh', 'en'] },
+        moduleId: { type: 'string', description: '限定子树，默认根模块' },
+        resourceId: { type: 'string', description: '限定流水资源 ID' },
+        scenarioId: { type: 'string', description: '例如 baseline、replay 或 growth' },
+        scenarioIds: { type: 'array', items: { type: 'string' }, description: '对照方案 ID 列表' },
+        seed: { type: 'integer' },
+        owner: {
+          oneOf: [
+            { type: 'integer', minimum: 1 },
+            { type: 'string', enum: ['world'] }
+          ]
+        },
+        period: { type: 'integer', minimum: 1 },
+        runId: { type: 'integer', minimum: 0 },
+        offset: { type: 'integer', minimum: 0 },
+        limit: { type: 'integer', minimum: 1, maximum: 1000 },
+        related: { type: 'boolean', description: '包含同一笔交易的其他分录' },
+        economyFormat: { type: 'string', enum: ['summary_csv', 'journal_csv', 'plan_json'] },
+        scan: {
+          type: 'object',
+          description:
+            '参数扫描，例如 {key:"unitPrice",values:[10,20,30],target:{kind:"balance",key:"cash",goal:220}}'
+        },
         apply: {
           type: 'boolean',
           description:
-            'quick_fix / goal_seek / curve_solve 是否将求解或修复结果写回画布节点（quick_fix 默认 true，goal_seek / curve_solve 默认 false）'
+            '是否将结果写回画布节点，quick_fix 默认 true，economy_attach、goal_seek、curve_solve 默认 false'
         },
         variableKind: {
           type: 'string',
@@ -6744,6 +6573,7 @@ const TOOL_DEFS: McpToolDef[] = [
     },
     handler: async (args) => {
       const op = readString(args, 'op')
+      if (economyOperations.includes(op)) return handleEconomyModelOperation(args, op)
       const resolved = resolveMxDocFromArgsOrCanvas(args, { allowEmptyCreate: false })
       let doc = resolved.doc
 
@@ -7317,7 +7147,7 @@ function resolveMxDocFromArgsOrCanvas(
   const nodes = Array.isArray(graphJson?.nodes) ? graphJson.nodes : []
   const targetNode = rawNodeId
     ? nodes.find((n) => n.id === rawNodeId)
-    : ([...nodes].reverse().find((n) => n.typeId === 'game.economy') ?? nodes[0])
+    : [...nodes].reverse().find((n) => n.typeId === 'game.economy')
 
   if (!targetNode) {
     if (options.allowEmptyCreate) {
@@ -7330,18 +7160,13 @@ function resolveMxDocFromArgsOrCanvas(
     throw new Error('当前画布上未找到 game.economy 节点（请先创建节点或传入 mxDocJson）')
   }
 
-  const nodeMxJson =
-    typeof (targetNode.params as Record<string, unknown> | undefined)?.mxDocJson === 'string'
-      ? ((targetNode.params as Record<string, unknown>).mxDocJson as string).trim()
-      : ''
-  if (!nodeMxJson) {
-    return {
-      doc: createEmptyMxDocument(targetNode.title || 'Game Economy System'),
-      assetId: canvasAsset.id,
-      nodeId: targetNode.id
-    }
-  }
-  const doc = parseMxDocumentJson(nodeMxJson, 'roguelike_run', targetNode.title)
+  if (targetNode.typeId !== 'game.economy') throw new Error('Target must be a game.economy node')
+  const nodeMxJson = readMxDiagramJson(targetNode.params)
+  const doc =
+    nodeMxJson || targetNode.params?.gameEconomyPreset
+      ? parseMxDocumentJson(nodeMxJson, targetNode.params?.gameEconomyPreset, targetNode.title)
+      : createEmptyMxDocument(targetNode.title || 'Game Economy System')
+  Object.assign(doc.settings, resolveGameSimulationSettings(targetNode.params ?? {}, doc.settings))
   return {
     doc,
     assetId: canvasAsset.id,
@@ -7366,7 +7191,8 @@ async function applyMxDocToCanvasNode(
     ? nodes.find((n) => n.id === rawNodeId)
     : [...nodes].reverse().find((n) => n.typeId === 'game.economy')
   const nodeId = existingNode?.id || rawNodeId?.trim() || 'economy_main'
-  const mxDocJson = JSON.stringify(doc)
+  if (existingNode && existingNode.typeId !== 'game.economy')
+    throw new Error('Target must be a game.economy node')
   const ops: McpGraphEditOp[] = [
     {
       op: 'node_upsert',
@@ -7375,11 +7201,131 @@ async function applyMxDocToCanvasNode(
       ...(nodeTitle ? { title: nodeTitle } : {}),
       params: {
         ...(existingNode?.params ?? {}),
-        mxDocJson
+        ...mxDocumentPatch(doc)
       }
     }
   ]
 
+  return persistSimulationNode(canvasAsset, nodeId, ops)
+}
+
+async function handleEconomyModelOperation(args: Record<string, unknown>, op: string) {
+  if (op === 'economy_templates') return economyOperation(args).reply
+  const writing = op === 'economy_attach' && args.apply === true
+  const nodeIdArg = optionalString(args, 'nodeId')?.trim()
+  if (op.startsWith('build_')) {
+    if (args.buildDocument != null && !nodeIdArg) return economyOperation(args).reply
+    assertProjectOpen()
+    const asset = resolveOrEnsureCanvasAsset(optionalString(args, 'assetId'), {
+      autoCreateCanvas: false
+    })
+    const graph = (asset?.genParams as Record<string, unknown> | undefined)?.graphJson as
+      GraphDocument | undefined
+    const nodes =
+      graph?.nodes.filter((n) => n.typeId === 'game.build' && (!nodeIdArg || n.id === nodeIdArg)) ??
+      []
+    if (nodes.length !== 1) throw new Error('Specify one game.build node or buildDocument')
+    const num = linkedNumerical(nodes[0]!.id, graph?.edges ?? [], (id) =>
+      graph?.nodes.find((n) => n.id === id)
+    )
+    return economyOperation(
+      args,
+      undefined,
+      args.numericalDocument ? undefined : numericalInput(num),
+      args.buildDocument ? undefined : buildInput(nodes[0])
+    ).reply
+  }
+  if (op === 'numerical_validate' || op === 'numerical_run') {
+    if (args.numericalDocument != null) return economyOperation(args).reply
+    assertProjectOpen()
+    const asset = resolveOrEnsureCanvasAsset(optionalString(args, 'assetId'), {
+      autoCreateCanvas: false
+    })
+    const graph = (asset?.genParams as Record<string, unknown> | undefined)?.graphJson as
+      GraphDocument | undefined
+    const nodes =
+      graph?.nodes.filter(
+        (n) => n.typeId === 'game.numerical' && (!nodeIdArg || n.id === nodeIdArg)
+      ) ?? []
+    if (nodes.length !== 1) throw new Error('Specify one game.numerical node or numericalDocument')
+    return economyOperation(args, undefined, numericalInput(nodes[0])).reply
+  }
+  const carried = optionalString(args, 'mxDocJson')?.trim()
+  const supplied = args.economyPlan != null || !!args.economyTemplate
+  const needsCanvas =
+    writing || !!nodeIdArg || (!carried && (!supplied || args.economyTemplate === 'native'))
+  const carrier = carried ? parseMxDocumentJson(carried) : undefined
+  let canvas: AssetInfo | undefined
+  let nodeId: string | undefined
+  let attached: string | undefined
+  let linked: MxDocument | undefined
+  let numbers: ReturnType<typeof numericalInput>
+  let build: ReturnType<typeof buildInput>
+  if (needsCanvas) {
+    assertProjectOpen()
+    canvas =
+      resolveOrEnsureCanvasAsset(optionalString(args, 'assetId'), { autoCreateCanvas: false }) ??
+      undefined
+    if (!canvas && !writing)
+      throw new Error('No canvas. Supply an economyPlan, economyTemplate or an economy model node.')
+    const graph = (canvas?.genParams as Record<string, unknown> | undefined)?.graphJson as
+      GraphDocument | undefined
+    const nodes = graph?.nodes ?? []
+    const models = nodes.filter((n) => n.typeId === 'game.economyModel')
+    if (!nodeIdArg && models.length > 1)
+      throw new Error('More than one Economy Model. Specify nodeId.')
+    const target = nodeIdArg ? nodes.find((n) => n.id === nodeIdArg) : models[0]
+    if (target && target.typeId !== 'game.economyModel')
+      throw new Error(
+        'Economy operations require game.economyModel. Game Mechanics (game.economy) is a separate node.'
+      )
+    if (!target && !writing) throw new Error('No game.economyModel node found')
+    nodeId = target?.id || nodeIdArg || 'economy_model_' + randomUUID().slice(0, 8)
+    attached = readEconomyModelJson(target?.params)
+    const source = linkedMechanics(nodeId, graph?.edges ?? [], (id) =>
+      nodes.find((n) => n.id === id)
+    )
+    if (source && (args.economyTemplate === 'native' || !args.economyTemplate))
+      linked = mechanicsInput(source)
+    if (!args.buildDocument) {
+      build = buildInput(
+        linkedBuild(nodeId, graph?.edges ?? [], (id) => nodes.find((n) => n.id === id))
+      )
+    }
+    if (!args.numericalDocument) {
+      const numSource = linkedNumerical(nodeId, graph?.edges ?? [], (id) =>
+        nodes.find((n) => n.id === id)
+      )
+      numbers = numericalInput(numSource)
+    }
+  }
+  const request = !supplied && attached ? { ...args, economyPlan: attached } : args
+  const result = economyOperation(request, linked ?? carrier, numbers, build)
+  if (!writing || !result.attach || !nodeId) return result.reply
+  if (result.attach.drivers.some((d) => d.kind === 'mx') && !linked)
+    throw new Error(
+      'Connect the Game Mechanics out-text port to the Economy Model input before saving a native mapping.'
+    )
+  canvas ??=
+    resolveOrEnsureCanvasAsset(optionalString(args, 'assetId'), { autoCreateCanvas: true }) ??
+    undefined
+  if (!canvas) throw new Error('Could not locate the target canvas')
+  const info = await persistSimulationNode(canvas, nodeId, [
+    {
+      op: 'node_upsert',
+      nodeId,
+      typeId: 'game.economyModel',
+      params: economyModelPatch(result.attach)
+    }
+  ])
+  return { ...result.reply, applied: true, ...info }
+}
+
+async function persistSimulationNode(
+  canvasAsset: AssetInfo,
+  nodeId: string,
+  ops: McpGraphEditOp[]
+): Promise<{ assetId: string; nodeId: string }> {
   const requestId = randomUUID()
   pendingMcpGraphEditResults.delete(requestId)
   notifyChatCanvasOperation()
@@ -8483,10 +8429,12 @@ function dispatchMcpCanvasRun(
   nodeIds: string[] = [],
   options?: { keepAliveAfterSessionEnd?: boolean }
 ): string {
+  const canvasAgentRoot = mcpCallContextStorage.getStore()?.canvasAgentRoot
   const existingTaskId = activeMcpTaskByAssetId.get(asset.id)
   if (existingTaskId && pendingMcpTaskActivities.has(existingTaskId)) {
     const existingReport = pendingMcpTaskReports.get(existingTaskId)
     if (!existingReport || existingReport.phase === 'accepted') {
+      if (canvasAgentRoot !== undefined) throw new Error('This canvas is already running')
       if (options?.keepAliveAfterSessionEnd) {
         detachedMcpTaskIds.add(existingTaskId)
       }
@@ -8515,14 +8463,20 @@ function dispatchMcpCanvasRun(
       ...(ownerSessionId ? { sessionId: ownerSessionId } : {})
     })
   )
-  notifyChatCanvasOperation()
-  broadcastToAllWindows(IpcChannels.MCP_TASK_RUN, {
-    mcpTaskId,
-    assetId: asset.id,
-    ...(nodeIds.length ? { nodeIds } : {}),
-    ...(ownerSessionId ? { sessionId: ownerSessionId } : {}),
-    ...(options?.keepAliveAfterSessionEnd ? { keepAliveAfterSessionEnd: true } : {})
-  })
+  try {
+    notifyChatCanvasOperation()
+    sendCanvasRequest(IpcChannels.MCP_TASK_RUN, {
+      mcpTaskId,
+      assetId: asset.id,
+      ...(canvasAgentRoot !== undefined ? { canvasAgentRoot } : {}),
+      ...(nodeIds.length ? { nodeIds } : {}),
+      ...(ownerSessionId ? { sessionId: ownerSessionId } : {}),
+      ...(options?.keepAliveAfterSessionEnd ? { keepAliveAfterSessionEnd: true } : {})
+    })
+  } catch (error) {
+    settleMcpTaskActivity({ mcpTaskId, phase: 'failed', error: String(error) })
+    throw error
+  }
   return mcpTaskId
 }
 
@@ -8758,6 +8712,48 @@ export function abortActiveMcpCanvasRuns(
 /** MCP graph_edit 的渲染层回报（应用结果），graph_edit 等待并返回 */
 const pendingMcpGraphEditResults = new Map<string, McpGraphEditResultPayload>()
 const graphEditResultCleanups = new Map<string, NodeJS.Timeout>()
+
+// Secondary windows also register MCP handlers, but only Studio owns the live chat canvas.
+function sendCanvasRequest(channel: string, payload: Record<string, unknown>): void {
+  if (payload.canvasAgentRoot === undefined) return broadcastToAllWindows(channel, payload)
+  const studio = getMainWindowRef()
+  if (!studio) throw new Error('The Studio window is closed')
+  studio.webContents.send(channel, payload)
+}
+
+/** Live reads share the edit request channel but never open or mutate an editor. */
+async function readLiveAgentCanvas(
+  args: Record<string, unknown>,
+  canvasAgentRoot: string,
+  signal?: AbortSignal
+): Promise<Record<string, unknown>> {
+  const assetId = readString(args, 'assetId')
+  const requestId = randomUUID()
+  const nodeId = optionalString(args, 'nodeId')?.trim()
+  const nodeIds = readStringList(args, 'nodeIds')
+  if (nodeId) nodeIds.push(nodeId)
+  sendCanvasRequest(IpcChannels.MCP_GRAPH_EDIT, {
+    requestId,
+    assetId,
+    canvasAgentRoot,
+    ops: [],
+    readGraph: { includeParams: args.includeParams === true, nodeIds }
+  })
+  try {
+    for (let i = 0; i < 60; i++) {
+      await sleep(100)
+      signal?.throwIfAborted()
+      const report = pendingMcpGraphEditResults.get(requestId)
+      if (!report) continue
+      if (!report.ok || report.assetId !== assetId || !report.graph)
+        throw new Error(report.error || 'Canvas no longer available')
+      return report.graph
+    }
+    throw new Error('Timed out reading the active canvas')
+  } finally {
+    pendingMcpGraphEditResults.delete(requestId)
+  }
+}
 
 /** 回报已被等待方消费或超时后自动清理，与任务报告同一保留策略 */
 function scheduleGraphEditResultCleanup(requestId: string): void {
@@ -9109,6 +9105,17 @@ async function handleToolCall(
       }
     }
     try {
+      // A scoped @agent turn may have waited for the graph edit or generation gate.
+      if (ctx?.canvasAgentRoot !== undefined) {
+        ctx.signal?.throwIfAborted()
+        if ((projectService.isOpen() ? projectService.getRoot() : '') !== ctx.canvasAgentRoot)
+          throw new Error('The active project has changed')
+        if (name === 'graph_read' || name === 'graph_edit' || name === 'task_run') {
+          const assetId = readString(args, 'assetId')
+          if (assetId.trim() !== assetId || assetId === 'current' || assetId === 'active')
+            throw new Error('An explicit canvas ID is required')
+        }
+      }
       const result = await tool.handler(args, { signal: ctx?.signal })
       const durationMs = Date.now() - startedAt
       const bytes = JSON.stringify(result).length

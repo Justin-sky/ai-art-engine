@@ -192,8 +192,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         return 'Director stage'
       case 'media.preview':
         return meta.title?.trim() || 'Preview'
-      case 'ui.split':
-        return String(i18n.global.t('graph.types.ui.split'))
       case 'anim.2d':
         return String(i18n.global.t('graph.types.anim.2d'))
       case 'comic.page':
@@ -204,8 +202,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         return String(i18n.global.t('graph.types.asset.novel'))
       case 'screenplay.workbench':
         return String(i18n.global.t('graph.scriptNode.workbench.title'))
-      case 'gameSystem.workbench':
-        return String(i18n.global.t('graph.types.asset.gameSystem'))
       case 'game.workbench':
         return String(i18n.global.t('gameNodes.workbench.title'))
       case 'gamePlay.sandbox':

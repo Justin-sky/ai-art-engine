@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GraphNode } from '@shared/graph'
+import { readMxDiagramJson, mxDocumentPatch } from '@shared/gameAssets/gameSimulationSettings'
 import {
   hasMxSimpleMacros,
   exportMxForecastCsv,
@@ -24,11 +25,6 @@ import {
   type MxDrawer as MxDrawerKind
 } from './mxStudioStore'
 import MxCanvas from './MxCanvas.vue'
-import MxInspector from './MxInspector.vue'
-import MxResultsPanel from './MxResultsPanel.vue'
-import MxDrawer from './MxDrawer.vue'
-import MxFormulaModal from './MxFormulaModal.vue'
-import MxFloatingTip from './MxFloatingTip.vue'
 
 const props = defineProps<{
   node: GraphNode
@@ -53,7 +49,14 @@ function loadDocument(): MxDocument {
     return readMechanicsDocument(props.node.params)
   } catch {
     errorMessage.value = t('mx.top.invalidFile')
-    return readMechanicsDocument({ ...props.node.params, gameEconomyDiagramJson: '' })
+    const { gameEconomyPreset, gameEconomySteps, gameEconomyMonteCarloRuns, gameEconomySeed } =
+      props.node.params
+    return readMechanicsDocument({
+      gameEconomyPreset,
+      gameEconomySteps,
+      gameEconomyMonteCarloRuns,
+      gameEconomySeed
+    })
   }
 }
 
@@ -62,7 +65,7 @@ store.inspectorOpen.value = false
 store.resultsOpen.value = false
 store.forecastRuns.value = store.doc.value.settings.runs
 // Opening an existing diagram must never rewrite its topology.
-if (props.node.params.gameEconomyDiagramJson) {
+if (readMxDiagramJson(props.node.params)) {
   store.complexityMode.value = hasMxSimpleMacros(store.doc.value) ? 'simple' : 'pro'
 } else {
   store.switchComplexityMode('simple', true)
@@ -103,12 +106,7 @@ function flushPersistNodeParams(force = false): void {
   const serialized = JSON.stringify(doc)
   if (!force && serialized === lastPersistedJson) return
   lastPersistedJson = serialized
-  graphEditorHosts.updateNode(props.hostId, props.node.id, {
-    gameEconomyDiagramJson: serialized,
-    gameEconomySteps: doc.settings.steps,
-    gameEconomyMonteCarloRuns: doc.settings.runs,
-    gameEconomySeed: doc.settings.seed
-  })
+  graphEditorHosts.updateNode(props.hostId, props.node.id, mxDocumentPatch(doc, serialized))
 }
 
 function schedulePersistNodeParams(): void {
@@ -143,7 +141,7 @@ watch(
   () => {
     const p = props.node.params
     return [
-      p.gameEconomyDiagramJson,
+      readMxDiagramJson(p),
       p.gameEconomyPreset,
       p.gameEconomySteps,
       p.gameEconomyMonteCarloRuns,
@@ -330,7 +328,7 @@ function runGraphNode(): void {
 }
 
 async function switchToDownstreamDive(
-  viewId: 'novel.workbench' | 'gameSystem.workbench' | 'game.workbench',
+  viewId: 'novel.workbench' | 'game.workbench',
   targetNodeId: string,
   title: string
 ): Promise<void> {
@@ -351,8 +349,8 @@ async function switchToDownstreamDive(
 }
 
 const destinations = [
+  { typeId: 'game.economyModel', label: 'mx.eco.title', view: 'game.workbench' },
   { typeId: 'game.numerical', label: 'mx.top.numerical', view: 'game.workbench' },
-  { typeId: 'asset.gameSystem', label: 'mx.top.gdd', view: 'gameSystem.workbench' },
   { typeId: 'asset.novel', label: 'mx.top.novel', view: 'novel.workbench' }
 ] as const
 type Destination = (typeof destinations)[number]
@@ -390,7 +388,13 @@ function openDestination(dest: Destination, linked: GraphNode | null): void {
           props.node.position.y +
           downstream.value.filter((item) => item.node).length * ((props.node.size?.h ?? 230) + 48)
       },
-      linkFrom: [{ nodeId: props.node.id, portId: 'out-text', targetPort: 'in-economy' }]
+      linkFrom: [
+        {
+          nodeId: props.node.id,
+          portId: 'out-text',
+          targetPort: dest.typeId === 'game.economyModel' ? 'in' : 'in-economy'
+        }
+      ]
     })
   if (!id || !downstream.value.some(({ node }) => node?.id === id)) {
     errorMessage.value = t('mx.top.linkFailed')
@@ -588,7 +592,7 @@ function changeComplexity(event: Event): void {
       <button type="button" class="mx-top-btn" @click="errorMessage = ''">×</button>
     </div>
     <div class="mx-main">
-      <nav v-show="store.mode.value !== 'workbench'" class="mx-left-rail">
+      <nav class="mx-left-rail">
         <button
           v-for="item in navItems.slice(0, 5)"
           :key="item.id"
@@ -628,15 +632,12 @@ function changeComplexity(event: Event): void {
       </div>
 
       <!-- 滑出抽屉 -->
-      <MxDrawer v-show="store.mode.value !== 'workbench'" @fit-view="canvasRef?.fitToScreen()" />
+      <MxDrawer @fit-view="canvasRef?.fitToScreen()" />
 
       <!-- ③ 中央画布 + ⑤⑥ 底部结果与播放栏 -->
       <div class="mx-center-col">
         <!-- 方案模式专属：多方案参数矩阵与实时切换对比条 -->
-        <div
-          v-if="store.mode.value === 'scenarios' && store.resultsTab.value !== 'workbench'"
-          class="mx-scenarios-bar"
-        >
+        <div v-if="store.mode.value === 'scenarios'" class="mx-scenarios-bar">
           <div class="mx-sc-bar-left">
             <button
               type="button"
@@ -686,12 +687,12 @@ function changeComplexity(event: Event): void {
           </button>
         </div>
 
-        <MxCanvas v-show="store.mode.value !== 'workbench'" ref="canvasRef" />
+        <MxCanvas ref="canvasRef" />
         <MxResultsPanel />
       </div>
 
       <!-- ④ 右侧属性检查器 -->
-      <MxInspector v-show="store.mode.value !== 'workbench'" />
+      <MxInspector />
     </div>
 
     <!-- 弹出式 Machinations 公式编辑面板（双击画布连线/节点公式胶囊或属性栏输入框触发） -->

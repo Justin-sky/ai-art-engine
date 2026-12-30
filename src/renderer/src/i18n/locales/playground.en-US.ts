@@ -31,9 +31,6 @@ export default {
     downstreamBtn: '🔗 Downstream Pipeline ▾',
     saveProjectBtn: '💾 Save to Local Project',
     downloadCta: '⬇ Download Full Desktop App (Free)',
-    dsNumerical: '⚔️ Wire to Numerical Studio (DPS & Stat Tables)',
-    dsGdd: '📋 Wire to GDD Studio (100-pt System Spec)',
-    dsUiPsd: '🎨 Wire to Game UI Split (Editable TySh PSD / Unity / Godot)',
     dsPlayableHtml: '🕹️ Wire to One-Prompt Playable HTML5 Game',
     dsSpine: '🦴 Wire to 2D Rigging Stage (Spine 2D Export)',
     dsNovel: '📚 Wire to Novel & 5-Stage Short Drama Studio'
@@ -47,7 +44,7 @@ export default {
   toast: {
     exportedTitle: 'Exported {file}!',
     exportedBody:
-      'Install the free Desktop Edition to wire this economy model directly into Game UI (PSD/Unity/Godot), GDD specs, and smoke-tested HTML5 games.',
+      'Connect Game Mechanics, Numerical System and Economy Model on the same desktop canvas.',
     exportedAction: 'Explore Full Desktop App →',
     importedOk: 'Imported diagram: {title}',
     importedErr: 'Import failed: please select a valid Machinations JSON file'
@@ -65,12 +62,12 @@ export default {
       downstream: {
         badge: '🔗 Multimodal DAG Downstream Pipeline',
         title: 'Connect your economy sandbox to 10+ production studios on Desktop',
-        desc: 'This web Playground extracts our standalone Machinations v2 Economy Studio (game.economy). Download the full Desktop Edition to wire your economy node directly into downstream game & film pipelines:'
+        desc: 'The web app includes Game Mechanics, Numerical System and Economy Model. Link multiple nodes on the desktop canvas.'
       },
       mcp: {
         badge: '🔌 102-Tool Local Bi-Directional MCP Server',
         title: 'Let Claude Code, Cursor & Codex drive your economy and art pipelines',
-        desc: 'The Desktop Edition hosts a local 127.0.0.1 MCP server (93 canvas/economy/UI/film tools + 9 Blender 3D tools). Run npx -y ai-art-engine-mcp so external coding agents can inspect curves, goal-seek parameters, and export Unity / Godot code live.'
+        desc: 'Use the local MCP server in the desktop app to inspect curves, tune parameters and export code.'
       },
       workspace: {
         badge: '💾 Local Multi-Project Disk Persistence & PNG-as-Workflow',
@@ -79,8 +76,8 @@ export default {
       },
       export_nudge: {
         badge: '🚀 Go from Economy Loop to Complete Game Assets',
-        title: 'Export ready! Ship matching UI PSDs, Spine 2D rigs & HTML5 prototypes',
-        desc: 'You just exported an economy artifact. In the free open-source AI Art Engine desktop app, you can pair this system with native TySh editable PSDs, Unity/Godot UI code, Spine 2D character rigs, and smoke-tested single.html playable builds.'
+        title: 'Tune parameters and export animation and playable prototypes',
+        desc: 'Continue editing your model, create Spine 2D animations or build HTML5 prototypes in the desktop app.'
       },
       cta: {
         badge: '🎁 Unlock All 10+ Specialized Dive Studios & AI Agents',
@@ -91,9 +88,9 @@ export default {
     highlightsTitle: 'What you unlock in the Full Desktop Edition:',
     highlights: {
       h1Title: 'Embedded AI Chat & 6-Session Parallelism',
-      h1Desc: 'Synthesize mechanics, split UIs, and run 6 background agents across projects',
-      h2Title: 'Game UI Split → Native TySh PSD & Unity/Godot',
-      h2Desc: '16 UI control classes + offline OCR + zero-hallucination atlas assembly',
+      h1Desc: 'Design mechanics, tune values and write scripts.',
+      h2Title: 'Numerical System and Economy Model',
+      h2Desc: 'Define inputs, tables, formulas and processes and track changes through the ledger.',
       h3Title: 'Spine 2D Rigging & Playable HTML5 Games',
       h3Desc: 'Static art to Spine 2D bundles; headless Chromium smoke-tested web games',
       h4Title: '102-Tool MCP & 21-Genre Short Drama Studio',
@@ -101,7 +98,7 @@ export default {
     },
     carryWorkTitle: 'Bring your current sandbox work seamlessly:',
     carryWorkDesc:
-      'Download your current .mx.json below, then click "Import JSON" inside the Desktop Economy Studio.',
+      'Save the diagram as .mx.json and use Import JSON in the desktop Game Mechanics node.',
     exportCurrentBtn: '📦 Export Current .mx.json',
     primaryWin: '⬇ Download for Windows (.exe)',
     primaryMac: '⬇ Download for macOS (.dmg)',

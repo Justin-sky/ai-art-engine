@@ -76,6 +76,7 @@ vi.mock('../src/main/services/settingsService', () => ({
   }
 }))
 vi.mock('../src/main/services/mcpServerService', () => ({
+  callInProcessMcpTool: vi.fn(),
   renderChatDrawing: vi.fn(),
   getMcpServerInfo: () => ({ running: true }),
   listConfiguredExternalMcpServers: () => [],
@@ -1526,6 +1527,150 @@ describe('Explicit agent delegation', () => {
       .spyOn(transport, 'runExternal')
       .mockResolvedValue({ text: JSON.stringify({ answer: 'delegated' }) })
   }
+  const canvasTurn: HarnessRunInput = {
+    sessionId,
+    mode: 'craft',
+    task: '@Claude Code 画一张海报',
+    canvasAgent: { assetId: 'draft:poster', projectRoot: '' }
+  }
+  it('routes an explicit mention through the canvas tools and confirms edit and execution separately', async () => {
+    const run = await fake()
+    const ops = [
+      { op: 'node_upsert', nodeId: 'poster', typeId: 'asset.image', params: { prompt: 'Poster' } }
+    ]
+    run
+      .mockResolvedValueOnce({ text: JSON.stringify({ tool: 'graph_edit', args: { ops } }) })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({ tool: 'task_run', args: { nodeIds: ['poster'] } })
+      })
+    const mcp = await import('../src/main/services/mcpServerService')
+    const call = vi.mocked(mcp.callInProcessMcpTool).mockReset()
+    const assetId = canvasTurn.canvasAgent!.assetId
+    call
+      .mockResolvedValueOnce({ result: { assetId, assetName: 'Poster', nodes: [], edges: [] } })
+      .mockResolvedValueOnce({ result: { assetId, applied: ['poster'] } })
+      .mockResolvedValueOnce({ result: { assetId, mcpTaskId: 'run-1', state: 'done' } })
+    expect(await service.runHarnessTask(canvasTurn)).toEqual({ started: true })
+    for (const [i, name] of ['graph_edit', 'task_run'].entries()) {
+      await vi.waitFor(() => expect(desktop.questions).toHaveLength(i + 1))
+      const prompt = desktop.questions[i]
+      expect(prompt).toMatchObject({ sessionId, canvasApproval: true })
+      expect(JSON.parse(prompt.hint!)).toMatchObject({ tool: name, canvas: 'Poster', assetId })
+      expect(call).toHaveBeenCalledTimes(i + 1)
+      service.handleAskUserResponse({ requestId: prompt.requestId, answer: prompt.options![1] })
+    }
+    await waitForIdle()
+    expect(call.mock.calls.map(([name]) => name)).toEqual(['graph_read', 'graph_edit', 'task_run'])
+    for (const [, args, ctx] of call.mock.calls) {
+      expect(args.assetId).toBe(assetId)
+      expect(ctx).toMatchObject({
+        sessionId,
+        mode: 'craft',
+        canvasAgentRoot: '',
+        workerSlot: expect.stringMatching(/^pi-slot-/)
+      })
+    }
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(run.mock.calls[0][0]).toMatchObject({ id: 'claude', locked: true })
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({ type: 'final', text: 'delegated' })
+    )
+    expect(request).not.toHaveBeenCalled()
+  })
+  it('shares a canvas grant across edits, runs and turns only in the original live chat', async () => {
+    const run = await fake()
+    const { callInProcessMcpTool } = await import('../src/main/services/mcpServerService')
+    const call = vi
+      .mocked(callInProcessMcpTool)
+      .mockReset()
+      .mockResolvedValue({ result: { assetId: 'draft:poster' } })
+    const edit = {
+      text: JSON.stringify({ tool: 'graph_edit', args: { ops: [{ op: 'auto_layout' }] } })
+    }
+    const execute = { text: JSON.stringify({ tool: 'task_run', args: { nodeIds: ['poster'] } }) }
+    run.mockResolvedValueOnce(edit).mockResolvedValueOnce(execute)
+    expect(await service.runHarnessTask(canvasTurn)).toEqual({ started: true })
+    await vi.waitFor(() => expect(desktop.questions).toHaveLength(1))
+    const q = desktop.questions[0]
+    expect(q.options).toEqual(['拒绝', '允许一次', '本次对话始终允许'])
+    service.handleAskUserResponse({ requestId: q.requestId, answer: q.options![2] })
+    await waitForIdle()
+    run.mockResolvedValueOnce(edit).mockResolvedValueOnce(execute)
+    await service.runHarnessTask(canvasTurn)
+    await waitForIdle()
+    expect(desktop.questions).toHaveLength(1)
+    expect(call.mock.calls.map(([name]) => name)).toEqual([
+      'graph_read',
+      'graph_edit',
+      'task_run',
+      'graph_read',
+      'graph_edit',
+      'task_run'
+    ])
+
+    async function expectFreshPrompt(sid: string, allowForChat = false) {
+      const count = desktop.questions.length
+      run.mockResolvedValueOnce(edit)
+      await service.runHarnessTask({ ...canvasTurn, sessionId: sid })
+      await vi.waitFor(() => expect(desktop.questions).toHaveLength(count + 1))
+      const prompt = desktop.questions[count]
+      expect(prompt.sessionId).toBe(sid)
+      service.handleAskUserResponse({
+        requestId: prompt.requestId,
+        answer: prompt.options![allowForChat ? 2 : 0]
+      })
+      await waitForIdle()
+    }
+    await expectFreshPrompt('other-chat')
+    await service.rewindHarnessSession({ sessionId, keepTurns: 0 })
+    await expectFreshPrompt(sessionId, true)
+    await service.deleteHarnessSession(sessionId)
+    await expectFreshPrompt(sessionId)
+    expect(call.mock.calls.slice(6).map(([name]) => name)).toEqual([
+      'graph_read',
+      'graph_read',
+      'graph_edit',
+      'graph_read'
+    ])
+  })
+  it('stops a canvas mention at a declined edit with no fallback to Pi or a file task', async () => {
+    const run = await fake()
+    run.mockResolvedValueOnce({
+      text: JSON.stringify({ tool: 'graph_edit', args: { ops: [{ op: 'auto_layout' }] } })
+    })
+    const mcp = await import('../src/main/services/mcpServerService')
+    const call = vi.mocked(mcp.callInProcessMcpTool).mockReset()
+    call.mockResolvedValueOnce({ result: { assetId: 'draft:poster', nodes: [] } })
+    await service.runHarnessTask({ ...canvasTurn, task: '@Codex 整理画布' })
+    await vi.waitFor(() => expect(desktop.questions).toHaveLength(1))
+    const q = desktop.questions[0]
+    service.handleAskUserResponse({ requestId: q.requestId, answer: q.options![0] })
+    await waitForIdle()
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+    expect(desktop.events.some((e) => e.type === 'error')).toBe(true)
+  })
+  it('rejects canvas delegation through automatic entries and unbound agent plans', async () => {
+    const run = await fake()
+    for (const override of [
+      { mode: 'ask' as const },
+      { mode: 'plan' as const },
+      { task: 'regular chat' },
+      { task: '@Codex' },
+      { task: '@Codex @Claude draw' },
+      { agents: single },
+      { botScope: 'bot' },
+      { persistentMode: true },
+      { swarm: true },
+      { canvasAgent: { assetId: 'current', projectRoot: '' } }
+    ]) {
+      expect((await service.runHarnessTask({ ...canvasTurn, ...override })).started).toBe(false)
+    }
+    expect((await service.runHarnessTask(canvasTurn, 'schedule')).started).toBe(false)
+    expect((await service.runHarnessJobWait(canvasTurn)).ok).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+  })
   it('dispatches a workflow swarm through the chosen external client with its own capacity', async () => {
     const run = await fake()
     const tasks = Array.from({ length: 7 }, (_, i) => ({

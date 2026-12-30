@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import zhCN from '../src/renderer/src/i18n/locales/zh-CN'
 import enUS from '../src/renderer/src/i18n/locales/en-US'
+import { GAME_PRODUCTION_NODE_TYPE_IDS } from '../src/shared/graph/nodeRole'
 import { BUILTIN_NODE_TYPES, ensureBuiltinNodeTypes } from '../src/shared/graph/builtins'
 import { resolveGraphTypeLabel } from '../src/renderer/src/features/graph/model/graphNodeDisplayTitle'
 
@@ -34,7 +35,6 @@ const NOTE_CARD_ALLOWLIST = new Set([
 const ROOT_MENU_ALLOWLIST = new Set([
   'decisions.judge',
   'media.bundle',
-  'game.economy',
   'graph.input.slot',
   'graph.boundary.input',
   'graph.boundary.output'
@@ -52,9 +52,11 @@ function groupsBlock(): string {
 }
 
 function groupedTypeIds(): Set<string> {
-  return new Set(
-    [...groupsBlock().matchAll(/'([a-z][a-zA-Z0-9]*\.[a-zA-Z0-9.]+)'/g)].map((m) => m[1]!)
-  )
+  expect(groupsBlock()).toContain('typeIds: [...GAME_PRODUCTION_NODE_TYPE_IDS]')
+  return new Set([
+    ...GAME_PRODUCTION_NODE_TYPE_IDS,
+    ...[...groupsBlock().matchAll(/'([a-z][a-zA-Z0-9]*\.[a-zA-Z0-9.]+)'/g)].map((m) => m[1]!)
+  ])
 }
 
 describe('可添加节点 chrome 约定', () => {

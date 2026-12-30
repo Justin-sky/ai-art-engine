@@ -5,7 +5,7 @@ import {
   readingOrderPanels,
   serializeComicPage
 } from '../comicPage'
-import { isCanvasSafeImageSrc } from '../imageLayerSplit'
+import { isCanvasSafeImageSrc } from '../../imageSources'
 import type { GraphImageItem, GraphValue, NodeExecuteContext } from './types'
 import { collectIncomingImageItems, collectIncomingVideoItems } from './mediaInputs'
 import { commitGeneratedImages, materializeGeneratedBatch } from './materialize'

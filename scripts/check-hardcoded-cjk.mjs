@@ -79,7 +79,6 @@ const EXEMPT_FILES = new Set([
   'src/shared/gamePlayJob.ts',
   // 小说流派与游戏系统策划桥接引擎：多流派双语提示词 / 节拍模板 / 系统策划与 UI 框线合成（AI 域数据，非 UI 文案）
   'src/shared/gameAssets/novelGenreProfiles.ts',
-  'src/shared/gameAssets/gameSystemDesignBridge.ts',
   'src/main/services/gamePlaySmokeService.ts',
   'src/shared/graph/execute/generateText.ts',
   'src/shared/mcpModeAccess.ts',
@@ -103,7 +102,6 @@ const EXEMPT_FILES = new Set([
   'src/shared/graph/shotContinuityRadar.ts',
   'src/shared/graph/smartBalloonLayout.ts',
   'src/shared/graph/uiControlSpec.ts',
-  'src/shared/graph/uiEngineExport.ts',
   'src/shared/graph/variantContactSheet.ts',
   'src/shared/graph/timelineCreativePack.ts',
   'src/shared/graph/timelineProceduralSfx.ts',

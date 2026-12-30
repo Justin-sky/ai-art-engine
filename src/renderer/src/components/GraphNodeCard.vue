@@ -97,21 +97,6 @@
           }}
         </span>
         <span
-          v-if="node.typeId === 'asset.gameSystem'"
-          class="run-pill"
-          style="
-            background: rgba(56, 189, 248, 0.2);
-            color: #7dd3fc;
-            border: 1px solid rgba(56, 189, 248, 0.4);
-            cursor: pointer;
-          "
-          :title="gameSystemBadgeHint"
-          @pointerdown.stop
-          @click.stop="onGameSystemBadgeClick"
-        >
-          🕹️ GDD
-        </span>
-        <span
           v-if="runStatus && runStatus !== 'idle' && runStatus !== 'skipped'"
           class="run-pill"
           :class="runStatus"
@@ -277,7 +262,6 @@
               isTransformEditorNode(node) ||
               isGridSplitEditorNode(node) ||
               isIconPackEditorNode(node) ||
-              isLayerSplitEditorNode(node) ||
               isCutoutNode(node) ||
               isComposeNode(node) ||
               isFramePullNode(node) ||
@@ -664,11 +648,9 @@ import {
   VIDEO_FIRST_FRAME_PORT_ID,
   VIDEO_LAST_FRAME_PORT_ID,
   GRAPH_OUT_ALL_PORT_ID,
-  defaultGameSystemUserPrompt,
   defaultNovelOutlineUserPrompt,
   defaultNovelUserPrompt,
   defaultFrameAnimGenUserPrompt,
-  defaultUiSplitUserPrompt,
   deductReservedImageSlots,
   formatDurationRange,
   formatPortLimitBadge,
@@ -715,7 +697,6 @@ import {
   isTransformEditorNode,
   isGridSplitEditorNode,
   isIconPackEditorNode,
-  isLayerSplitEditorNode,
   isCutoutNode,
   isComposeNode,
   isComicPageNode,
@@ -843,7 +824,6 @@ const emit = defineEmits<{
   selectVoiceOpen: [nodeId: string]
   selectTextOpen: [nodeId: string]
   textsOpen: [nodeId: string]
-  uiSplitOpen: [nodeId: string]
   textOpen: [nodeId: string]
 }>()
 
@@ -1049,8 +1029,6 @@ const instructionKind = computed((): InstructionPresetKind | null => {
       return 'toPrompt'
     case 'prompt.optimize':
       return 'optimize'
-    case 'ui.split':
-      return 'uiSplit'
     case 'frame.animGen':
       return 'frameAnimGen'
     case 'svg.gen':
@@ -1080,9 +1058,6 @@ const instructionKind = computed((): InstructionPresetKind | null => {
       return isProcessingNode.value ? 'novel' : null
     case 'asset.screenplay':
       return isProcessingNode.value ? 'screenplay' : null
-    case 'asset.gameSystem':
-      // 策划案有自己的预设与预览规范，不能再借用剧本那套
-      return isProcessingNode.value ? 'gameSystem' : null
     case 'asset.image':
       return isProcessingNode.value ? 'image' : null
     case 'asset.video':
@@ -1288,9 +1263,6 @@ const instructionPlaceholder = computed(() => {
   }
   if (instructionKind.value === 'beatSplit') {
     return t('graph.inspector.generate.beatSplitInstructionPlaceholder')
-  }
-  if (instructionKind.value === 'uiSplit') {
-    return t('graph.inspector.generate.uiSplitInstructionPlaceholder')
   }
   if (instructionKind.value === 'svgGen') {
     return t('graph.inspector.generate.svgGenInstructionPlaceholder')
@@ -1657,7 +1629,6 @@ watch(
         isTransformEditorNode(props.node) ||
         isGridSplitEditorNode(props.node) ||
         isIconPackEditorNode(props.node) ||
-        isLayerSplitEditorNode(props.node) ||
         isCutoutNode(props.node) ||
         isComposeNode(props.node) ||
         isFramePullNode(props.node) ||
@@ -1879,7 +1850,6 @@ const previewHint = computed(() => {
   if (isTransformEditorNode(props.node)) return t('graph.transform.hint')
   if (isGridSplitEditorNode(props.node)) return t('graph.gridSplit.hint')
   if (isIconPackEditorNode(props.node)) return t('graph.iconPack.hint')
-  if (isLayerSplitEditorNode(props.node)) return t('graph.layerSplit.hint')
   if (isCutoutNode(props.node)) return t('graph.cutout.hint')
   if (isComposeNode(props.node)) return t('graph.compose.hint')
   if (isComicPageNode(props.node)) return t('graph.inspector.comicPage.cardHint')
@@ -1917,7 +1887,7 @@ const previewOpenHint = computed(() => {
     return t('graph.generateNode.instructionHint')
   }
   // 生成剧本 / 策划案：双击开的是生成指令面板，不是正文记事本（与上方双击分发同顺序）
-  if (instructionKind.value === 'screenplay' || instructionKind.value === 'gameSystem') {
+  if (instructionKind.value === 'screenplay') {
     return t('graph.generateNode.instructionHint')
   }
   if (isScreenplayOutputNode.value) return t('graph.textsPreview.hint')
@@ -1948,11 +1918,9 @@ const previewKind = computed((): 'image' | 'video' | 'voice' | 'none' => {
     isFrameAnimGenNode.value ||
     isCardAnimNode.value ||
     isFilmMediaPreviewNode.value ||
-    props.node.typeId === 'game.pbrTile' ||
-    props.node.typeId === 'game.spriteProp' ||
-    props.node.typeId === 'game.vfxAlpha' ||
-    props.node.typeId === 'game.levelMap' ||
     props.node.typeId === 'game.economy' ||
+    props.node.typeId === 'game.economyModel' ||
+    props.node.typeId === 'game.build' ||
     props.node.typeId === 'game.numerical'
   ) {
     return 'image'
@@ -2187,12 +2155,6 @@ function resolvedNodeInstruction(): string {
   if (props.node.typeId === 'asset.novel') {
     return defaultNovelUserPrompt(String(locale.value))
   }
-  if (props.node.typeId === 'asset.gameSystem') {
-    return defaultGameSystemUserPrompt(String(locale.value))
-  }
-  if (props.node.typeId === 'ui.split') {
-    return defaultUiSplitUserPrompt(String(locale.value))
-  }
   if (props.node.typeId === 'frame.animGen') {
     return defaultFrameAnimGenUserPrompt(String(locale.value))
   }
@@ -2226,13 +2188,7 @@ watch(instructionDialogOpen, (open) => {
 async function openInstructionDialog(): Promise<void> {
   const hostId = props.hostId?.trim()
   if (hostId) {
-    if (props.node.typeId === 'asset.gameSystem' || props.node.assetType === 'gameSystem') {
-      const ok = await diveView(
-        { viewId: 'gameSystem.workbench', hostId, nodeId: props.node.id },
-        displayTitle.value
-      )
-      if (ok) return
-    } else if (props.node.typeId === 'asset.novel' || props.node.typeId === 'novel.outline') {
+    if (props.node.typeId === 'asset.novel' || props.node.typeId === 'novel.outline') {
       const ok = await diveView(
         { viewId: 'novel.workbench', hostId, nodeId: props.node.id },
         displayTitle.value
@@ -2713,30 +2669,11 @@ async function diveView(meta: EditorDiveViewMeta, title?: string): Promise<boole
   return true
 }
 
-const gameSystemBadgeHint = computed(
-  () =>
-    String(locale.value).toLowerCase().startsWith('en')
-      ? 'Click to enter Game System GDD Workbench (Dive)'
-      : '点击进入游戏系统策划案工作台 (Dive)' // cjk-ok
-)
-
 async function onNovelBadgeClick(): Promise<void> {
   const hostId = props.hostId?.trim()
   if (hostId) {
     const ok = await diveView(
       { viewId: 'novel.workbench', hostId, nodeId: props.node.id },
-      displayTitle.value
-    )
-    if (ok) return
-  }
-  instructionOpen.value = !instructionOpen.value
-}
-
-async function onGameSystemBadgeClick(): Promise<void> {
-  const hostId = props.hostId?.trim()
-  if (hostId) {
-    const ok = await diveView(
-      { viewId: 'gameSystem.workbench', hostId, nodeId: props.node.id },
       displayTitle.value
     )
     if (ok) return
@@ -2900,8 +2837,6 @@ function onPreviewDblClick(): void {
       return
     }
 
-    // 游戏生产工坊节点（无缝瓦片与PBR / 游戏音频工坊 / 2D关卡地图生成）：
-    // 双击进入全屏游戏生产工坊工作台（PBR贴图与无缝拼接预览、音频DSP变体试听、2D关卡地图编辑），勿落入记事本
     if (isGameProductionNode(props.node)) {
       const hostId = props.hostId?.trim()
       if (hostId) {
@@ -3053,10 +2988,6 @@ function onPreviewDblClick(): void {
       await diveNodeTool('node.iconPack', title)
       return
     }
-    if (isLayerSplitEditorNode(props.node)) {
-      await diveNodeTool('node.layerSplit', title)
-      return
-    }
     if (isCutoutNode(props.node)) {
       await diveNodeTool('node.cutout', title)
       return
@@ -3074,12 +3005,6 @@ function onPreviewDblClick(): void {
         { viewId: 'script.timeline', scriptAssetId, timelineNodeId: props.node.id },
         title
       )
-      return
-    }
-
-    // UI 界面生成：双击进入内图（每条提示词一条输出链）
-    if (props.node.typeId === 'ui.gen') {
-      emit('uiSplitOpen', props.node.id)
       return
     }
 
@@ -3110,25 +3035,13 @@ function onPreviewDblClick(): void {
       }
     }
 
-    // 策划案生成节点：双击进入全屏游戏系统策划案与 UI 原型工作台（无 dive 上下文时退回展开生成指令面板） // cjk-ok
-    if (props.node.typeId === 'asset.gameSystem' || props.node.assetType === 'gameSystem') {
-      const hostId = props.hostId?.trim()
-      if (hostId) {
-        const ok = await diveView(
-          { viewId: 'gameSystem.workbench', hostId, nodeId: props.node.id },
-          title
-        )
-        if (ok) return
-      }
-    }
-
     // 生成小说：无 dive 上下文时双击退回展开生成指令面板 // cjk-ok
     if (instructionKind.value === 'novel') {
       instructionOpen.value = !instructionOpen.value
       return
     }
     // 生成剧本 / 策划案：双击展开生成指令面板（勿被正文预览抢成记事本） // cjk-ok
-    if (instructionKind.value === 'screenplay' || instructionKind.value === 'gameSystem') {
+    if (instructionKind.value === 'screenplay') {
       instructionOpen.value = !instructionOpen.value
       return
     }

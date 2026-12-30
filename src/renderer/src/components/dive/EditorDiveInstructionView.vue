@@ -1,13 +1,6 @@
 <template>
   <div class="dive-view">
-    <EditorDiveGameSystemView
-      v-if="node?.typeId === 'asset.gameSystem'"
-      :frame-key="frameKey"
-      :host-id="hostId"
-      :node-id="nodeId"
-    />
     <GraphInstructionEditorDialog
-      v-else
       :open="true"
       :model-value="instruction"
       :host-id="hostId"
@@ -29,7 +22,6 @@ import { graphEditorHosts } from '../../features/graph/model/graphEditorHosts'
 import { useEditorDiveFrameFlush } from '../../composables/useEditorDiveFrameFlush'
 import { useStudioI18n } from '../../composables/useStudioI18n'
 import GraphInstructionEditorDialog from '../GraphInstructionEditorDialog.vue'
-import EditorDiveGameSystemView from './EditorDiveGameSystemView.vue'
 
 const props = defineProps<{
   frameKey: string
@@ -52,8 +44,6 @@ const presetKind = computed((): InstructionPresetKind | null => {
       return 'toPrompt'
     case 'prompt.optimize':
       return 'optimize'
-    case 'ui.split':
-      return 'uiSplit'
     case 'frame.animGen':
       return 'frameAnimGen'
     case 'svg.gen':
@@ -63,8 +53,6 @@ const presetKind = computed((): InstructionPresetKind | null => {
       return 'novel'
     case 'asset.screenplay':
       return 'screenplay'
-    case 'asset.gameSystem':
-      return 'gameSystem'
     case 'asset.image':
     case 'image.upscale':
       return 'image'

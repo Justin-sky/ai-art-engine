@@ -118,6 +118,7 @@ export type ChatMsg =
     }
   | {
       kind: 'prompt'
+      canvasApproval?: boolean
       /** ask_user 提问 id（MCP 侧 requestId），回传选择时使用 */
       requestId: string
       question: string
@@ -133,6 +134,7 @@ export type ChatMsg =
       draft?: string
       /** 用户选择结果（null=未答；非 null=已答） */
       answered?: string | null
+      expired?: boolean
     }
   | {
       /**
@@ -519,9 +521,9 @@ export function reconcileStaleSessionMessages(
       ensureCopy()[i] = { ...msg, state: nextState }
       changed = true
     } else if (
-      msg.kind === 'approval' &&
-      !msg.expired &&
-      (msg.decision === null || msg.decision === undefined)
+      ((msg.kind === 'approval' && msg.decision == null) ||
+        (msg.kind === 'prompt' && msg.canvasApproval && msg.answered == null)) &&
+      !msg.expired
     ) {
       ensureCopy()[i] = { ...msg, expired: true }
       changed = true

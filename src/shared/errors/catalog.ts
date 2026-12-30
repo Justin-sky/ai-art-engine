@@ -25,25 +25,11 @@ export const SHARED_ERRORS = {
     ({ what }) => `模型未返回${what.zh}`,
     ({ what }) => `The model returned no ${what.en}`
   ),
-  /** 图层分离：复用已有图层为空（结果无有效图层） */
-  layerSplitEmpty: defErrSimple(
-    'graphExec.layerSplit.empty',
-    '图层分离失败：未得到有效图层',
-    'Layer separation failed: no valid layers produced'
-  ),
   /** 图层分离：当前模型不支持 / 未返回图层（提示切 Seedream Pro） */
-  layerSplitNoLayers: defErrSimple(
-    'graphExec.layerSplit.noLayers',
+  missingProviderLayers: defErrSimple(
+    'imageProvider.noLayers',
     '当前模型未返回图层。请在设置中启用并选择 Seedream Pro（5.0 / 5.5+）模型进行图层分离',
     'The current model returned no layers. Enable and select a Seedream Pro (5.0 / 5.5+) model in Settings for layer separation'
-  ),
-  /** 图层分离（精准拆层）：多模态版面解析失败（无可用视觉模型 / 未识别出元素） */
-  layerSplitPreciseFailed: defErr<{ detail: string }>(
-    'graphExec.layerSplit.preciseFailed',
-    ({ detail }) =>
-      `精准拆层失败：请在设置中启用支持图片输入的多模态文本模型（推荐 Gemini 2.5/3 Pro）${detail ? `（${detail}）` : ''}`,
-    ({ detail }) =>
-      `Precise layer split failed: enable a vision-capable text model in Settings (Gemini 2.5/3 Pro recommended)${detail ? ` (${detail})` : ''}`
   ),
   /** 能力注入守卫：ctx 注入的画布能力缺失，不能继续执行 */
   capabilityGridCrop: defErrSimple(

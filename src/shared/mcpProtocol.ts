@@ -21,6 +21,8 @@ export interface McpRequestContext {
   workerSlot?: string
   /** 进程内 Pi Agent 直接调用时携带的会话 ID，支持多会话并发无锁归属 */
   sessionId?: string
+  /** Local @agent only. An empty string pins the run to a draft without a project. */
+  canvasAgentRoot?: string
 }
 
 export interface McpToolDescriptor {

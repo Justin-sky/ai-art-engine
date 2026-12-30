@@ -14,8 +14,8 @@ export interface ChatNextActionPill {
   /** 点击后发送给 AI 助手的指令（或由前端直接触发本地动作） */
   promptZh: string
   promptEn: string
-  /** 可选：前端可直接拦截执行的本地快捷动作（如打开图层工作台、用默认应用打开文件） */
-  localAction?: 'open-default-app' | 'reveal-in-folder' | 'open-layer-split'
+  /** 可选：前端可直接拦截执行的本地快捷动作（如用默认应用打开文件） */
+  localAction?: 'open-default-app' | 'reveal-in-folder'
 }
 
 const IMAGE_SET = new Set<string>(IMAGE_FILE_EXTENSIONS)
@@ -40,19 +40,9 @@ export function resolveChatNextActions(
   const allPaths = [primaryPath, ...relatedPaths].filter(Boolean)
   const primaryExt = extOf(primaryPath)
   const hasPsd = allPaths.some((p) => extOf(p) === 'psd')
-  const isLayerSplitOutput = hasPsd || allPaths.some((p) => /layersplit|图层分离|拆分/i.test(p))
 
-  if (primaryExt === 'psd' || isLayerSplitOutput) {
+  if (primaryExt === 'psd' || hasPsd) {
     return [
-      {
-        id: 'open-layer-workbench',
-        icon: '🧊',
-        labelZh: '3D 图层爆炸视图',
-        labelEn: '3D Exploded Layer View',
-        promptZh: '打开当前图层分离节点的全屏工作台预览 3D 图层结构',
-        promptEn: 'Open the layer split workbench to inspect the 3D exploded layer stack',
-        localAction: 'open-layer-split'
-      },
       {
         id: 'open-psd-app',
         icon: '🗂️',
@@ -61,36 +51,12 @@ export function resolveChatNextActions(
         promptZh: '',
         promptEn: '',
         localAction: 'open-default-app'
-      },
-      {
-        id: 'upscale-ui-base',
-        icon: '✨',
-        labelZh: '2x 超清放大底图',
-        labelEn: '2x Upscale Composite',
-        promptZh: `在当前画布把刚生成的图层合成结果连入高清放大节点（image.upscale）并执行 2x 放大`,
-        promptEn: `Wire the composite output into an image.upscale node on the active canvas and run a 2x upscale`
-      },
-      {
-        id: 'animate-ui-screen',
-        icon: '🎬',
-        labelZh: '生成界面呼吸动效视频',
-        labelEn: 'Animate UI Screen',
-        promptZh: `在当前画布将这张界面图连入视频生成节点（asset.video），生成微光流转与悬浮呼吸感的动态 UI 展示视频并运行`,
-        promptEn: `Wire this UI screen into an asset.video node on the active canvas to generate a subtle ambient UI motion video and run it`
       }
     ]
   }
 
   if (IMAGE_SET.has(primaryExt)) {
     return [
-      {
-        id: 'split-to-psd',
-        icon: '🗂️',
-        labelZh: '拆分为分层 PSD',
-        labelEn: 'Split into Layered PSD',
-        promptZh: `在当前画布将图片（${primaryPath}）连入图层分离节点（image.layerSplit），自动拆解透明图层并导出 PSD 文件`,
-        promptEn: `On the active canvas, wire this image (${primaryPath}) into an image.layerSplit node to decompose transparent layers and export a PSD`
-      },
       {
         id: 'upscale-2x',
         icon: '🔍',

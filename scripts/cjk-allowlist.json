@@ -215,7 +215,6 @@
       "model3d: '3D 模型',",
       "spatialWorld: '空间世界',",
       "screenplay: '剧本',",
-      "gameSystem: '游戏系统策划案',",
       "canvas: '剧集',",
       "world: '世界元素',",
       "beat: '场',",
@@ -354,7 +353,6 @@
       "params: { generateInstruction: '电商产品英雄图，突出质感与卖点，干净背景' }",
       "params: { generateInstruction: '产品真实使用场景，突出人群与使用氛围' }",
       "{ key: 'adVariants', typeId: 'image.adVariants', title: '广告变体矩阵' },",
-      "{ key: 'split', typeId: 'image.layerSplit', title: '图层分离' },",
       "text: '流程：运行「产品主视觉 / 使用场景图」→ 双击「广告变体矩阵」配置产品描述与变体维度，批量生成多版本 → 需要改详情页文字层时，把主视觉接入「图层分离」分层导出（PSD / PNG）。'",
       "title: '游戏 3D 资产预演',",
       "title: '资产设定',",
@@ -599,7 +597,7 @@
       "'quality | score | 质量如何？ | 需要返工; 基本可用; 可直接用'",
       "label: '自动推进章节游标 / Auto-advance chapter cursor'"
     ],
-    "src/shared/graph/create.ts": ["gameSystem: '策划案生成',", "gamePlay: '可玩 HTML',"],
+    "src/shared/graph/create.ts": ["gamePlay: '可玩 HTML',"],
     "src/shared/graph/episodeBoardParse.ts": [
       "const ANCHOR_HEADING_RE = /^##\\s*格\\s*(\\d+)/i",
       "const ANCHOR_BEAT_REF_RE = /(?:节拍ID|Beat\\s*ID)\\s*[:：]?\\s*#?\\s*([0-9A-Za-z_-]+)/i",
@@ -682,7 +680,6 @@
       "titleZh: '动态视频·4宫格',",
       "titleZh: '动态视频·9宫格直出',",
       "fromSystemDefault('system.screenplay', '剧本', 'Screenplay', defaultScreenplaySystemPrompt),",
-      "fromSystemDefault('system.gameSystem', '策划案', 'Game system', defaultGameSystemSystemPrompt),",
       "fromSystemDefault('system.image', '图片生成', 'Image', defaultImageSystemPrompt),",
       "fromSystemDefault('system.uiImage', '界面图', 'UI image', defaultUiImageSystemPrompt),",
       "fromSystemDefault('system.video', '视频生成', 'Video', defaultVideoSystemPrompt),",
@@ -690,7 +687,6 @@
       "'世界提取',",
       "fromSystemDefault('system.beatSplit', '节拍拆分', 'Beat split', defaultBeatSplitSystemPrompt),",
       "'节拍单元生成',",
-      "fromSystemDefault('system.uiSplit', '界面拆分', 'UI split', defaultUiSplitSystemPrompt),",
       "fromSystemDefault('system.upscale', '高清放大', 'Upscale', defaultUpscaleSystemPrompt),",
       "fromSystemDefault('system.expand', '扩图', 'Expand', defaultExpandSystemPrompt),",
       "fromSystemDefault('system.redraw', '重绘', 'Redraw', defaultRedrawSystemPrompt),",
@@ -1132,31 +1128,6 @@
       "`编辑 @视频1：${change}。其余片段保持与原视频完全一致。`",
       "'编辑 @视频1：按照意图优化指定时间戳区间。其余片段保持与原视频完全一致。'"
     ],
-    "src/shared/graph/uiSplitParse.ts": [
-      "title: item.title || `界面 ${index + 1}`,",
-      "label: `提示词·${screen.title}`,",
-      "label: `图片·${screen.title}`,",
-      "title: `提示词·${screen.title}`,",
-      "title: `图片·${screen.title}`,",
-      "title = `界面 ${i + 1}`",
-      "title = asString(obj.title) || asString(obj.name) || asString(obj.screen) || `界面 ${i + 1}`",
-      "const title = sep > 0 ? body.slice(0, sep).trim() : `界面 ${index + 1}`",
-      "// 容错：模型用对象包裹数组（{\"screens\": [...]} 等）",
-      "// 容错：模型输出 markdown 列表时逐行兜底",
-      "'。本图须作为空字底图使用：不得绘制任何文字——所有文案、数字、符号、字母徽标一律省略，' +",
-      "'文字所在位置只以空白面板、色条或槽位占位呈现，不得出现任何可读字符，' +",
-      "'其余布局、控件、状态与视觉层级与本图带字版完全一致'",
-      "label: `底图·${screen.title}`,",
-      "title: `底图·${screen.title}`,",
-      "* 解析 UI 界面拆分模型输出：JSON 数组，每项含 title + prompt（可含 cleanPrompt 空字轨），",
-      "* 或纯字符串。",
-      "/#\\s*(?:UI\\s*布局设计[^\\n]*|UI Layout Design[^\\n]*)([\\s\\S]*?)(?=\\n#\\s+[^#]|$)/i.exec(text)",
-      "(/(?:^|\\n)##+\\s*4\\.\\d+/m.test(text) && /screenKind|界面规格|区域划分|控件清单/i.test(text))",
-      "!/screenKind|界面规格|界面结构|区域划分|控件清单|9-slice|PSD/i.test(`${rawHeading}\\n${block}`)",
-      "if (/^PSD\\s*图层拆分|^九宫格/i.test(cleanLine)) {",
-      "if (/^(?:01_|02_|03_|04_)/.test(cleanLine) || /9-slice|图层|底板|控件/i.test(cleanLine)) {",
-      "/** 容错：模型忽略 JSON 要求、输出 markdown 列表（- / * / 1. 标题：提示词）时逐行转条目 */"
-    ],
     "src/shared/graph/userPromptSchemes.ts": [
       "'请用纯文本创作一个完整、可读的故事剧本（不要使用 Markdown）。第一行写「剧本名：…」，空一行后再写正文。'",
       "'根据连接的需求、世界观、参考资料与项目背景，生成一份完整、可直接交付开发的游戏系统策划案。必须覆盖系统概述与目标、核心循环、功能规则与优先级、UI 布局草图与控件状态、数据/配置需求、边界与异常处理、验收标准、待确认项及风险；所有条目须具体、可穷举、可测试。UI 描述不要指定具体颜色，配色由风格参考图决定。'",
@@ -1288,18 +1259,6 @@
       "return isZh.value ? 'AI 画面生成' : 'Image Generate'",
       "return isZh.value ? 'AI 视频生成' : 'Video Generate'",
       "if (node.typeId === 'script.timeline') return isZh.value ? '多轨时间线剪辑' : 'Timeline Edit'"
-    ],
-    "src/renderer/src/components/LayerSplitEditorDialog.vue": [
-      "? '按 HTML5 / Unity UI Toolkit 标准控件规范拆解选中控件的子结构（按钮文字+常态底板+按下态、滑动条轨道+填充+手柄、面板底框+标题+词条）'",
-      "🧩 {{ isZhLocale ? '控件结构拆解' : 'Decompose Control' }}",
-      "? '3D 全息图层爆炸视图（在背景拖拽可旋转视角）'",
-      "🧊 {{ isZhLocale ? '3D 爆炸' : '3D Explode' }}",
-      ":title=\"isZhLocale ? 'Z 轴层间距' : 'Z-Depth Gap'\"",
-      "? '导出可点击交互的 HTML5 游戏 UI 原型（含音效与 3D 爆炸视图）'",
-      "title: isZhLocale.value ? 'AI 游戏 UI 交互原型' : 'AI Game UI Interactive Prototype',",
-      "? '已导出可点击交互的 HTML5 游戏 UI 原型'",
-      "? `已将「${target.name}」按标准控件规范拆解为 ${parts.length} 个子图层`",
-      "isZhLocale ? '📏 九宫格切边 (L/T/R/B)' : '📏 9-Slice (L/T/R/B)'"
     ],
     "src/renderer/src/components/NodeGraphEditor.vue": [
       "? `✨ 已从 PNG 配方海报一键复刻完整工作流（共 ${extracted.nodes.length} 个节点）`",
@@ -1527,18 +1486,6 @@
       "return isZh.value ? 'AI 画面生成' : 'Image Generate'",
       "return isZh.value ? 'AI 视频生成' : 'Video Generate'",
       "if (node.typeId === 'script.timeline') return isZh.value ? '多轨时间线剪辑' : 'Timeline Edit'"
-    ],
-    "src/components/LayerSplitEditorDialog.vue": [
-      "? '按 HTML5 / Unity UI Toolkit 标准控件规范拆解选中控件的子结构（按钮文字+常态底板+按下态、滑动条轨道+填充+手柄、面板底框+标题+词条）'",
-      "🧩 {{ isZhLocale ? '控件结构拆解' : 'Decompose Control' }}",
-      "? '3D 全息图层爆炸视图（在背景拖拽可旋转视角）'",
-      "🧊 {{ isZhLocale ? '3D 爆炸' : '3D Explode' }}",
-      ":title=\"isZhLocale ? 'Z 轴层间距' : 'Z-Depth Gap'\"",
-      "? '导出可点击交互的 HTML5 游戏 UI 原型（含音效与 3D 爆炸视图）'",
-      "isZhLocale ? '📏 九宫格切边 (L/T/R/B)' : '📏 9-Slice (L/T/R/B)'",
-      "title: isZhLocale.value ? 'AI 游戏 UI 交互原型' : 'AI Game UI Interactive Prototype',",
-      "? '已导出可点击交互的 HTML5 游戏 UI 原型'",
-      "? `已将「${target.name}」按标准控件规范拆解为 ${parts.length} 个子图层`"
     ],
     "src/components/NodeGraphEditor.vue": [
       "? `✨ 已从 PNG 配方海报一键复刻完整工作流（共 ${extracted.nodes.length} 个节点）`",
@@ -1853,16 +1800,6 @@
       "? L('成型健康', 'Healthy')",
       "? L('池稀释需Ban', 'Diluted')",
       ": L('严重卡池崩塌', 'Collapsed')"
-    ],
-    "src/renderer/src/components/dive/EditorDiveGameSystemView.vue": [
-      "? '已连数值系统'",
-      ": '未连数值系统'",
-      ">🔌 {{ isEn ? 'Connected Input Ports' : '上游端口输入感知' }}</span",
-      "📊 {{ isEn ? 'Port [Economy System]' : '端口【经济系统】' }}:",
-      "⚔️ {{ isEn ? 'Port [Numerical System]' : '端口【数值系统】' }}:",
-      ": '展开已解析的乘区公式与数值预算表'",
-      "📖 {{ isEn ? 'Port [Text / Novel IP]' : '端口【文本 / 小说IP】' }}:",
-      ": '展开已提取的境界阶梯、角色卡池与章节关卡'"
     ],
     "src/renderer/src/components/dive/EditorDiveNovelView.vue": [
       "{{ isEn ? `Planned ${totalChapters} Chaps` : `规划总规模 ${totalChapters} 章` }}",

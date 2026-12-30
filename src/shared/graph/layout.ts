@@ -129,6 +129,23 @@ export function syncNovelChapterArcGroups(
   return nextGroups
 }
 
+// An unrelated model on the same canvas must never displace a wired source.
+export function linkedEconomySource(
+  nodes: readonly GraphNode[],
+  edges: readonly GraphEdge[],
+  ...targets: (string | undefined)[]
+): GraphNode | undefined {
+  for (const target of targets) {
+    if (!target) continue
+    for (const edge of edges) {
+      if (edge.target !== target || (edge.targetPort && edge.targetPort !== 'in-economy')) continue
+      const source = nodes.find((node) => node.id === edge.source)
+      if (source?.typeId === 'game.economy' || source?.typeId === 'game.economyModel') return source
+    }
+  }
+  return undefined
+}
+
 /**
  * 将小说多章节点的放射状广播连线（outline / economy / numerical 直连所有章节）
  * 自动优化为「首章接入 + 逐章端口级联透传（out / out-outline / out-economy / out-numerical -> in / in-outline / in-economy / in-numerical）」。
@@ -155,7 +172,9 @@ export function optimizeNovelChapterPassthroughEdges(
   const outlineNode =
     nodes.find((n) => n.typeId === 'novel.outline') ??
     nodes.find((n) => n.typeId === 'asset.novel' && n.params?.novelNodeMode === 'outline')
-  const economyNode = nodes.find((n) => n.typeId === 'game.economy')
+  const economyNode =
+    linkedEconomySource(nodes, edges, headChap.id, outlineNode?.id) ??
+    nodes.find((n) => n.typeId === 'game.economy')
   const numericalNode = nodes.find((n) => n.typeId === 'game.numerical')
 
   if (!outlineNode && !economyNode && !numericalNode) return edges
@@ -219,7 +238,7 @@ export function optimizeNovelChapterPassthroughEdges(
     if (outlineNode) {
       addEdgeOnce(passSource.id, 'out-outline', next.id, 'in-outline')
     }
-    if (economyNode) {
+    if (economyNode && !linkedEconomySource(nodes, keptEdges, next.id)) {
       addEdgeOnce(passSource.id, 'out-economy', next.id, 'in-economy')
     }
     if (numericalNode) {

@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
-import { normalizeOcrDetectedText, type LocalOcrTextBox } from '../../shared/graph/uiControlSpec'
+import { normalizeOcrDetectedText, type LocalOcrTextBox } from '../../shared/ocrText'
 
 const execFileAsync = promisify(execFile)
 

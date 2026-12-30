@@ -750,6 +750,8 @@ export interface SaveModelThumbnailInput {
 export interface McpTaskRunPayload {
   mcpTaskId: string
   assetId: string
+  /** Only @agent requests require a matching project and a live, active canvas. */
+  canvasAgentRoot?: string
   /** 可选：指定要运行的画布节点 id 列表（缺省自动运行最近编辑节点或全图汇点） */
   nodeIds?: string[]
   /** 可选：发起本次画布运行的 AI 对话会话 ID（会话结束或中止时定向收敛孤儿运行态） */
@@ -907,6 +909,9 @@ export type McpGraphEditOp =
 export interface McpGraphEditPayload {
   requestId: string
   assetId: string
+  canvasAgentRoot?: string
+  /** Snapshot the live graph without applying edits or opening an editor. */
+  readGraph?: { includeParams: boolean; nodeIds: string[] }
   /** 可选：精确指定打开中的图宿主 hostId（如世界要素子图 `asset:<id>:element:characters`） */
   hostId?: string
   ops: McpGraphEditOp[]
@@ -921,6 +926,7 @@ export interface McpGraphEditResultPayload {
   requestId: string
   ok: boolean
   assetId?: string
+  graph?: Record<string, unknown>
   nodeIds?: string[]
   applied?: string[]
   warnings?: string[]
@@ -1001,6 +1007,8 @@ export interface McpRenderJobResultPayload {
 export interface AskUserQuestion {
   requestId: string
   question: string
+  /** Host-generated canvas change. Show literal arguments and only the supplied choices. */
+  canvasApproval?: boolean
   /** 可选选项（建议 2–6 项）；缺省时渲染层提供默认按钮（继续 / 取消） */
   options?: string[]
   /** 附加说明（可选） */
@@ -1203,6 +1211,8 @@ export interface HarnessRunInput {
   }
   gameDevelopment?: GameBinding
   agents?: import('./agents').AgentPlan
+  /** Manual @mention only. Pin the current Studio canvas before the turn can be queued. */
+  canvasAgent?: { assetId: string; projectRoot: string }
   /** Explicit opt-in for native Pi delegation on this interactive Craft turn only. */
   swarm?: boolean
   /** Continue a completed member from this conversation's last swarm turn. */
@@ -2529,9 +2539,7 @@ export interface StudioApi {
     callback: (payload: YoloModelDownloadProgress) => void
   ) => () => void
   /** 本地离线 OCR 识别（Windows.Media.Ocr）：输入图片 dataUrl，返回识别出的真实文字与像素坐标框列表 */
-  recognizeImageText: (input: {
-    dataUrl: string
-  }) => Promise<import('./graph/uiControlSpec').LocalOcrTextBox[]>
+  recognizeImageText: (input: { dataUrl: string }) => Promise<import('./ocrText').LocalOcrTextBox[]>
 
   /** 查询本地 Whisper（whisper.cpp 引擎 + GGML 语音模型）状态 */
   getWhisperStatus: () => Promise<import('./whisperCatalog').WhisperRuntimeStatus>

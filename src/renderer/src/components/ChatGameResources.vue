@@ -37,8 +37,7 @@ const options = computed(() => {
     .slice(0, 60)
 })
 function open(asset: GameAttachment) {
-  if (asset.assetId && ['canvas', 'subgraph', 'gameSystem'].includes(asset.type))
-    emit('editAsset', asset.assetId)
+  if (asset.assetId && ['canvas', 'subgraph'].includes(asset.type)) emit('editAsset', asset.assetId)
   else emit('open', asset.path)
 }
 </script>

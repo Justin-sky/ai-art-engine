@@ -1,5 +1,11 @@
 /** Machinations Studio locale slice */
+import { ecoEn } from './economy'
+
+import { simEn } from './simulation'
+
 export default {
+  sim: simEn,
+  eco: ecoEn,
   top: {
     build: 'Model',
     scenarios: 'Scenarios',

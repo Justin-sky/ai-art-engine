@@ -14,7 +14,13 @@ import type { AssetInfo } from '@shared/domain'
 import { editorPreferences } from '../editor/preferences'
 import { useComposerDrafts, vComposerDraft } from '../features/chat/composerDrafts'
 import { suggestedDraft, type ComposerSuggestion } from '../features/chat/composerSuggestion'
-import { isClaudeDrawing, validAgentPlan, type AgentPlan } from '@shared/agents'
+import {
+  isClaudeDrawing,
+  validAgentPlan,
+  type AgentPlan,
+  type ExternalAgentId
+} from '@shared/agents'
+import { canvasAgentLabel, parseCanvasAgentMention } from '@shared/canvasAgentMention'
 import { agentRunOptions, needsPi, swarmCommand } from '../features/chat/agents'
 import {
   canStartWorkflow,
@@ -31,6 +37,7 @@ import type {
   HarnessCanvasEventView,
   HarnessEvent,
   HarnessGoalView,
+  HarnessRunInput,
   HarnessScheduleView,
   HarnessStatus,
   HarnessSubagentView,
@@ -108,6 +115,7 @@ import {
   resolveDroppedChatAssetPaths
 } from '../features/chat/chatAssetDrop'
 import { buildActiveWorkspaceContext } from '../features/mcp/buildActiveWorkspaceContext'
+import { activeAgentCanvas } from '../features/mcp/activeAgentCanvas'
 import { abortPendingMcpTasks, settleSessionMcpTasks } from '../features/mcp/mcpTaskRunner'
 import { botCommandHandler } from '../features/chat/botCommands'
 import { promptConfirm } from '../composables/useStudioPrompt'
@@ -433,6 +441,7 @@ const latestUserPromptText = computed(() => {
 
 /** @ 资产引用弹窗与已引用资产（工程内相对路径） */
 const mentionOpen = ref(false)
+let mentionTrigger: Range | undefined
 
 const { composer, draft, referenced, clearDraft, discardDraft } = useComposerDrafts(
   activeChatScope,
@@ -477,7 +486,8 @@ function hasUnansweredPromptOrApproval(list: ReadonlyArray<ChatMsg>): boolean {
     const m = list[i]
     if (!m) continue
     if (m.kind === 'user') break
-    if (m.kind === 'prompt' && (m.answered === null || m.answered === undefined)) return true
+    if (m.kind === 'prompt' && !m.expired && (m.answered === null || m.answered === undefined))
+      return true
     if (m.kind === 'approval' && !m.expired && (m.decision === null || m.decision === undefined)) {
       return true
     }
@@ -1230,8 +1240,17 @@ function onComposerInput(): void {
     return
   }
   closeSlashMenu()
-  if (mentionOpen.value) return
-  if (/@[^\s@]*$/.test(before)) mentionOpen.value = true
+  const trigger = before.match(/@[^\s@]*$/)?.[0]
+  mentionTrigger = undefined
+  if (trigger && !(trigger === before.trimStart() && parseCanvasAgentMention(trigger))) {
+    // Keep the trigger position even when the picker search box takes focus.
+    const range = getEditorRange()?.cloneRange()
+    if (range?.endContainer.nodeType === Node.TEXT_NODE && range.endOffset >= trigger.length) {
+      range.setStart(range.endContainer, range.endOffset - trigger.length)
+      if (range.toString() === trigger) mentionTrigger = range
+    }
+    mentionOpen.value = true
+  } else mentionOpen.value = false
 }
 
 /** 音频没有可视化缩略图；3D 走离屏预览图，原文件不能当图片 */
@@ -1581,23 +1600,38 @@ function insertPlainText(text: string): void {
  * @ 选择器确认：先删除光标前紧贴的触发用 @（若有），再把每个 `@相对路径`
  * 以内联引用节点插入光标处，并维护 referenced 列表；dsh 会直接解析文本中的内联引用。
  */
-function onMentionConfirm(paths: string[]): void {
+function consumeMentionTrigger(): HTMLElement | undefined {
   mentionOpen.value = false
   const el = inputRef.value
   if (!el) return
   el.focus()
-  // 删除触发点：光标前形如 `@xxx` 的片段（含 @ 本身）
-  const before = textBeforeCursor()
   const sel = window.getSelection()
-  const m = before.match(/@[^\s@]*$/)
-  if (sel && sel.rangeCount > 0 && m) {
-    const r = sel.getRangeAt(0)
-    if (r.endOffset >= m[0].length) {
-      const cut = r.cloneRange()
-      cut.setStart(r.endContainer, r.endOffset - m[0].length)
-      cut.deleteContents()
-    }
+  const range = mentionTrigger
+  mentionTrigger = undefined
+  if (range && el.contains(range.commonAncestorContainer) && /^@[^\s@]*$/.test(range.toString())) {
+    range.deleteContents()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
   }
+  return el
+}
+
+function onCanvasAgentMention(id: ExternalAgentId): void {
+  const el = consumeMentionTrigger()
+  if (!el) return
+  // Plain text keeps history, paste, resend and edits consistent. Leave asset chips intact.
+  el.prepend(document.createTextNode(`@${canvasAgentLabel(id)}\u00a0`))
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  range.collapse(false)
+  const sel = window.getSelection()
+  sel?.removeAllRanges()
+  sel?.addRange(range)
+  syncDraftFromEditor()
+}
+
+function onMentionConfirm(paths: string[]): void {
+  if (!consumeMentionTrigger()) return
   for (const raw of paths) {
     const path = raw.replace(/\\/g, '/').trim()
     if (path) insertMentionNode(path)
@@ -2292,6 +2326,7 @@ const listRef = ref<HTMLElement | null>(null)
 interface QueueItem {
   id: number
   text: string
+  canvasAgent?: HarnessRunInput['canvasAgent']
   /** 来源消息下标（重发时用于按钮反馈）；手输的消息为 null */
   sourceIndex: number | null
   automation?: boolean
@@ -2329,6 +2364,7 @@ interface SessionRuntime {
   mode: ChatMode
   rsi?: boolean
   agents?: boolean
+  canvasAgent?: boolean
   gitRound?: {
     workspace: string
     startedAt: number
@@ -2476,7 +2512,8 @@ function endSessionCanvasEffects(
   outcome: 'success' | 'error' | 'aborted'
 ): void {
   const sid = (sessionId ?? activeId.value).trim()
-  if (sid && !sessionRuntimes[sid]?.rsi && !sessionRuntimes[sid]?.agents) {
+  const rt = sessionRuntimes[sid]
+  if (sid && !rt?.rsi && (!rt?.agents || rt.canvasAgent)) {
     settleSessionMcpTasks(sid, outcome === 'aborted' ? 'GRAPH_CANCELLED' : 'SESSION_ENDED')
   }
   canvasEffects.finish(sid, outcome)
@@ -2573,6 +2610,16 @@ const favoritesLabel = computed(() => workflowLabels(locale.value).favorites)
 const handoffSource = ref<string>()
 const agentModels = ref<Partial<Record<import('@shared/agents').ExternalAgentId, string[]>>>({})
 const agentLabels = computed(() => localAgentLabels(locale.value))
+const canvasRecipient = computed(() => parseCanvasAgentMention(draft.value)?.id)
+const canvasNotice = computed(() => {
+  const id = canvasRecipient.value
+  if (!id) return ''
+  if (mode.value !== 'craft') return t('studio.chat.agents.craftOnly')
+  const canvas = activeAgentCanvas()
+  return canvas
+    ? t('studio.chat.mentionAgentTarget', { agent: canvasAgentLabel(id), canvas: canvas.name })
+    : agentLabels.value.canvasRequired
+})
 const handoffFlow = computed(() => {
   const w = activeWorkflow.value
   const n = w?.nodes.find((n) => n.id === handoffSource.value)
@@ -2739,7 +2786,8 @@ function enqueueSend(
   sourceIndex: number | null = null,
   targetSessionId: string = activeId.value,
   automation = false,
-  runModel = modelForRun(getSessionById(targetSessionId))
+  runModel = modelForRun(getSessionById(targetSessionId)),
+  canvasAgent?: HarnessRunInput['canvasAgent']
 ): void {
   // 从检查点恢复不带新消息。主进程已在执行时不能将空白任务排到下一轮。
   if (!text.trim()) return
@@ -2750,6 +2798,7 @@ function enqueueSend(
     sourceIndex,
     automation,
     runModel,
+    canvasAgent,
     forcing: false
   })
   if (!targetSessionId || targetSessionId === activeId.value) {
@@ -3028,6 +3077,7 @@ function appendGameDraft(text: string): void {
 }
 function sendGameGoal(text: string): void {
   const canSend =
+    !parseCanvasAgentMention(text) &&
     !draft.value.trim() &&
     !running.value &&
     !preparingTask &&
@@ -3434,7 +3484,7 @@ function onHarnessEvent(event: HarnessEvent): void {
   const rt = getSessionRuntime(targetSid || activeId.value)
   if ((event.type === 'done' || event.type === 'error') && !rt.preparingTask && !rt.rsi)
     inspectTree(targetSid || activeId.value)
-  if (rt.running && !rt.rsi && !rt.agents) canvasEffects.onEvent(event)
+  if (rt.running && !rt.rsi && (!rt.agents || rt.canvasAgent)) canvasEffects.onEvent(event)
   if (event.type === 'reasoning') return
   if (rt.running || rt.liveShells.size) updateLiveShells(rt.liveShells, event)
   if (event.type === 'shell_progress') return
@@ -4796,6 +4846,7 @@ function handleAskUser(question: AskUserQuestion): void {
         kind: 'prompt',
         requestId: question.requestId,
         question: question.question,
+        canvasApproval: question.canvasApproval,
         ...(question.options && question.options.length ? { options: question.options } : {}),
         ...(question.hint ? { hint: question.hint } : {}),
         answered: null
@@ -4809,6 +4860,7 @@ function handleAskUser(question: AskUserQuestion): void {
     kind: 'prompt',
     requestId: question.requestId,
     question: question.question,
+    canvasApproval: question.canvasApproval,
     ...(question.options && question.options.length ? { options: question.options } : {}),
     ...(question.hint ? { hint: question.hint } : {}),
     answered: null
@@ -4821,7 +4873,7 @@ function handleAskUser(question: AskUserQuestion): void {
 /** prompt 卡的候选选项：缺省时提供默认按钮（继续 / 取消） */
 function promptOptions(msg: ChatMsg & { kind: 'prompt' }): string[] {
   // RSI write-back accepts only a single, explicit decision from the host's choices.
-  if (isRsiApproval(msg)) return msg.options ?? []
+  if (msg.canvasApproval || isRsiApproval(msg)) return msg.options ?? []
   const base = msg.options?.length
     ? [...msg.options]
     : [t('studio.chat.promptContinue'), t('studio.chat.promptCancel')]
@@ -4842,12 +4894,13 @@ async function answerPrompt(
   option: string,
   fromCustom = false
 ): Promise<void> {
-  if (msg.answered !== null && msg.answered !== undefined) return
+  if (msg.expired || (msg.answered !== null && msg.answered !== undefined)) return
   msg.answered = option
   getSessionRuntime(activeId.value).waitingInput = hasUnansweredPromptOrApproval(messages.value)
-  const sandboxIntent = isRsiApproval(msg)
-    ? null
-    : resolvePromptSandboxModeIntent(msg.question, option)
+  const sandboxIntent =
+    msg.canvasApproval || isRsiApproval(msg)
+      ? null
+      : resolvePromptSandboxModeIntent(msg.question, option)
   if (sandboxIntent) {
     setSandboxRestrictedMode(sandboxIntent !== 'danger-full-access', {
       steerLiveTurn: false,
@@ -5044,6 +5097,7 @@ function expirePendingApprovals(): void {
     if (msg.kind === 'approval' && (msg.decision === null || msg.decision === undefined)) {
       msg.expired = true
     }
+    if (msg.kind === 'prompt' && msg.canvasApproval && msg.answered == null) msg.expired = true
   }
 }
 
@@ -5256,6 +5310,7 @@ async function runTask(
   options: {
     bot?: { scope: string; workspace: string; expiresAt: number }
     workflow?: AgentWorkflow
+    canvasAgent?: HarnessRunInput['canvasAgent']
     sourceIndex?: number
     sessionId?: string
     swarmFollowUp?: string
@@ -5277,15 +5332,18 @@ async function runTask(
   const session = getSessionById(targetSessionId)
   const runModel = options.runModel ?? modelForRun(session)
   const workflow = options.workflow
+  const canvasAgent = options.canvasAgent
+  const sourceIndex = options.sourceIndex ?? null
   const planning = !options.automation && !options.resume && /^\/workflow\s+/i.test(text.trim())
 
   if (rt.running || rt.preparingTask || (isForeground() && preparingTask)) {
     if (workflow || options.bot) return
-    enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
+    enqueueSend(text, sourceIndex, targetSessionId, options.automation, runModel, canvasAgent)
     return
   }
   const effectiveMode = options.resume ? 'craft' : isForeground() ? mode.value : rt.mode
   const team = options.resume?.agents
+  const external = !!team || !!canvasAgent
   if (team && (options.automation || options.resume?.reason === 'auto' || !validAgentPlan(team))) {
     if (isForeground())
       pushStatus(
@@ -5311,7 +5369,7 @@ async function runTask(
         options.automation
       )
     : executionOptions(
-        workflow || planning || options.bot
+        workflow || planning || options.bot || canvasAgent
           ? null
           : options.resume?.rsi
             ? { persistentMode: true, rsi: options.resume.rsi }
@@ -5340,6 +5398,7 @@ async function runTask(
   rt.justFinished = false
   rt.running = true
   rt.preparingTask = true
+  rt.canvasAgent = !!canvasAgent
   if (isForeground()) {
     lastRoundOutcome.value = 'idle'
     preparingTask = true
@@ -5354,7 +5413,7 @@ async function runTask(
     !options.resume &&
     !options.swarmFollowUp &&
     (!options.automation || !!options.bot) &&
-    !team &&
+    !external &&
     !executionInput.rsi &&
     !executionInput.persistentMode &&
     isBareContinuation(text)
@@ -5373,6 +5432,7 @@ async function runTask(
     !options.automation &&
     !options.resume &&
     !team?.remote &&
+    !canvasAgent &&
     !isClaudeDrawing(team, text) &&
     !text.trimStart().startsWith('/')
       ? previewPane.value?.gameContext
@@ -5388,12 +5448,13 @@ async function runTask(
     if (isSessionRunningInMain(targetSessionId)) {
       rt.running = true
       if (workflow || options.bot) return
-      enqueueSend(text, options.sourceIndex ?? null, targetSessionId, options.automation, runModel)
+      enqueueSend(text, sourceIndex, targetSessionId, options.automation, runModel, canvasAgent)
       return
     }
     // 环境未就绪时不静默丢弃：把原因作为状态消息告知用户
     if (
       !ready.value &&
+      !canvasAgent &&
       (workflow
         ? workflow.nodes.some((n) => n.agent === 'pi' && n.status !== 'completed')
         : needsPi(team))
@@ -5430,13 +5491,13 @@ async function runTask(
       rt.mode = 'craft'
     }
     rt.rsi = !!executionInput.rsi
-    rt.agents = !!team
+    rt.agents = external
     rt.subagents = []
     rt.swarmRound =
       !workflow &&
       !planning &&
       !!rt.swarm &&
-      !team &&
+      !external &&
       !options.automation &&
       !options.resume &&
       !executionInput.persistentMode &&
@@ -5470,7 +5531,7 @@ async function runTask(
     }
     // The harness takes the original project as identity. Snapshot, preview and
     // prompt paths must use the same checkout that will receive tool writes.
-    if (effectiveWorkspace && !rt.rsi && !isClaudeDrawing(team, text)) {
+    if (effectiveWorkspace && !rt.rsi && !canvasAgent && !isClaudeDrawing(team, text)) {
       const writable = effectiveMode !== 'ask'
       const tree = await trees.request({
         action: writable ? 'prepare' : 'status',
@@ -5492,7 +5553,7 @@ async function runTask(
       !planning &&
       !options.resume &&
       !options.swarmFollowUp &&
-      !team &&
+      !external &&
       !rt.rsi &&
       !options.bot
     )
@@ -5510,7 +5571,7 @@ async function runTask(
     return
   }
   rt.gitRound =
-    !executionWorkspace || isClaudeDrawing(team, text)
+    !executionWorkspace || canvasAgent || isClaudeDrawing(team, text)
       ? undefined
       : {
           workspace: executionWorkspace,
@@ -5522,7 +5583,7 @@ async function runTask(
     : sessionSandboxRestricted(targetSessionId)
   const effectiveSandboxMode = restricted || options.bot ? 'workspace-write' : 'danger-full-access'
   const canvasContext =
-    options.resume || team || rt.rsi || continuing || options.bot
+    options.resume || external || rt.rsi || continuing || options.bot
       ? undefined
       : buildActiveCanvasContext(targetSessionId, executionWorkspace)
   let gameDevelopment: GameBinding | undefined
@@ -5565,6 +5626,7 @@ async function runTask(
     }
     if (
       editorPreferences.chatSuggestionsEnabled.value &&
+      !canvasAgent &&
       !options.automation &&
       !options.bot &&
       !options.resume &&
@@ -5590,7 +5652,8 @@ async function runTask(
       ...(continuation ? { continuation } : {}),
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
-      ...(needsPi(team) ? runModel : {}),
+      ...(!canvasAgent && needsPi(team) ? runModel : {}),
+      ...(canvasAgent ? { canvasAgent: { ...canvasAgent } } : {}),
       ...executionInput,
       ...(rt.swarmRound && !gameDevelopment
         ? {
@@ -5607,7 +5670,7 @@ async function runTask(
       ...(options.bot ? { botScope: options.bot.scope, workspace: options.bot.workspace } : {}),
       // 当前会话的 agent 模式：main 进程按槽位隔离 craft/ask/plan 的权限与 system-prompt
       mode: effectiveMode,
-      sandboxMode: team ? 'workspace-write' : effectiveSandboxMode,
+      sandboxMode: external ? 'workspace-write' : effectiveSandboxMode,
       ...(canvasContext ? { canvasContext } : {})
     })
     if (result.started && gameDevelopment?.feedbackId && isForeground()) {
@@ -5687,6 +5750,31 @@ function setSwarm(enable: boolean): boolean {
   return true
 }
 
+/** Only user sends and explicit resends may delegate. Never infer a recipient from
+ * automated prompts, workflow output, a queued task's later UI state or a bot. */
+async function sendManualTask(text: string, sourceIndex?: number): Promise<void> {
+  const mention = parseCanvasAgentMention(text)
+  let canvasAgent: HarnessRunInput['canvasAgent']
+  if (mention) {
+    if (mode.value !== 'craft') return pushStatus(t('studio.chat.agents.craftOnly'), 'warn')
+    if (!mention.task || parseCanvasAgentMention(mention.task))
+      return pushStatus(agentLabels.value.canvasRequest, 'warn')
+    const canvas = activeAgentCanvas()
+    const root = project.rootPath ?? ''
+    const workspace = getSessionWorkspace(activeId.value)
+    if (
+      !canvas ||
+      (workspace &&
+        root &&
+        fileKey({ path: '', workspace }) !== fileKey({ path: '', workspace: root }))
+    )
+      return pushStatus(agentLabels.value.canvasRequired, 'warn')
+    canvasAgent = { assetId: canvas.assetId, projectRoot: root }
+  }
+  if (sourceIndex === undefined) resetEditor()
+  await runTask(text, { sourceIndex, canvasAgent })
+}
+
 async function onSend(): Promise<void> {
   if (composing.value) return
   if (!draft.value.trim()) syncDraftFromEditor()
@@ -5747,14 +5835,7 @@ async function onSend(): Promise<void> {
     else if (slash === 'skills') await onSkillsCommand()
     return
   }
-  const task = buildTask(raw)
-  resetEditor()
-  // 当前会话正在执行：转入当前会话自己的发送队列；其它会话正在跑时互不影响，直接并行启动
-  if (running.value || preparingTask) {
-    enqueueSend(task)
-    return
-  }
-  await runTask(task)
+  await sendManualTask(buildTask(raw))
 }
 
 function nextActionsForAsset(
@@ -5799,6 +5880,8 @@ async function abortCurrentRun(): Promise<void> {
   const targetSid = activeId.value
   const rt = getSessionRuntime(targetSid)
   finishRun(messages.value, rt.sessionStart, 'stopped')
+  expirePendingApprovals()
+  rt.waitingInput = hasUnansweredPromptOrApproval(messages.value)
   rt.toolPreview = undefined
   rt.liveShells.clear()
   rt.replyChars = 0
@@ -5809,11 +5892,14 @@ async function abortCurrentRun(): Promise<void> {
   const hasOwnRunningMcpCard = messages.value
     .slice(sessionStart)
     .some((m) => m?.kind === 'tool' && m.key.startsWith('mcp:') && m.state === 'start')
-  if (backgroundRunningCount.value === 0) {
-    abortPendingMcpTasks()
-  } else if (targetSid && hasOwnRunningMcpCard) {
-    settleSessionMcpTasks(targetSid, 'GRAPH_CANCELLED')
+  function stopCanvasTasks(): void {
+    if (!rt.canvasAgent && backgroundRunningCount.value === 0) {
+      abortPendingMcpTasks()
+    } else if (targetSid && (rt.canvasAgent || hasOwnRunningMcpCard)) {
+      settleSessionMcpTasks(targetSid, 'GRAPH_CANCELLED')
+    }
   }
+  stopCanvasTasks()
   for (let i = messages.value.length - 1; i >= sessionStart; i--) {
     const m = messages.value[i]
     if (m?.kind === 'tool' && m.state === 'start') {
@@ -5826,11 +5912,7 @@ async function abortCurrentRun(): Promise<void> {
   try {
     await window.studio.abortHarnessTask(targetSid || undefined)
   } finally {
-    if (backgroundRunningCount.value === 0) {
-      abortPendingMcpTasks()
-    } else if (targetSid && hasOwnRunningMcpCard) {
-      settleSessionMcpTasks(targetSid, 'GRAPH_CANCELLED')
-    }
+    stopCanvasTasks()
     rt.preparingTask = false
     rt.running = false
     markSessionStoppedInStatus(targetSid)
@@ -5838,7 +5920,7 @@ async function abortCurrentRun(): Promise<void> {
     if (!targetSid || targetSid === activeId.value) {
       preparingTask = false
       running.value = false
-      if (!rt.rsi) void captureRoundOutputs()
+      if (!rt.rsi && !rt.canvasAgent) void captureRoundOutputs()
     }
     void refreshStatus()
   }
@@ -5872,11 +5954,7 @@ async function onAbort(): Promise<void> {
 async function onResend(index: number): Promise<void> {
   const msg = messages.value[index]
   if (!msg || msg.kind !== 'user' || !msg.text.trim()) return
-  if (running.value || preparingTask) {
-    enqueueSend(msg.text, index)
-    return
-  }
-  await runTask(msg.text, { sourceIndex: index })
+  await sendManualTask(msg.text, index)
 }
 
 /**
@@ -5894,7 +5972,7 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   try {
     await refreshStatus()
     if (rt.running || rt.preparingTask || (fg && preparingTask)) return
-    if (!ready.value) {
+    if (!ready.value && !item.canvasAgent) {
       pushStatus(status.value?.message ?? t('studio.chat.unavailable'), 'error')
       return
     }
@@ -5912,11 +5990,13 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   if (!dequeued) return
   await runTask(dequeued.text, {
     automation: dequeued.automation,
+    canvasAgent: dequeued.canvasAgent,
     runModel: dequeued.runModel,
     ...(dequeued.sourceIndex === null ? {} : { sourceIndex: dequeued.sourceIndex }),
     ...(sid ? { sessionId: sid } : {})
   })
   if (
+    !dequeued.canvasAgent &&
     !rt.running &&
     !rt.preparingTask &&
     !(fg && preparingTask) &&
@@ -5947,11 +6027,13 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
     }
     await runTask(item.text, {
       automation: item.automation,
+      canvasAgent: item.canvasAgent,
       runModel: item.runModel,
       ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
       ...(targetSid ? { sessionId: targetSid } : {})
     })
     if (
+      !item.canvasAgent &&
       !rt.running &&
       !rt.preparingTask &&
       !preparingTask &&
@@ -5984,11 +6066,13 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
   }
   await runTask(item.text, {
     automation: item.automation,
+    canvasAgent: item.canvasAgent,
     runModel: item.runModel,
     ...(item.sourceIndex === null ? {} : { sourceIndex: item.sourceIndex }),
     ...(targetSid ? { sessionId: targetSid } : {})
   })
   if (
+    !item.canvasAgent &&
     !rt.running &&
     !rt.preparingTask &&
     !preparingTask &&
@@ -6029,6 +6113,7 @@ async function onSteerNow(): Promise<void> {
   if (composing.value || !running.value) return
   const raw = draft.value.trim()
   if (!raw) return
+  if (parseCanvasAgentMention(raw)) return onSend()
   closePreviewOverlay()
   const task = buildTask(raw)
   const sessionId = activeId.value
@@ -6054,7 +6139,7 @@ async function onSteerNow(): Promise<void> {
 async function onSteerQueued(id: number): Promise<void> {
   const sessionId = activeId.value
   const item = sendQueue.value.find((q) => q.id === id)
-  if (!item) return
+  if (!item || item.canvasAgent) return
   if (running.value && typeof window.studio?.steerHarnessTurn === 'function') {
     const res = await window.studio
       .steerHarnessTurn({
@@ -7701,25 +7786,35 @@ onBeforeUnmount(() => {
             </div>
             <div v-else-if="msg.kind === 'prompt'" class="msg-prompt">
               <div class="prompt-question" v-chat-img v-html="renderInlineChatRefs(msg.question)" />
-              <pre v-if="isApprovalDiff(msg.hint)" class="prompt-diff" tabindex="0">{{
-                msg.hint
-              }}</pre>
+              <pre
+                v-if="msg.canvasApproval || isApprovalDiff(msg.hint)"
+                class="prompt-diff"
+                :class="{ 'canvas-approval': msg.canvasApproval }"
+                tabindex="0"
+                >{{ msg.hint }}</pre>
               <div
                 v-else-if="msg.hint"
                 class="prompt-hint"
                 v-chat-img
                 v-html="renderInlineChatRefs(msg.hint)"
               />
-              <div class="prompt-options">
+              <div
+                v-if="msg.canvasApproval && !msg.expired && msg.answered == null"
+                class="prompt-hint"
+              >
+                {{ t('studio.chat.canvasApprovalScope') }}
+              </div>
+              <div class="prompt-options" :class="{ 'canvas-options': msg.canvasApproval }">
                 <button
                   v-for="opt in promptOptions(msg)"
                   :key="opt"
                   class="prompt-option"
                   :class="{
                     chosen: msg.answered === opt,
-                    'full-access-opt': opt === t('studio.chat.approvalAllowAlways')
+                    'full-access-opt':
+                      !msg.canvasApproval && opt === t('studio.chat.approvalAllowAlways')
                   }"
-                  :disabled="msg.answered !== null && msg.answered !== undefined"
+                  :disabled="msg.expired || (msg.answered !== null && msg.answered !== undefined)"
                   @click="answerPrompt(msg, opt)"
                 >
                   {{ opt }}
@@ -7732,7 +7827,11 @@ onBeforeUnmount(() => {
               回车与方向键在输入框里不该被它们截走。
             -->
               <div
-                v-if="!isRsiApproval(msg) && (msg.answered === null || msg.answered === undefined)"
+                v-if="
+                  !msg.canvasApproval &&
+                  !isRsiApproval(msg) &&
+                  (msg.answered === null || msg.answered === undefined)
+                "
                 class="prompt-custom"
               >
                 <input
@@ -7758,6 +7857,9 @@ onBeforeUnmount(() => {
                 class="prompt-answered"
               >
                 {{ t('studio.chat.promptAnswered', { answer: msg.answered }) }}
+              </div>
+              <div v-else-if="msg.expired" class="prompt-answered">
+                {{ t('studio.chat.approvalExpired') }}
               </div>
             </div>
             <!-- 审批卡：dsh 请求越过沙箱边界时出现，支持「允许一次 / 总是允许（此工程）/ 拒绝」，选择「总是允许」后同步切换下方模式为完全访问 -->
@@ -7934,7 +8036,7 @@ onBeforeUnmount(() => {
               <span class="send-queue-actions">
                 <!-- Stage 1：盘中实时转向（不中断当前轮次，直接注入） -->
                 <button
-                  v-if="running"
+                  v-if="running && !item.canvasAgent"
                   type="button"
                   class="queue-btn steer"
                   :disabled="item.forcing"
@@ -8365,6 +8467,9 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+        <div v-if="canvasNotice" class="canvas-recipient" role="status" :title="canvasNotice">
+          {{ canvasNotice }}
+        </div>
         <div v-if="referenced.length" class="mention-chips">
           <span v-for="item in referenced" :key="item.path" class="mention-chip" :title="item.path">
             <img v-if="item.thumbUrl" class="chip-thumb" :src="item.thumbUrl" alt="" />
@@ -8436,7 +8541,13 @@ onBeforeUnmount(() => {
             :aria-description="suggestionHint"
             :title="suggestionHint"
             :data-placeholder="
-              composerSuggestion ? undefined : t('studio.chat.composerPlaceholder')
+              composerSuggestion
+                ? undefined
+                : t(
+                    mode === 'craft'
+                      ? 'studio.chat.craftPlaceholder'
+                      : 'studio.chat.composerPlaceholder'
+                  )
             "
             @input="onComposerInput"
             @paste="onComposerPaste"
@@ -8614,7 +8725,7 @@ onBeforeUnmount(() => {
             </svg>
           </button>
           <button
-            v-if="running && draft.trim()"
+            v-if="running && draft.trim() && !canvasRecipient"
             type="button"
             class="btn steer-btn"
             :title="t('studio.chat.steerNowTitle')"
@@ -8707,7 +8818,9 @@ onBeforeUnmount(() => {
 
     <ChatAssetPicker
       :open="mentionOpen"
+      :allow-canvas-agent="mode === 'craft' && !canvasRecipient"
       :excluded-paths="referenced.map((r) => r.path)"
+      @agent="onCanvasAgentMention"
       @confirm="onMentionConfirm"
       @cancel="mentionOpen = false"
     />
@@ -10477,6 +10590,11 @@ onBeforeUnmount(() => {
   -webkit-user-select: text;
 }
 
+.prompt-diff.canvas-approval {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .prompt-options {
   display: flex;
   flex-wrap: wrap;
@@ -10499,6 +10617,13 @@ onBeforeUnmount(() => {
 
 .prompt-option:hover:not(:disabled) {
   border-color: var(--accent, var(--text-muted));
+}
+
+.canvas-options .prompt-option {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .prompt-option:disabled {
@@ -11270,6 +11395,13 @@ onBeforeUnmount(() => {
 }
 
 /* 已引用资产 chips（输入框上方） */
+.canvas-recipient {
+  color: var(--accent-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .mention-chips {
   display: flex;
   flex-wrap: wrap;

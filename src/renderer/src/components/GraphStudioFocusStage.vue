@@ -153,12 +153,6 @@
           </div>
           <div class="hero-floating-badges" @pointerdown.stop>
             <span class="hero-badge primary">{{ activeNode.title }}</span>
-            <span v-if="activeLayerCount > 0" class="hero-badge cyan">
-              🧊 {{ activeLayerCount }} {{ isZh ? '独立图层' : 'Layers' }}
-            </span>
-            <span v-if="activePsdPath" class="hero-badge psd">
-              PSD {{ isZh ? '已就绪' : 'Ready' }}
-            </span>
           </div>
           <button
             type="button"
@@ -194,14 +188,6 @@
             </span>
           </div>
           <div class="hero-dock-actions">
-            <button
-              v-if="activePsdPath"
-              type="button"
-              class="hero-psd-btn"
-              @click="openDeliverablePath(activePsdPath)"
-            >
-              🎨 {{ isZh ? '打开分层 PSD' : 'Open Layered PSD' }}
-            </button>
             <button type="button" class="hero-dive-btn" @click="$emit('dive-node', activeNode.id)">
               🛠️ {{ isZh ? '进入精修工作台' : 'Open Dive Workbench' }}
             </button>
@@ -222,7 +208,6 @@ import {
   filmStoryboardSummary,
   parseFilmCast,
   parseFilmStoryboard,
-  readImageLayerSplitFromNode,
   resolveNodeTextContent,
   topologicalSort,
   type GraphDocument,
@@ -400,8 +385,6 @@ function resolveNodeThumb(node: GraphNode): string {
 }
 
 function resolveNodeSubtitle(node: GraphNode): string {
-  if (node.typeId === 'image.layerSplit')
-    return isZh.value ? 'UI 图层分离 · PSD' : 'UI Layer Split · PSD'
   if (node.typeId === 'image.upscale') return isZh.value ? '超清放大' : 'HD Upscale'
   if (node.typeId === 'image.lighting') return isZh.value ? '3D 重打光' : '3D Relight'
   if (node.typeId === 'image.multiAngle') return isZh.value ? '多机位视角' : 'Multi-Angle'
@@ -457,21 +440,6 @@ const activeIsAudio = computed(
   () => isAudioNode(activeNode.value) || isAudioUrl(activeHeroUrl.value)
 )
 
-const activeLayerCount = computed(() => {
-  const node = activeNode.value
-  if (!node || node.typeId !== 'image.layerSplit') return 0
-  const state = readImageLayerSplitFromNode(node.params)
-  return state.layers.length
-})
-
-const activePsdPath = computed(() => {
-  const node = activeNode.value
-  if (!node) return ''
-  return typeof node.params?.layerSplitPsdRelativePath === 'string'
-    ? node.params.layerSplitPsdRelativePath.trim()
-    : ''
-})
-
 const activePromptSnippet = computed(() => {
   const node = activeNode.value
   if (!node) return ''
@@ -525,11 +493,6 @@ const activeTextPreview = computed(() => {
     ''
   return text
 })
-
-function openDeliverablePath(relativePath: string): void {
-  if (!relativePath) return
-  void window.studio?.openAssetWithDefaultApp?.(relativePath)
-}
 
 const mediaFrameEl = ref<HTMLElement | null>(null)
 const pan = reactive({ x: 0, y: 0 })
@@ -936,12 +899,6 @@ defineExpose({
   color: #e0f2fe;
 }
 
-.hero-badge.psd {
-  background: rgba(30, 58, 138, 0.88);
-  border: 1px solid #60a5fa;
-  color: #dbeafe;
-}
-
 .hero-text-frame,
 .hero-audio-frame,
 .hero-placeholder-frame {
@@ -1068,17 +1025,6 @@ defineExpose({
   border: 1px solid rgba(56, 189, 248, 0.6);
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(245, 158, 11, 0.22));
   color: #f0f9ff;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.hero-psd-btn {
-  padding: 7px 12px;
-  border-radius: 9px;
-  border: 1px solid #3b82f6;
-  background: rgba(37, 99, 235, 0.25);
-  color: #bfdbfe;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;

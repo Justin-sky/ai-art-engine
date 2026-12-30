@@ -1246,7 +1246,7 @@ function line(
 /** 预览图：上半部分为经济图（白底，Machinations 风格），下半部分为预测曲线（P10–P90 带 + P50 线） */
 export function renderMxPreviewRgba(
   doc: MxDocument,
-  fc: MxForecastResult,
+  fc: Pick<MxForecastResult, 'series' | 'steps'>,
   width = 640,
   height = 400
 ): { width: number; height: number; data: Uint8ClampedArray } {

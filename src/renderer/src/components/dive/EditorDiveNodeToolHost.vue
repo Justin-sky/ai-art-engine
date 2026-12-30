@@ -363,31 +363,6 @@
         @export-frames="api.exportStage2dFrames as never"
       />
 
-      <LayerSplitEditorDialog
-        v-else-if="activeViewId === 'node.layerSplit' && api.layerSplit.open"
-        :open="true"
-        :host-id="hostId"
-        :node-id="nodeId"
-        :setup="api.layerSplit.setup"
-        :source-url="api.layerSplit.sourceUrl"
-        :source-loading="api.layerSplit.sourceLoading"
-        :layer-urls="api.layerSplit.layerUrls"
-        :generate-model="api.layerSplit.generateModel"
-        :generate-provider-instance-id="api.layerSplit.generateProviderInstanceId"
-        :repair-model="api.layerSplit.repairModel"
-        :repair-provider-instance-id="api.layerSplit.repairProviderInstanceId"
-        :splitting="api.layerSplit.splitting"
-        :split-error="api.layerSplit.splitError"
-        :repairing="api.layerSplit.repairing"
-        :repair-error="api.layerSplit.repairError"
-        :repair-done-message="api.layerSplit.repairDoneMessage"
-        @close="onClose(api.closeLayerSplit)"
-        @update="api.previewLayerSplit as never"
-        @save="api.saveLayerSplit as never"
-        @split-selected="api.splitSelectedLayerSplit as never"
-        @repair-layer="api.repairSelectedLayerSplit as never"
-      />
-
       <p v-else-if="ready" class="missing">
         {{ t('studio.dive.toolMissing') }}
       </p>
@@ -429,7 +404,6 @@ import CropEditorDialog from '../CropEditorDialog.vue'
 import ImageTransformEditorDialog from '../ImageTransformEditorDialog.vue'
 import GridSplitEditorDialog from '../GridSplitEditorDialog.vue'
 import IconPackEditorDialog from '../IconPackEditorDialog.vue'
-import LayerSplitEditorDialog from '../LayerSplitEditorDialog.vue'
 import CutoutNodeToolDialog from '../CutoutNodeToolDialog.vue'
 import ComposeNodeToolDialog from '../ComposeNodeToolDialog.vue'
 import AlignNodeToolDialog from '../AlignNodeToolDialog.vue'
@@ -543,8 +517,6 @@ const toolOpen = computed(() => {
       return current.gridSplit.open
     case 'node.iconPack':
       return current.iconPack.open
-    case 'node.layerSplit':
-      return current.layerSplit.open
     case 'node.cutout':
       return current.cutout.open
     case 'node.compose':
@@ -564,9 +536,6 @@ function flushCurrent(): void {
   const current = api.value
   if (!current) return
   switch (activeViewId.value) {
-    case 'node.layerSplit':
-      current.flushLayerSplit()
-      break
     case 'node.crop':
       current.flushCrop()
       break
@@ -600,8 +569,6 @@ function flushCurrent(): void {
 }
 
 // 面包屑回退 / 下钻会先触发 flushTop：在宿主帧卸载前把实时预览的编辑提交进撤销栈。
-// 图层拆分靠 previewLayerSplit 实时改写节点，但仅弹窗 onClose 才记录撤销命令，
-// 而嵌入式（dive）下没有关闭按钮，回退时弹窗被直接卸载，命令因此丢失 → 主界面 undo/redo 失效。
 useEditorDiveFrameFlush(
   () => props.frameKey,
   () => {
@@ -763,9 +730,6 @@ function closeCurrent(): void {
       break
     case 'node.iconPack':
       current.closeIconPack()
-      break
-    case 'node.layerSplit':
-      current.closeLayerSplit()
       break
     case 'node.cutout':
       current.closeCutout()

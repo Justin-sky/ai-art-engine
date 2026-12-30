@@ -52,11 +52,7 @@ function normalizeNodeTextValue(raw: string | undefined): string {
 
 /** 拆解 / 提取类工具：执行结果写在 params.text */
 function isTextToolNode(node: GraphNode): boolean {
-  return (
-    node.typeId === 'ui.split' ||
-    node.typeId === 'prompt.optimize' ||
-    node.typeId === 'image.toPrompt'
-  )
+  return node.typeId === 'prompt.optimize' || node.typeId === 'image.toPrompt'
 }
 
 /**
@@ -70,7 +66,6 @@ export function isNodeTextCapable(node: GraphNode): boolean {
   if (node.typeId === 'stage.2d' || node.typeId === 'svg.anim') {
     return false
   }
-  // 游戏生产工坊节点（无缝瓦片与PBR / 游戏音频工坊 / 2D关卡地图生成 / 可玩游戏沙盒）：双击进游戏全屏工作台，勿弹记事本
   if (isGameProductionNode(node)) return false
   // 可玩 HTML：cook 后 params 可能残留整页 HTML，绝不能当记事本/卡片正文预览
   if (node.typeId === 'asset.gamePlay' || node.assetType === 'gamePlay') return false
@@ -83,10 +78,7 @@ export function isNodeTextCapable(node: GraphNode): boolean {
   if (node.category === 'note') return true
   if (node.typeId === 'note.text' || node.typeId === 'text.plain') return true
   if (isTextToolNode(node)) return true
-  if (
-    isProcessingAssetNode(node) &&
-    (node.assetType === 'screenplay' || node.assetType === 'gameSystem')
-  ) {
+  if (isProcessingAssetNode(node) && node.assetType === 'screenplay') {
     return true
   }
   if (isTextOutputNode(node)) return true
@@ -100,10 +92,7 @@ function preferredField(node: GraphNode): GraphNodeTextField | null {
     return 'text'
   }
   if (isTextToolNode(node)) return 'text'
-  if (
-    isProcessingAssetNode(node) &&
-    (node.assetType === 'screenplay' || node.assetType === 'gameSystem')
-  ) {
+  if (isProcessingAssetNode(node) && node.assetType === 'screenplay') {
     return 'text'
   }
   if (isTextOutputNode(node)) return 'resultText'

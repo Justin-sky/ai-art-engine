@@ -1,4 +1,4 @@
-import type { InjectionKey } from 'vue'
+import type { ComponentPublicInstance, InjectionKey } from 'vue'
 import type { WorldElementKind } from '@shared/graph'
 
 /** 与 Dock EditorPanelKind 对齐 */
@@ -10,7 +10,6 @@ export type EditorDiveViewId =
   | 'semantic.timeline' // view-id-keep：**dive 视图 id**，不是节点类型。它是"语义时间线视图"（时间线 + 逐镜提示词面板 + 成片预览），会被工作区布局持久化，与已删除的同名节点类型无关 —— 勿因节点改名而重命名它
   | 'world.editor'
   | 'director.stage'
-  | 'ui.split'
   | 'node.notepad'
   | 'node.textsPreview'
   | 'node.selectImage'
@@ -34,7 +33,6 @@ export type EditorDiveViewId =
   | 'node.transform'
   | 'node.gridSplit'
   | 'node.iconPack'
-  | 'node.layerSplit'
   | 'node.cutout'
   | 'node.compose'
   | 'node.align'
@@ -45,7 +43,6 @@ export type EditorDiveViewId =
   | 'film.workbench'
   | 'novel.workbench'
   | 'screenplay.workbench'
-  | 'gameSystem.workbench'
   | 'game.workbench'
   | 'gamePlay.sandbox'
   | 'media.preview'
@@ -75,7 +72,6 @@ export type EditorDiveNodeToolViewId = Extract<
   | 'node.transform'
   | 'node.gridSplit'
   | 'node.iconPack'
-  | 'node.layerSplit'
   | 'node.cutout'
   | 'node.compose'
   | 'node.align'
@@ -105,13 +101,11 @@ export type EditorDiveViewMeta =
       worldGenNodeId?: string
     }
   | { viewId: 'director.stage'; directorAssetId: string; processingNodeId?: string }
-  | { viewId: 'ui.split'; hostId: string; nodeId: string }
   | { viewId: 'anim.2d'; hostId: string; nodeId: string }
   | { viewId: 'comic.page'; hostId: string; nodeId: string }
   | { viewId: 'film.workbench'; hostId: string; nodeId: string }
   | { viewId: 'novel.workbench'; hostId: string; nodeId: string }
   | { viewId: 'screenplay.workbench'; hostId: string; nodeId: string }
-  | { viewId: 'gameSystem.workbench'; hostId: string; nodeId: string }
   | { viewId: 'game.workbench'; hostId: string; nodeId: string }
   | { viewId: 'gamePlay.sandbox'; hostId?: string; nodeId?: string; gamePlayAssetId?: string }
   | {
@@ -153,6 +147,8 @@ export interface EditorDiveContext {
   rootKey: string
   rootTitle: string
   frames: EditorDiveFrame[]
+  /** 当前工作台可将工具栏挂到本面板的导航行，退出时解除绑定。 */
+  toolbar?: (element: Element | ComponentPublicInstance | null) => void
   diveAsset: (assetId: string) => boolean | Promise<boolean>
   diveView: (meta: EditorDiveViewMeta, title?: string) => boolean | Promise<boolean>
   /** index=-1 回到根；否则 pop 到该帧（含） */
@@ -190,8 +186,6 @@ export function editorDiveViewFrameKey(rootKey: string, meta: EditorDiveViewMeta
       return `${root}/view:${meta.viewId}:${meta.worldAssetId}:${meta.worldGenNodeId ?? '_'}:${meta.tab ?? 'characters'}`
     case 'director.stage':
       return `${root}/view:director.stage:${meta.directorAssetId}:${meta.processingNodeId ?? '_default'}`
-    case 'ui.split':
-      return `${root}/view:ui.split:${meta.hostId}:${meta.nodeId}`
     case 'anim.2d':
       return `${root}/view:anim.2d:${meta.hostId}:${meta.nodeId}`
     case 'comic.page':
@@ -202,8 +196,6 @@ export function editorDiveViewFrameKey(rootKey: string, meta: EditorDiveViewMeta
       return `${root}/view:novel.workbench:${meta.hostId}:${meta.nodeId}`
     case 'screenplay.workbench':
       return `${root}/view:screenplay.workbench:${meta.hostId}:${meta.nodeId}`
-    case 'gameSystem.workbench':
-      return `${root}/view:gameSystem.workbench:${meta.hostId}:${meta.nodeId}`
     case 'game.workbench':
       return `${root}/view:game.workbench:${meta.hostId}:${meta.nodeId}`
     case 'gamePlay.sandbox':

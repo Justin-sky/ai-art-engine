@@ -171,6 +171,8 @@ import { canStartWorkflow, createAgentWorkflow, type WorkflowControl } from '@sh
 import { AsyncSemaphore } from '@shared/asyncSemaphore'
 import { AgentWorkflowRunner } from './agentWorkflowRunner'
 import { drawWithClaude, drawingPreviewRoot } from './claudeDrawing'
+import { runCanvasAgent } from './canvasAgent'
+import { canvasAgentTools, invalidCanvasTurn, resolveCanvasAgentTurn } from './canvasAgentTools'
 import { badTeam, prepareTeam, runTeamTask, type TeamEvent } from './teamTasks'
 import { runRemote } from './teamRemote'
 import { RsiWorkspace } from './rsiWorkspace'
@@ -229,6 +231,7 @@ interface ActiveSubagentRuntime {
 interface SessionRunnerState {
   workflow?: AgentWorkflowRunner
   sessionId: string
+  canvasApprovals: Set<string>
   slotId: string
   running: boolean
   runId: string
@@ -579,6 +582,7 @@ function getOrCreateRunner(sessionId: string): SessionRunnerState {
     const workspace = resolveWorkspace()
     runner = {
       sessionId: key,
+      canvasApprovals: new Set(),
       slotId: `pi-slot-${++slotCounter}`,
       running: false,
       runId: '',
@@ -1879,6 +1883,41 @@ async function executeGameTask(runner: SessionRunnerState, input: HarnessRunInpu
   return text
 }
 
+async function executeCanvasMention(runner: SessionRunnerState, input: HarnessRunInput) {
+  const turn = resolveCanvasAgentTurn(
+    input,
+    projectService.isOpen() ? projectService.getRoot() : ''
+  )
+  if (!turn) throw new Error(formatBi(invalidCanvasTurn))
+  const { sessionId, runId, slotId: workerSlot } = runner
+  const controller = (runner.rsiAbort = new AbortController())
+  const { signal } = controller
+  registerHarnessRunAccess(runId, 'craft')
+  setWorkerSlotActiveHarnessRun(workerSlot, {
+    runId,
+    mode: 'craft',
+    sessionId,
+    workspace: turn.projectRoot
+  })
+  emitHarnessEvent(sessionId, runId, { type: 'tool', name: 'pi-agent', state: 'start' })
+  const text = await runCanvasAgent({
+    id: turn.id,
+    objective: turn.task,
+    signal,
+    event: teamEvents(sessionId, runId),
+    ...canvasAgentTools(
+      turn,
+      { sessionId, runId, workerSlot, signal },
+      askUserBroker,
+      callInProcessMcpTool,
+      runner.canvasApprovals
+    )
+  })
+  signal.throwIfAborted()
+  emitHarnessEvent(sessionId, runId, { type: 'assistant', text })
+  return text
+}
+
 async function executeDelegatedTask(runner: SessionRunnerState, input: HarnessRunInput) {
   const { runId, sessionId } = runner
   const plan = input.agents
@@ -2235,6 +2274,7 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
   if (!input.agents || input.agents.remote || input.rsi) delete runner.lastTeamTurn
   if (
     !input.agents &&
+    !input.canvasAgent &&
     input.botScope === undefined &&
     input.rsi === undefined &&
     (!waiter || typeof input.workspace === 'string')
@@ -2248,13 +2288,16 @@ async function executeRunOnRunner(runner: SessionRunnerState, item: QueuedRunIte
     if (!runner.workflow) {
       const selected = input.workspace?.trim()
       // An explicit project that vanished while queued must never redirect to another chat.
-      const source = selected || (input.agents || input.rsi ? '' : resolveWorkspace())
+      const source = input.canvasAgent
+        ? input.canvasAgent.projectRoot
+        : selected || (input.agents || input.rsi ? '' : resolveWorkspace())
       runner.sourceWorkspace = source
       if (
         publicSessionId &&
         source &&
         source !== defaultChatWorkspace() &&
         (!waiter || selected) &&
+        !input.canvasAgent &&
         !input.rsi &&
         !input.agents?.remote &&
         !isClaudeDrawing(input.agents, input.task)
@@ -2420,14 +2463,15 @@ async function executePreparedTurn(
     rejectStart(formatBi(staleGoal))
     return
   }
-  if (input.rsi !== undefined || input.agents || input.gameDevelopment) {
+  if (input.rsi !== undefined || input.agents || input.gameDevelopment || input.canvasAgent) {
     if (waiter) {
       rejectStart(formatBi(invalidRsi))
       return
     }
     try {
-      const text =
-        input.gameDevelopment && !input.rsi
+      const text = input.canvasAgent
+        ? await executeCanvasMention(runner, input)
+        : input.gameDevelopment && !input.rsi
           ? await executeGameTask(runner, { ...input, workspace })
           : input.agents && (input.agents.remote || !input.rsi)
             ? await executeDelegatedTask(runner, { ...input, workspace })
@@ -3430,6 +3474,19 @@ export async function runHarnessTask(
   if (!task && !input?.persistentResume) return { started: false, message: '任务内容为空' }
 
   const key = input.sessionId?.trim() || '__default__'
+  if (input.canvasAgent !== undefined) {
+    const root = projectService.isOpen() ? projectService.getRoot() : ''
+    if (trigger || !resolveCanvasAgentTurn(input, root))
+      return { started: false, message: formatBi(invalidCanvasTurn) }
+    // This turn has no Pi model, file tools, project worktree or persistent agent permissions.
+    input = {
+      task,
+      sessionId: key,
+      mode: 'craft',
+      sandboxMode: 'workspace-write',
+      canvasAgent: { assetId: input.canvasAgent.assetId, projectRoot: root }
+    }
+  }
   if (input.botScope !== undefined) {
     if (
       typeof input.botScope !== 'string' ||
@@ -3634,6 +3691,7 @@ export async function runHarnessTask(
 }
 
 export async function runHarnessJobWait(input: HarnessJobWaitInput): Promise<HarnessJobWaitResult> {
+  if (input?.canvasAgent !== undefined) return { ok: false, error: formatBi(invalidCanvasTurn) }
   if (input?.agentWorkflow !== undefined || input?.workflowNode !== undefined)
     return { ok: false, error: formatBi(invalidWorkflow) }
   if (input?.swarmFollowUp !== undefined) return { ok: false, error: formatBi(staleSubagent) }
@@ -3889,6 +3947,8 @@ export async function rewindHarnessSession(
   if (target && sessionRunners.get(target)?.rsiAbort) {
     return { ok: false, error: formatBi(staleGoal) }
   }
+  // A canvas-only chat can rewind in the UI without a persisted Pi transcript.
+  if (target) sessionRunners.get(target)?.canvasApprovals.clear()
   const previous = target && loadPiSession(dshHome(), target)?.goal
   const result = rewindPiSession(dshHome(), input)
   if (result.ok && result.sessionId) {

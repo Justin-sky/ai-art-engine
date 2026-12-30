@@ -13,7 +13,6 @@ import { type AssetType } from './domain'
  */
 export const MCP_CREATABLE_ASSET_TYPES: readonly AssetType[] = [
   'screenplay',
-  'gameSystem',
   'world',
   'beat',
   'subgraph',

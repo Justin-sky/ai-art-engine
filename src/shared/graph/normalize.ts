@@ -156,10 +156,14 @@ function sanitizeEdges(nodes: GraphNode[], edges: GraphEdge[], scope: GraphAddSc
     if (!source || !target) continue
     let sourcePort = remapLegacySourcePort(source, edge.sourcePort)
     if (
-      (source.typeId === 'game.economy' || source.typeId === 'game.numerical') &&
-      (target.typeId === 'asset.novel' ||
+      (source.typeId === 'game.economyModel' ||
+        source.typeId === 'game.build' ||
+        source.typeId === 'game.economy' ||
+        source.typeId === 'game.numerical') &&
+      (target.typeId === 'game.economyModel' ||
+        target.typeId === 'game.build' ||
+        target.typeId === 'asset.novel' ||
         target.typeId === 'novel.outline' ||
-        target.typeId === 'asset.gameSystem' ||
         target.typeId === 'game.numerical') &&
       sourcePort === 'out'
     ) {

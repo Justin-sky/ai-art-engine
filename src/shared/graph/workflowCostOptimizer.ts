@@ -125,7 +125,7 @@ function estimateSingleNodeProfile(node: GraphNode): {
   }
 
   // 高清放大 / 图层分离
-  if (tid === 'image.upscale' || tid === 'image.layerSplit') {
+  if (tid === 'image.upscale') {
     return {
       apiCalls: 1,
       credits: Number((1.8 * resMultiplier).toFixed(2)),

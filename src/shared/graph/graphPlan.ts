@@ -100,7 +100,6 @@ export const ALLOWED_PARAM_KEYS = new Set<keyof GraphNodeParams | string>([
   'imageCrop',
   'imageProcessTool',
   'imageGridSplit',
-  'imageLayerSplit',
   /**
    * 参考图参数：生成节点直接从 node.params 读取，但没有任何节点类型在 defaultParams 里声明它们
    * （styleImages / styleImagesUseGlobal → resolveGenerateStyleImages；styleReferenceSubject →
@@ -186,7 +185,6 @@ export function applyDefaultGenerateModels(
       node.typeId === 'novel.outline' ||
       node.typeId === 'asset.novel' ||
       node.typeId === 'asset.screenplay' ||
-      node.typeId === 'asset.gameSystem' ||
       node.typeId === 'prompt.optimize' ||
       node.typeId === 'image.toPrompt'
     ) {

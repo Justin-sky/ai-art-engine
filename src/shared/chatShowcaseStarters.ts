@@ -1,5 +1,4 @@
 import { createNodeFromType } from './graph/create'
-import { autoGroupLayersForGameUi, type ImageLayerSplitState } from './graph/imageLayerSplit'
 import type { GraphDocument } from './graph/types'
 
 export interface ChatShowcaseStarter {
@@ -18,23 +17,6 @@ export interface ChatShowcaseStarter {
 }
 
 export const CHAT_SHOWCASE_STARTERS: readonly ChatShowcaseStarter[] = [
-  {
-    id: 'xianxia-ui-psd',
-    icon: '🎮',
-    badgeZh: '爆款推荐 · 直出 PSD',
-    badgeEn: 'HOT · Layered PSD',
-    titleZh: '仙侠游戏装备 UI + 拆分 PSD',
-    titleEn: 'Xianxia RPG Equipment UI + Layered PSD',
-    descZh: '生成国风暗金仙侠装备界面，并自动剥离控件图层、归类文件夹导出可编辑 .psd',
-    descEn:
-      'Generate an oriental fantasy equipment UI, isolate transparent widgets, and export a grouped .psd',
-    pipelineTag: 'asset.image ➔ image.layerSplit',
-    accent: 'linear-gradient(135deg, #f59e0b 0%, #ef4444 100%)',
-    promptZh:
-      '在当前画布创建一个国风仙侠手游的「法宝装备界面」UI（16:9 横版，包含顶部灵石货币栏、左侧剑仙立绘与六个装备槽位、右侧法宝属性面板与底部的金色“祭炼升阶”主按钮），并连入图层分离节点拆分出分层 PSD 文件',
-    promptEn:
-      'On the active canvas, create a 16:9 Xianxia RPG Equipment UI screen (top currency bar, left character & 6 gear slots, right artifact stats panel, and golden Upgrade button) wired into image.layerSplit to export a layered PSD'
-  },
   {
     id: 'cyber-short-drama',
     icon: '🎬',
@@ -126,14 +108,6 @@ function svgToDataUrl(svg: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg.trim())}`
 }
 
-/**
- * 构建「免 Key 秒开样板间」画布：
- * 预置一套已经跑完拆层、包含 6 张高清矢量透明图层与 3 个自动分组文件夹的「仙侠装备界面 UI + PSD 拆分」画布。
- * 新用户无需配置任何 API Key，点开后即可：
- * 1) 双击 `② UI 图层分离 → PSD` 节点进入工作台，体验「🧊 3D 全息层叠爆炸视图」；
- * 2) 一键导出真实分层 `.psd`、可点击交互 HTML5 游戏原型、Godot `.tscn` 与 Unity 预制体清单；
- * 3) 切换顶部「✨ 焦点模式」或一键导出隐写「📸 配方海报 PNG」。
- */
 export function buildZeroKeyLiveDemoGraph(locale = 'zh-CN'): GraphDocument {
   const isEn = /^en/i.test(locale)
   const W = 1280
@@ -203,16 +177,6 @@ export function buildZeroKeyLiveDemoGraph(locale = 'zh-CN'): GraphDocument {
     </defs>
     <rect x="4" y="4" width="312" height="76" rx="18" fill="url(#btnG)" stroke="#fef08a" stroke-width="2.5"/>
   </svg>`
-  const upgradeBtnBgPressedSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 84" width="320" height="84">
-    <defs>
-      <linearGradient id="btnP" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#78350f"/>
-        <stop offset="35%" stop-color="#b45309"/>
-        <stop offset="100%" stop-color="#d97706"/>
-      </linearGradient>
-    </defs>
-    <rect x="4" y="5" width="312" height="75" rx="18" fill="url(#btnP)" stroke="#f59e0b" stroke-width="2"/>
-  </svg>`
   const upgradeBtnLabelSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 44" width="280" height="44">
     <text x="140" y="31" text-anchor="middle" fill="#0f172a" font-size="24" font-family="sans-serif" font-weight="bold">🔥 祭炼升阶 (突破仙品)</text>
   </svg>`
@@ -238,194 +202,6 @@ export function buildZeroKeyLiveDemoGraph(locale = 'zh-CN'): GraphDocument {
   </svg>`
 
   const compositeUrl = svgToDataUrl(compositeSvg)
-  const nowIso = new Date().toISOString()
-  const layerItems = [
-    {
-      id: 'demo-layer-z0',
-      title: isEn ? 'Base · Obsidian Immortal Hall' : '底图 · 仙府玄晶背板',
-      dataUrl: svgToDataUrl(baseSvg),
-      createdAt: nowIso
-    },
-    {
-      id: 'demo-layer-z1',
-      title: isEn ? 'TopBar · Spirit Stone HUD' : '顶栏 · 灵石修为状态条',
-      dataUrl: svgToDataUrl(topBarSvg),
-      createdAt: nowIso
-    },
-    {
-      id: 'demo-layer-z2',
-      title: isEn ? 'Panel · Sword Immortal Showcase' : '立绘面板 · 剑仙角色展示窗',
-      dataUrl: svgToDataUrl(charCardSvg),
-      createdAt: nowIso
-    },
-    {
-      id: 'demo-layer-z3',
-      title: isEn ? 'Panel · Artifact Stats Container' : '详情面板 · 太虚龙渊剑属性框',
-      dataUrl: svgToDataUrl(statsPanelSvg),
-      createdAt: nowIso
-    },
-    {
-      id: 'demo-layer-z4',
-      title: isEn ? 'Button · Spirit Gem Socket' : '交互按钮 · 剑魂镶嵌',
-      dataUrl: svgToDataUrl(socketBtnSvg),
-      createdAt: nowIso
-    },
-    {
-      id: 'demo-layer-z5-pressed',
-      title: isEn ? 'Ascend Button · Pressed BG' : '祭炼升阶 · 按下效果 (Pressed)',
-      dataUrl: svgToDataUrl(upgradeBtnBgPressedSvg),
-      createdAt: nowIso
-    },
-    {
-      id: 'demo-layer-z5-bg',
-      title: isEn ? 'Ascend Button · Normal BG' : '祭炼升阶 · 按钮背景 (Normal BG)',
-      dataUrl: svgToDataUrl(upgradeBtnBgNormalSvg),
-      createdAt: nowIso
-    },
-    {
-      id: 'demo-layer-z5-label',
-      title: isEn ? 'Ascend Button · Button Label' : '祭炼升阶 · 按钮文字 (Label)',
-      dataUrl: svgToDataUrl(upgradeBtnLabelSvg),
-      createdAt: nowIso
-    }
-  ]
-
-  const rawSplitState: ImageLayerSplitState = {
-    prompt: '',
-    resolution: '2K',
-    splitMode: 'auto',
-    canvasWidth: W,
-    canvasHeight: H,
-    selectedId: 'layer-5-bg',
-    sourceFingerprint: 'demo-xianxia-ui-v1',
-    groups: [],
-    layers: [
-      {
-        id: 'base',
-        name: isEn ? 'Base · Obsidian Immortal Hall' : '底图 · 仙府玄晶背板',
-        description: 'Clean UI background plate',
-        zIndex: 0,
-        left: 0,
-        top: 0,
-        width: W,
-        height: H,
-        role: 'canvas-base',
-        visible: true,
-        imageId: 'demo-layer-z0'
-      },
-      {
-        id: 'layer-1',
-        name: isEn ? 'TopBar · Spirit Stone HUD' : '顶栏 · 灵石修为状态条',
-        description: 'Top navigation and currency status bar',
-        zIndex: 1,
-        left: 60,
-        top: 32,
-        width: 1160,
-        height: 64,
-        visible: true,
-        imageId: 'demo-layer-z1',
-        uiControlType: 'hud-bar',
-        uiPartRole: 'hud-bar-bg'
-      },
-      {
-        id: 'layer-2',
-        name: isEn ? 'Panel · Sword Immortal Showcase' : '立绘面板 · 剑仙角色展示窗',
-        description: 'Left character showcase container panel',
-        zIndex: 2,
-        left: 60,
-        top: 124,
-        width: 560,
-        height: 540,
-        visible: true,
-        imageId: 'demo-layer-z2',
-        uiControlType: 'panel',
-        uiPartRole: 'panel-frame-bg',
-        nineSliceBorders: [24, 24, 24, 24]
-      },
-      {
-        id: 'layer-3',
-        name: isEn ? 'Panel · Artifact Stats Container' : '详情面板 · 太虚龙渊剑属性框',
-        description: 'Right equipment attribute frame panel',
-        zIndex: 3,
-        left: 660,
-        top: 124,
-        width: 540,
-        height: 420,
-        visible: true,
-        imageId: 'demo-layer-z3',
-        uiControlType: 'panel',
-        uiPartRole: 'panel-frame-bg',
-        nineSliceBorders: [24, 24, 24, 24]
-      },
-      {
-        id: 'layer-4',
-        name: isEn ? 'Button · Spirit Gem Socket' : '交互按钮 · 剑魂镶嵌',
-        description: 'Secondary interactive button',
-        zIndex: 4,
-        left: 660,
-        top: 572,
-        width: 196,
-        height: 84,
-        visible: true,
-        imageId: 'demo-layer-z4',
-        uiControlType: 'button',
-        uiPartRole: 'button-bg-normal'
-      },
-      {
-        id: 'layer-5-pressed',
-        name: isEn ? 'Ascend Button · Pressed BG' : '祭炼升阶 · 按下效果 (Pressed)',
-        description: 'Unity UI Toolkit :active / HTML5 button:active pressed background layer',
-        zIndex: 5,
-        left: 880,
-        top: 572,
-        width: 320,
-        height: 84,
-        visible: false,
-        imageId: 'demo-layer-z5-pressed',
-        uiControlId: 'ctrl-upgrade-btn',
-        uiControlName: isEn ? 'Ascend & Upgrade' : '祭炼升阶',
-        uiControlType: 'button',
-        uiPartRole: 'button-bg-pressed',
-        nineSliceBorders: [18, 18, 18, 18]
-      },
-      {
-        id: 'layer-5-bg',
-        name: isEn ? 'Ascend Button · Normal BG' : '祭炼升阶 · 按钮背景 (Normal BG)',
-        description: 'Clean text-free 9-slice button normal background plate',
-        zIndex: 6,
-        left: 880,
-        top: 572,
-        width: 320,
-        height: 84,
-        visible: true,
-        imageId: 'demo-layer-z5-bg',
-        uiControlId: 'ctrl-upgrade-btn',
-        uiControlName: isEn ? 'Ascend & Upgrade' : '祭炼升阶',
-        uiControlType: 'button',
-        uiPartRole: 'button-bg-normal',
-        nineSliceBorders: [18, 18, 18, 18]
-      },
-      {
-        id: 'layer-5-label',
-        name: isEn ? 'Ascend Button · Button Label' : '祭炼升阶 · 按钮文字 (Label)',
-        description: 'Isolated transparent button text label layer',
-        zIndex: 7,
-        left: 900,
-        top: 592,
-        width: 280,
-        height: 44,
-        visible: true,
-        imageId: 'demo-layer-z5-label',
-        uiControlId: 'ctrl-upgrade-btn',
-        uiControlName: isEn ? 'Ascend & Upgrade' : '祭炼升阶',
-        uiControlType: 'button',
-        uiPartRole: 'button-label'
-      }
-    ]
-  }
-
-  const groupedState = autoGroupLayersForGameUi(rawSplitState, locale)
-
   const imgNode = createNodeFromType(
     'asset.image',
     { x: 140, y: 180 },
@@ -451,40 +227,9 @@ export function buildZeroKeyLiveDemoGraph(locale = 'zh-CN'): GraphDocument {
     }
   )
 
-  const splitNode = createNodeFromType(
-    'image.layerSplit',
-    { x: 540, y: 180 },
-    {
-      id: 'demo-ui-layersplit',
-      title: isEn ? '② UI Layer Split → PSD & 3D View' : '② UI 图层分离 → PSD / 3D 爆炸台',
-      params: {
-        imageLayerSplit: groupedState,
-        previewDataUrl: compositeUrl,
-        selectedImageId: 'demo-comp-img',
-        generatedImages: [
-          ...layerItems,
-          {
-            id: 'demo-comp-img',
-            title: 'Composite',
-            dataUrl: compositeUrl,
-            createdAt: new Date().toISOString()
-          }
-        ]
-      }
-    }
-  )
-
   return {
-    nodes: [imgNode, splitNode],
-    edges: [
-      {
-        id: 'demo-edge-1',
-        source: imgNode.id,
-        sourcePort: 'out',
-        target: splitNode.id,
-        targetPort: 'in'
-      }
-    ],
+    nodes: [imgNode],
+    edges: [],
     viewport: { x: 60, y: 40, zoom: 1 }
   }
 }

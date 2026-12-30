@@ -63,15 +63,15 @@
       />
     </section>
 
-    <template v-if="isImage || isScreenplay || isVoice || isVideo || isGameSystem">
+    <template v-if="isImage || isScreenplay || isVoice || isVideo">
       <section class="gen-config">
         <!--
-          系统提示词只给「文本类」节点：图片 / 剧本 / 视频 / 策划案会把它拼进 prompt 或
+          系统提示词只给「文本类」节点：图片 / 剧本 / 视频会把它拼进 prompt 或
           作为 system 角色发给对话模型。声音节点不给 —— TTS 的 input 是「要被朗读的文本」，
           给模型的指令会被一并念出来（详见 generateMedia 声音分支的说明）。
           剧本生成节点的系统提示词与详细精修移入全屏 Dive 工作台，保持右侧 Inspector 简洁。
         -->
-        <label v-if="!isVoice && !isScreenplay && !isGameSystem">
+        <label v-if="!isVoice && !isScreenplay">
           {{ t('graph.inspector.generate.systemPrompt') }}
           <ExpandableTextarea
             :key="`sys-${node.id}`"
@@ -185,7 +185,7 @@
     </section>
 
     <GraphNodeOutputPreview
-      v-if="node && hostId && !isImage && !isScreenplay && !isGameSystem && !isVoice && !isVideo"
+      v-if="node && hostId && !isImage && !isScreenplay && !isVoice && !isVideo"
       :node="node"
       :host-id="hostId"
     />
@@ -254,39 +254,15 @@
       </div>
     </section>
 
-    <!-- 剧本/小说/策划案生成节点（asset.screenplay / asset.novel / asset.gameSystem）轻量化概览：一键进入 Dive 工作台 + 核心指标 + 快捷指令 + 正文预览 -->
-    <section v-if="isScreenplay || isGameSystem" class="screenplay-studio">
+    <section v-if="isScreenplay" class="screenplay-studio">
       <button type="button" class="screenplay-workbench-btn" @click="openScreenplayWorkbench">
-        {{
-          isGameSystem
-            ? gameSystemWorkbenchOpenLabel
-            : isNovel
-              ? novelWorkbenchOpenLabel
-              : t('graph.scriptNode.workbench.openBtn')
-        }}
+        {{ isNovel ? novelWorkbenchOpenLabel : t('graph.scriptNode.workbench.openBtn') }}
       </button>
       <p class="section-hint">
-        {{
-          isGameSystem
-            ? gameSystemWorkbenchHintLabel
-            : isNovel
-              ? novelWorkbenchHintLabel
-              : t('graph.scriptNode.workbench.openHint')
-        }}
+        {{ isNovel ? novelWorkbenchHintLabel : t('graph.scriptNode.workbench.openHint') }}
       </p>
 
-      <div v-if="isGameSystem" class="screenplay-telemetry">
-        <span class="stat-pill stat-accent">
-          {{ gameSystemTelemetrySummary.archetypeBadge }}
-        </span>
-        <span class="stat-pill">
-          {{ gameSystemTelemetrySummary.screensBadge }}
-        </span>
-        <span class="stat-pill">
-          {{ gameSystemTelemetrySummary.qaBadge }}
-        </span>
-      </div>
-      <div v-else class="screenplay-telemetry">
+      <div class="screenplay-telemetry">
         <span v-if="isNovel" class="stat-pill stat-accent">
           {{
             node?.typeId === 'novel.outline'
@@ -328,21 +304,14 @@
 
       <div
         class="inspector-draft-card"
-        :title="
-          isGameSystem ? gameSystemWorkbenchOpenLabel : t('graph.scriptNode.workbench.openBtn')
-        "
+        :title="t('graph.scriptNode.workbench.openBtn')"
         @click="openScreenplayWorkbench"
       >
         <div class="draft-card-head">
           <span class="draft-card-title">{{
             t('graph.scriptNode.workbench.inspectorDraftPreview')
           }}</span>
-          <span class="draft-card-action"
-            >{{
-              isGameSystem ? gameSystemWorkbenchOpenLabel : t('graph.scriptNode.workbench.openBtn')
-            }}
-            →</span
-          >
+          <span class="draft-card-action">{{ t('graph.scriptNode.workbench.openBtn') }} →</span>
         </div>
         <pre class="draft-card-snippet">{{
           localText.trim() || t('graph.scriptNode.workbench.inspectorEmptyDraft')
@@ -351,7 +320,7 @@
     </section>
 
     <section
-      v-if="isScreenplay || isGameSystem"
+      v-if="isScreenplay"
       class="generated-texts"
       :aria-label="t('graph.inspector.generate.generatedTexts')"
     >
@@ -668,7 +637,7 @@
       :open="textNotepadOpen"
       :title="textNotepadTitle"
       :text="textNotepadBody"
-      :editable="isScreenplay || isGameSystem"
+      :editable="isScreenplay"
       @save="onSaveNotepadText"
       @close="textNotepadOpen = false"
     />
@@ -768,18 +737,12 @@ import {
 } from '@shared/voiceProfiles'
 import {
   analyzeScreenplay,
-  DEFAULT_GAME_SYSTEM_SYSTEM_PROMPT_EN,
-  DEFAULT_GAME_SYSTEM_SYSTEM_PROMPT_ZH,
-  DEFAULT_GAME_SYSTEM_USER_PROMPT_EN,
-  DEFAULT_GAME_SYSTEM_USER_PROMPT_ZH,
   DEFAULT_IMAGE_SYSTEM_PROMPT_EN,
   DEFAULT_IMAGE_SYSTEM_PROMPT_ZH,
   DEFAULT_SCREENPLAY_SYSTEM_PROMPT_EN,
   DEFAULT_SCREENPLAY_SYSTEM_PROMPT_ZH,
   DEFAULT_VIDEO_SYSTEM_PROMPT_EN,
   DEFAULT_VIDEO_SYSTEM_PROMPT_ZH,
-  defaultGameSystemSystemPrompt,
-  defaultGameSystemUserPrompt,
   defaultImageSystemPrompt,
   defaultScreenplaySystemPrompt,
   defaultVideoSystemPrompt,
@@ -787,7 +750,6 @@ import {
   isProcessingAssetNode,
   readImageGenerateParamsFromNode,
   readVideoGenerateParamsFromNode,
-  resolveGameSystemSystemPrompt,
   resolveImageSystemPrompt,
   resolveNodeType,
   resolveScreenplaySystemPrompt,
@@ -835,7 +797,6 @@ import {
   normalizeProjectStyleImages,
   type ProjectStyleImage
 } from '@shared/domain'
-import { auditGameSystemDocument, resolveGameSystemArchetype } from '@shared/gameAssets'
 import StyleImagePicker from './StyleImagePicker.vue'
 
 type StoredGeneratedImage = {
@@ -1078,29 +1039,6 @@ const novelWorkbenchHintLabel = computed(
       ? 'Manage 3-way Markov inputs (Prev Chap + Outline + Economy), canvas chapter chain, and 4-tier memory.'
       : '管理三路条件输入（上一章 + 小说大纲 + 经济系统）、画布马尔可夫章节链拓扑、单章精修与四层记忆账本。' // cjk-ok
 )
-const isGameSystem = computed(() => assetType.value === 'gameSystem')
-const gameSystemWorkbenchOpenLabel = computed(
-  () =>
-    String(locale.value).toLowerCase().startsWith('en') ? 'Open design document' : '打开策划案' // cjk-ok
-)
-const gameSystemWorkbenchHintLabel = computed(
-  () =>
-    String(locale.value).toLowerCase().startsWith('en')
-      ? 'Use document tools to browse chapters, review screens and run checks.'
-      : '在文档工具中浏览章节、查看界面清单和检查结果。' // cjk-ok
-)
-const gameSystemTelemetrySummary = computed(() => {
-  const en = String(locale.value).toLowerCase().startsWith('en')
-  const arch = resolveGameSystemArchetype(node.value?.params?.gameSystemArchetype)
-  const audit = auditGameSystemDocument(localText.value || '')
-  return {
-    archetypeBadge: `${arch.icon} ${en ? arch.labelEn : arch.labelZh}`,
-    screensBadge: en
-      ? `UI Screens: ${audit.uiScreens.length}`
-      : `UI 界面: ${audit.uiScreens.length} 张`, // cjk-ok
-    qaBadge: `QA ${audit.overallScore}/100`
-  }
-})
 // 3D 生成节点类型为 model3d（GraphValue 里产物资产类型是 model，两者不同）
 const isModel3d = computed(() => assetType.value === 'model3d')
 // 空间世界生成节点同理：节点 assetType 是 spatialWorld，产物资产类型同样是 model
@@ -1144,7 +1082,6 @@ const supportsModelPicker = computed(
   () =>
     isImage.value ||
     isScreenplay.value || //
-    isGameSystem.value ||
     isVideo.value ||
     (isVoice.value && !isSoundEffect.value)
 )
@@ -1155,7 +1092,7 @@ const generateModelTitle = computed(() => {
   return t('graph.inspector.generate.model')
 })
 const hasGenerateConfig = computed(
-  () => isImage.value || isScreenplay.value || isVoice.value || isVideo.value || isGameSystem.value
+  () => isImage.value || isScreenplay.value || isVoice.value || isVideo.value
 )
 const locked = computed(() => node.value?.params.locked === true)
 
@@ -1345,7 +1282,7 @@ async function openGeneratedPreview(key: string): Promise<void> {
 const generatedTexts = computed((): StoredGeneratedText[] => {
   void graphEditorHosts.revision.value
   const current = node.value
-  if (!current || (!isScreenplay.value && !isGameSystem.value)) return []
+  if (!current || !isScreenplay.value) return []
   return (current.params.generatedTexts ?? []).filter(
     (item) => item.id && (item.text?.trim() || item.relativePath?.trim())
   )
@@ -1420,18 +1357,6 @@ function openScreenplayWorkbench(): void {
     )
     return
   }
-  if (current.typeId === 'asset.gameSystem') {
-    workspace.diveIntoView(
-      rootKey,
-      {
-        viewId: 'gameSystem.workbench',
-        hostId: hostId.value,
-        nodeId: current.id
-      },
-      displayTitle.value
-    )
-    return
-  }
   workspace.diveIntoView(
     rootKey,
     {
@@ -1446,7 +1371,7 @@ function openScreenplayWorkbench(): void {
 function persistScreenplayBody(): void {
   const current = node.value
   const hid = hostId.value
-  if (!current || !hid || (!isScreenplay.value && !isGameSystem.value)) return
+  if (!current || !hid || !isScreenplay.value) return
   const nextText = localText.value
   const list = [...(current.params.generatedTexts ?? [])]
   const selectedId = current.params.selectedTextId?.trim() || list[list.length - 1]?.id || ''
@@ -1581,7 +1506,7 @@ function onSaveNotepadText(nextText: string): void {
   localText.value = nextText
   const current = node.value
   const hid = hostId.value
-  if (!current || !hid || (!isScreenplay.value && !isGameSystem.value)) return
+  if (!current || !hid || !isScreenplay.value) return
   const targetId = editingTextId.value || current.params.selectedTextId?.trim() || ''
   const list = [...(current.params.generatedTexts ?? [])]
   if (list.length > 0 && targetId) {
@@ -1934,9 +1859,7 @@ async function loadModels(modality: GenerateModelModality, preferredKey?: string
 function loadGenerateConfig(current: NonNullable<typeof node.value>): void {
   loadedNodeId.value = current.id
   loadedHostId.value = hostId.value
-  instruction.value =
-    current.params.generateInstruction ??
-    (current.assetType === 'gameSystem' ? defaultGameSystemUserPrompt(String(locale.value)) : '')
+  instruction.value = current.params.generateInstruction ?? ''
   if (current.assetType === 'image' || current.assetType === 'video') {
     localStyleImages.value = normalizeProjectStyleImages(current.params.styleImages)
     useGlobalStyle.value = current.params.styleImagesUseGlobal !== false
@@ -1961,15 +1884,6 @@ function loadGenerateConfig(current: NonNullable<typeof node.value>): void {
 
   if (current.assetType === 'screenplay') {
     systemPrompt.value = resolveScreenplaySystemPrompt(
-      current.params.generateSystemPrompt,
-      String(locale.value)
-    )
-    void loadModels('text', preferred)
-    return
-  }
-
-  if (current.assetType === 'gameSystem') {
-    systemPrompt.value = resolveGameSystemSystemPrompt(
       current.params.generateSystemPrompt,
       String(locale.value)
     )
@@ -2006,11 +1920,7 @@ watch(
     localWeight.value = current.params.weight ?? 0.85
     localNotes.value = current.params.notes ?? ''
     const rawText = current.params.text ?? ''
-    localText.value =
-      (current.assetType === 'screenplay' || current.assetType === 'gameSystem') &&
-      rawText.trim() === '…'
-        ? ''
-        : rawText
+    localText.value = current.assetType === 'screenplay' && rawText.trim() === '…' ? '' : rawText
     volume.value = current.params.volume ?? 1
     muted.value = current.params.muted === true
     loop.value = current.params.loop === true
@@ -2021,7 +1931,6 @@ watch(
     const hasGen =
       current.assetType === 'image' ||
       current.assetType === 'screenplay' ||
-      current.assetType === 'gameSystem' ||
       current.assetType === 'voice' ||
       current.assetType === 'video'
     if (hasGen && !sameNode) {
@@ -2050,7 +1959,7 @@ watch(
   () => node.value?.params.text,
   (text) => {
     if (text === undefined) return
-    const next = (isScreenplay.value || isGameSystem.value) && text.trim() === '…' ? '' : text
+    const next = isScreenplay.value && text.trim() === '…' ? '' : text
     if (next !== localText.value) {
       localText.value = next
     }
@@ -2110,10 +2019,6 @@ watch(isScreenplay, (yes) => {
   if (yes) void loadModels('text', selectedModelKey.value)
 })
 
-watch(isGameSystem, (yes) => {
-  if (yes) void loadModels('text', selectedModelKey.value)
-})
-
 watch(isVoice, (yes) => {
   // 同 loadGenerateConfig：音乐节点要读 music 模态，不能一律 audio
   const current = node.value
@@ -2139,24 +2044,6 @@ watch(locale, (next) => {
       cur === DEFAULT_SCREENPLAY_SYSTEM_PROMPT_ZH
     ) {
       systemPrompt.value = defaultScreenplaySystemPrompt(String(next))
-    }
-    return
-  }
-  if (isGameSystem.value) {
-    const currentInstruction = instruction.value.trim()
-    if (
-      !currentInstruction ||
-      currentInstruction === DEFAULT_GAME_SYSTEM_USER_PROMPT_EN ||
-      currentInstruction === DEFAULT_GAME_SYSTEM_USER_PROMPT_ZH
-    ) {
-      instruction.value = defaultGameSystemUserPrompt(String(next))
-    }
-    if (
-      !cur ||
-      cur === DEFAULT_GAME_SYSTEM_SYSTEM_PROMPT_EN ||
-      cur === DEFAULT_GAME_SYSTEM_SYSTEM_PROMPT_ZH
-    ) {
-      systemPrompt.value = defaultGameSystemSystemPrompt(String(next))
     }
     return
   }

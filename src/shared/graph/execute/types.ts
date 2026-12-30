@@ -110,14 +110,6 @@ export interface GraphTextItem {
   createdAt?: string
   /** 物化后的工程相对路径（对齐图片 dataUrl→relativePath） */
   relativePath?: string
-  /** UI 界面拆分：空字底图轨提示词（双轨出图用，随 texts 载荷透传） */
-  cleanPrompt?: string
-  /** UI 界面拆分：界面形态分类 */
-  screenKind?: 'fullscreen' | 'hud' | 'popup' | 'panel' | 'component'
-  /** UI 界面拆分：界面画幅比例 */
-  aspectRatio?: '9:16' | '16:9' | '1:1' | '4:3' | '3:4'
-  /** UI 界面拆分：供下游 UI 图层分离（image.layerSplit）使用的拆层提示词 */
-  layerPrompt?: string
 }
 
 /** 剧本生成 → 剧本输出等文本数组 */
@@ -183,8 +175,6 @@ export interface GraphImageItem {
   createdAt?: string
   /** 物化后的工程相对路径；有值时可清空 dataUrl 以减小落盘体积 */
   relativePath?: string
-  /** UI 生成节点：该界面对应的图层分离拆层指令（供下游 image.layerSplit 自动继承） */
-  layerPrompt?: string
 }
 
 /** 站位截图等图片数组 */
@@ -273,13 +263,12 @@ export interface GraphSemanticTimelineValue {
 
 /** 单张图片（选取图片节点输出等） */
 export interface GraphImageValue {
+  relativePath?: string
   kind: 'image'
   id?: string
   title?: string
   dataUrl: string
   createdAt?: string
-  relativePath?: string
-  layerPrompt?: string
 }
 
 export interface GraphOutputValue {
@@ -1108,70 +1097,16 @@ export interface NodeExecuteContext {
     /** 实际键控背景色（keyColor='none' 时为 null） */
     background: { r: number; g: number; b: number } | null
   }>
-  /** 图层分离：按 z_index 与 bounding box 把底图+透明层合成一张 PNG（并可选一并生成分层 PSD）。 */
-  composeImageLayerStack?: (input: {
-    state: import('../imageLayerSplit').ImageLayerSplitState
-    layerUrls: Record<string, string>
-  }) => Promise<{ dataUrl: string; width: number; height: number; psdDataUrl?: string }>
-  /**
-   * UI 图层分离（通用图片模型回抹差分拆层 / 本地连通域拆层）：
-   * 从 UI 源图与可选干净底图中提取去字去控件底图 + 独立透明 UI 控件切片。
-   */
-  decomposeImageUiLayers?: (input: {
-    sourceDataUrl: string
-    cleanBaseDataUrl?: string
-    maxLayers?: number
-    diffThreshold?: number
-    apiLayerHints?: Array<{
-      name?: string
-      description?: string
-      left: number
-      top: number
-      width: number
-      height: number
-      controlType?: import('../uiControlSpec').UiControlType
-      ocrText?: string
-    }>
-  }) => Promise<{
-    width: number
-    height: number
-    baseDataUrl: string
-    widgets: Array<{
-      name: string
-      description?: string
-      left: number
-      top: number
-      width: number
-      height: number
-      dataUrl: string
-      visible?: boolean
-      uiControlId?: string
-      uiControlName?: string
-      uiControlType?: import('../uiControlSpec').UiControlType
-      uiPartRole?: import('../uiControlSpec').UiControlPartRole
-      nineSliceBorders?: [number, number, number, number]
-      editableText?: import('../uiControlSpec').UiEditableTextMeta
-    }>
-  }>
-  /**
-   * 精准 UI 拆层（OCR + 多模态 + 逐级剥层）的像素编解码与本地 OCR：
-   * 流水线本身在 shared 里只操作 RGBA 缓冲区，解码/编码依赖渲染层 canvas。
-   */
   uiRgbaCodec?: {
     /** 解码为 RGBA（仅接受 canvas 安全地址：data: / blob: / studio-media: / file:） */
-    decodeImageRgba: (url: string) => Promise<import('../uiPreciseSplit/types').RgbaImage>
-    encodeRgbaPng: (img: import('../uiPreciseSplit/types').RgbaImage) => Promise<string>
-    /** 本地离线 OCR（Windows.Media.Ocr / Vision / tesseract）；未注入时只靠 VLM 读字 */
-    recognizeImageText?: (dataUrl: string) => Promise<import('../uiControlSpec').LocalOcrTextBox[]>
-    /**
-     * 本地 SAM 2.1 点 / 框提示实例分割（像素级遮罩）；未安装 SAM 2.1 时返回 null，
-     * 流水线自动回退到本地多候选分割。
-     */
-    segmentSam2?: (
-      req: import('../uiPreciseSplit/types').PreciseSplitSam2Request
-    ) => Promise<import('../uiPreciseSplit/types').PreciseSplitSam2Candidate[] | null>
-    /** SAM 2.1 是否已安装且推理进程就绪 */
-    hasSam2?: () => Promise<boolean>
+    decodeImageRgba: (
+      url: string
+    ) => Promise<{ width: number; height: number; data: Uint8ClampedArray }>
+    encodeRgbaPng: (img: {
+      width: number
+      height: number
+      data: Uint8ClampedArray
+    }) => Promise<string>
   }
   /** 漫画页：分镜格 + 气泡合成一张 PNG（浏览器 canvas）。 */
   composeComicPageImage?: (input: {
@@ -1643,8 +1578,6 @@ export interface GraphRunOptions {
   unpackGifFrames?: NodeExecuteContext['unpackGifFrames']
   renderSvgFrames?: NodeExecuteContext['renderSvgFrames']
   composeImageIconPackSheet?: NodeExecuteContext['composeImageIconPackSheet']
-  composeImageLayerStack?: NodeExecuteContext['composeImageLayerStack']
-  decomposeImageUiLayers?: NodeExecuteContext['decomposeImageUiLayers']
   uiRgbaCodec?: NodeExecuteContext['uiRgbaCodec']
   composeComicPageImage?: NodeExecuteContext['composeComicPageImage']
   composePortraitIdPhoto?: NodeExecuteContext['composePortraitIdPhoto']

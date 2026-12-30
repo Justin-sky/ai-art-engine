@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   MX_TEMPLATES,
@@ -19,6 +19,14 @@ import {
   provideMxStudioStore,
   type MxDrawer as MxDrawerKind
 } from '@renderer/components/dive/machinations/mxStudioStore'
+import {
+  createModelStore,
+  provideModelStore
+} from '@renderer/components/dive/machinations/economy/modelStore'
+import NumericalEditor from '@renderer/components/dive/machinations/simulation/NumericalEditor.vue'
+import { parseNumerical } from '@shared/gameAssets/simulation/numeric'
+import type { NumericalDocument } from '@shared/gameAssets/simulation/types'
+import MxEconomyStudio from '@renderer/components/dive/machinations/economy/MxEconomyStudio.vue'
 import MxCanvas from '@renderer/components/dive/machinations/MxCanvas.vue'
 import MxDrawer from '@renderer/components/dive/machinations/MxDrawer.vue'
 import MxInspector from '@renderer/components/dive/machinations/MxInspector.vue'
@@ -94,7 +102,66 @@ if (store.complexityMode.value === 'simple') {
   store.switchComplexityMode('simple', true)
 }
 provideMxStudioStore(store)
-
+const modelKey = DOC_STORAGE_KEY + '.model'
+const viewKey = DOC_STORAGE_KEY + '.view'
+const economyOpen = ref(false)
+const numericalOpen = ref(false)
+const mechanicsOpen = computed(() => !economyOpen.value && !numericalOpen.value)
+const numericalKey = DOC_STORAGE_KEY + '.numerical@1'
+const numberSource = ref('')
+const numerical = computed(() => {
+  try {
+    return { doc: numberSource.value ? parseNumerical(numberSource.value) : undefined, error: '' }
+  } catch (err) {
+    return { doc: undefined, error: String(err) }
+  }
+})
+function saveNumerical(d: NumericalDocument) {
+  numberSource.value = JSON.stringify(d)
+  try {
+    localStorage.setItem(numericalKey, numberSource.value)
+  } catch {
+    showToast({ title: t('mx.eco.persistFailed') })
+  }
+}
+let initialModel = ''
+try {
+  initialModel = localStorage.getItem(modelKey) ?? ''
+  numberSource.value = localStorage.getItem(numericalKey) ?? ''
+  numericalOpen.value = !initialState.fromUrl && localStorage.getItem(viewKey) === 'numerical'
+  economyOpen.value = !initialState.fromUrl && localStorage.getItem(viewKey) === 'model'
+} catch {
+  // Storage may be disabled by the browser.
+}
+const modelStore = createModelStore(
+  initialModel,
+  computed(() => store.doc.value),
+  (p) => {
+    try {
+      localStorage.setItem(modelKey, p ? JSON.stringify(p) : '')
+    } catch {
+      showToast({ title: t('mx.eco.persistFailed') })
+    }
+  },
+  computed(() => numerical.value.doc),
+  computed(() => numerical.value.error)
+)
+provideModelStore(modelStore)
+function setEconomyOpen(open: boolean, numeric = false) {
+  if (open || numeric) {
+    store.stopTimer()
+    store.drawer.value = ''
+    store.closeFormulaModal()
+  }
+  economyOpen.value = open
+  numericalOpen.value = numeric
+  try {
+    localStorage.setItem(viewKey, open ? 'model' : numeric ? 'numerical' : 'mechanics')
+  } catch {
+    // Keep the current selection in memory.
+  }
+  if (!open) void nextTick(() => canvasRef.value?.fitToScreen())
+}
 const canvasRef = ref<InstanceType<typeof MxCanvas> | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const exportOpen = ref(false)
@@ -168,6 +235,7 @@ function toggleSiteTheme(): void {
 function selectQuickPreset(tplId: MxTemplateId): void {
   activePresetId.value = tplId
   const nextDoc = createMxFromTemplate(tplId)
+  setEconomyOpen(false)
   store.replaceDoc(nextDoc)
   store.playAgain()
   try {
@@ -424,7 +492,11 @@ function onImportFile(e: Event): void {
   const reader = new FileReader()
   reader.onload = () => {
     try {
-      const parsed = normalizeMxDocument(JSON.parse(String(reader.result ?? '')))
+      const json = JSON.parse(String(reader.result ?? ''))
+      if (!Array.isArray(json?.nodes) || !Array.isArray(json?.edges)) {
+        throw new Error('Expected a mechanics diagram')
+      }
+      const parsed = normalizeMxDocument(json)
       store.replaceDoc(parsed)
       store.playAgain()
       setTimeout(() => canvasRef.value?.fitToScreen(), 30)
@@ -443,9 +515,6 @@ function onImportFile(e: Event): void {
 }
 
 const downstreamItems = computed(() => [
-  { key: 'dsNumerical', reason: 'downstream' as const },
-  { key: 'dsGdd', reason: 'downstream' as const },
-  { key: 'dsUiPsd', reason: 'downstream' as const },
   { key: 'dsPlayableHtml', reason: 'downstream' as const },
   { key: 'dsSpine', reason: 'downstream' as const },
   { key: 'dsNovel', reason: 'downstream' as const }
@@ -479,7 +548,14 @@ const downstreamItems = computed(() => [
         <input
           type="text"
           class="mx-title-input"
-          :value="store.doc.value.title"
+          :value="
+            economyOpen
+              ? (modelStore.model.value?.title ?? t('mx.eco.title'))
+              : numericalOpen
+                ? (numerical.doc?.title ?? t('mx.sim.model'))
+                : store.doc.value.title
+          "
+          :readonly="!mechanicsOpen"
           @input="
             store.mutate((d) => {
               d.title = ($event.target as HTMLInputElement).value
@@ -489,12 +565,17 @@ const downstreamItems = computed(() => [
       </div>
 
       <div class="mx-topbar-center">
-        <div class="mx-mode-pill mx-complexity-pill">
+        <div v-if="mechanicsOpen" class="mx-mode-pill mx-complexity-pill">
           <button
             type="button"
             class="mx-mode-btn"
             :class="{ 'is-active': store.complexityMode.value === 'simple' }"
-            @click="store.switchComplexityMode('simple', true)"
+            @click="
+              () => {
+                setEconomyOpen(false)
+                store.switchComplexityMode('simple', true)
+              }
+            "
           >
             {{ t('playground.modes.simple') }}
           </button>
@@ -502,7 +583,12 @@ const downstreamItems = computed(() => [
             type="button"
             class="mx-mode-btn"
             :class="{ 'is-active': store.complexityMode.value === 'pro' }"
-            @click="store.switchComplexityMode('pro', true)"
+            @click="
+              () => {
+                setEconomyOpen(false)
+                store.switchComplexityMode('pro', true)
+              }
+            "
           >
             {{ t('playground.modes.pro') }}
           </button>
@@ -510,27 +596,75 @@ const downstreamItems = computed(() => [
 
         <button
           type="button"
+          v-if="mechanicsOpen"
           class="mx-top-btn"
           :class="{ 'is-active': store.resultsOpen.value && store.resultsTab.value === 'playable' }"
-          @click="openPlayableHudTab"
+          @click="
+            () => {
+              setEconomyOpen(false)
+              openPlayableHudTab()
+            }
+          "
         >
           {{ t('playground.modes.playableBtn') }}
         </button>
 
-        <div class="mx-mode-pill pg-hide-narrow">
+        <div class="mx-mode-pill">
           <button
             type="button"
             class="mx-mode-btn"
-            :class="{ 'is-active': store.mode.value === 'build' }"
-            @click="store.enterBuildMode()"
+            data-open-mechanics
+            :class="{ 'is-active': mechanicsOpen }"
+            :aria-pressed="mechanicsOpen"
+            @click="setEconomyOpen(false)"
+          >
+            {{ t('mx.eco.mechanics') }}
+          </button>
+          <button
+            type="button"
+            class="mx-mode-btn"
+            data-open-numerical
+            :class="{ 'is-active': numericalOpen }"
+            :aria-pressed="numericalOpen"
+            @click="setEconomyOpen(false, true)"
+          >
+            {{ t('mx.sim.model') }}
+          </button>
+          <button
+            type="button"
+            class="mx-mode-btn"
+            data-open-economy
+            :class="{ 'is-active': economyOpen }"
+            :aria-pressed="economyOpen"
+            @click="setEconomyOpen(true)"
+          >
+            {{ t('mx.eco.title') }}
+          </button>
+        </div>
+        <div v-if="mechanicsOpen" class="mx-mode-pill pg-hide-narrow">
+          <button
+            type="button"
+            class="mx-mode-btn"
+            :class="{ 'is-active': mechanicsOpen && store.mode.value === 'build' }"
+            @click="
+              () => {
+                setEconomyOpen(false)
+                store.enterBuildMode()
+              }
+            "
           >
             {{ t('mx.top.build') }}
           </button>
           <button
             type="button"
             class="mx-mode-btn"
-            :class="{ 'is-active': store.mode.value === 'scenarios' }"
-            @click="store.enterScenariosMode()"
+            :class="{ 'is-active': mechanicsOpen && store.mode.value === 'scenarios' }"
+            @click="
+              () => {
+                setEconomyOpen(false)
+                store.enterScenariosMode()
+              }
+            "
           >
             {{ t('mx.top.scenarios') }}
           </button>
@@ -541,6 +675,7 @@ const downstreamItems = computed(() => [
         <!-- AI 一句话建图（桌面全量版能力触点） -->
         <button
           type="button"
+          v-if="mechanicsOpen"
           class="mx-top-btn pg-ai-wish-btn"
           @click="openFullAppPrompt('ai_agent', t('playground.proTriggers.aiWishBtn'))"
         >
@@ -548,7 +683,7 @@ const downstreamItems = computed(() => [
         </button>
 
         <!-- 下游多工作台与 MCP 全链路联动（桌面全量版能力触点） -->
-        <div class="mx-export-wrap pg-hide-narrow" @click.stop>
+        <div v-if="mechanicsOpen" class="mx-export-wrap pg-hide-narrow" @click.stop>
           <button
             type="button"
             class="mx-top-btn"
@@ -576,7 +711,7 @@ const downstreamItems = computed(() => [
               type="button"
               @click="openFullAppPrompt('mcp', t('playground.proTriggers.mcpBtn'))"
             >
-              <span>{{ t('playground.proTriggers.mcpBtn') }} (102 Tools)</span>
+              <span>{{ t('playground.proTriggers.mcpBtn') }}</span>
               <span class="pg-pro-chip">npx</span>
             </button>
             <button
@@ -590,7 +725,7 @@ const downstreamItems = computed(() => [
         </div>
 
         <!-- 导出与分享菜单（网页端全开放导出 + 链接分享） -->
-        <div class="mx-export-wrap" @click.stop>
+        <div v-if="mechanicsOpen" class="mx-export-wrap" @click.stop>
           <button
             type="button"
             class="mx-top-btn"
@@ -657,7 +792,7 @@ const downstreamItems = computed(() => [
     </header>
 
     <!-- ═════════════ ①.5 经典玩法一键试玩速切栏 + 120fps 反推快捷入口 ═════════════ -->
-    <div class="pg-preset-bar">
+    <div v-if="mechanicsOpen" class="pg-preset-bar">
       <div class="pg-preset-scroll">
         <span class="pg-preset-label">{{ t('playground.presets.label') }}</span>
         <button
@@ -682,7 +817,7 @@ const downstreamItems = computed(() => [
     </div>
 
     <!-- 首次访问试玩引导条（可一键收起，内含 AI 建图桌面版引导） -->
-    <div v-if="showTipBanner" class="pg-tip-banner">
+    <div v-if="showTipBanner && mechanicsOpen" class="pg-tip-banner">
       <span class="pg-tip-text">{{ t('playground.banner.tip') }}</span>
       <div class="pg-tip-actions">
         <button
@@ -704,8 +839,12 @@ const downstreamItems = computed(() => [
     </div>
 
     <!-- ═════════════ 主工作区（左栏 + 抽屉 + 画布/结果 + 右侧检查器） ═════════════ -->
-    <div class="mx-main">
-      <nav v-show="store.mode.value !== 'workbench'" class="mx-left-rail">
+    <KeepAlive
+      ><NumericalEditor v-if="numericalOpen" :source="numberSource" @change="saveNumerical"
+    /></KeepAlive>
+    <KeepAlive><MxEconomyStudio v-if="economyOpen" /></KeepAlive>
+    <div v-show="mechanicsOpen" class="mx-main">
+      <nav class="mx-left-rail">
         <button
           type="button"
           class="mx-rail-btn pg-rail-ai-btn"
@@ -727,13 +866,10 @@ const downstreamItems = computed(() => [
         </button>
       </nav>
 
-      <MxDrawer v-show="store.mode.value !== 'workbench'" @fit-view="canvasRef?.fitToScreen()" />
+      <MxDrawer @fit-view="canvasRef?.fitToScreen()" />
 
       <div class="mx-center-col">
-        <div
-          v-if="store.mode.value === 'scenarios' && store.resultsTab.value !== 'workbench'"
-          class="mx-scenarios-bar"
-        >
+        <div v-if="store.mode.value === 'scenarios'" class="mx-scenarios-bar">
           <div class="mx-sc-bar-left">
             <span class="mx-sc-bar-tag">⇄ {{ t('mx.top.scenarios') }}</span>
             <button
@@ -784,11 +920,11 @@ const downstreamItems = computed(() => [
           </button>
         </div>
 
-        <MxCanvas v-show="store.mode.value !== 'workbench'" ref="canvasRef" />
+        <MxCanvas ref="canvasRef" />
         <MxResultsPanel />
       </div>
 
-      <MxInspector v-show="store.mode.value !== 'workbench'" />
+      <MxInspector />
     </div>
 
     <MxFormulaModal />
@@ -835,6 +971,7 @@ const downstreamItems = computed(() => [
 }
 
 .mx-topbar {
+  flex-wrap: wrap;
   min-height: 46px;
   padding: 4px 12px;
   border-bottom: 1px solid var(--border);
@@ -853,7 +990,8 @@ const downstreamItems = computed(() => [
   display: flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .pg-back-home {

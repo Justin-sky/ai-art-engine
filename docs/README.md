@@ -2,6 +2,8 @@
 
 欢迎来到 **AI Art Engine `v9.0.0`** 仓库内技术文档索引（`docs/`）。
 
+- [经济模型与游戏机制](./GAME_ECONOMY.md) · 从资源总图下钻到配方，校验账本，运行多方案试验并通过 MCP 追溯收支。
+
 - [Bot 消息中心与六平台接入](./BOTS.md) · 桌面会话控制、通知渠道、回调配置及自托管服务的账号隔离。
 
 - **面向创作者的图文手册与专题教程**：托管于静态官网 [`website/`](../website)（线上直达：<https://justin-sky.github.io/ai-art-engine/>，本地预览执行 `npm run site`）。

@@ -92,8 +92,6 @@ describe('graph policy', () => {
         'novel.outline',
         'asset.novel',
         'asset.screenplay',
-        'asset.gameSystem',
-        'ui.gen',
         'anim.2d',
         'svg.anim',
         'svg.gen',
@@ -110,7 +108,6 @@ describe('graph policy', () => {
         'image.align',
         'image.emotion',
         'image.iconPack',
-        'image.layerSplit',
         'image.lighting',
         'image.multiAngle',
         'image.portraitTexture',
@@ -130,7 +127,6 @@ describe('graph policy', () => {
         // 影视流水线（film.workbench 合一工作台 + film.shot 单镜精修）
         'film.workbench',
         'film.shot',
-        'ui.split',
         'comic.page',
         'model.pose',
         'model.rigSkin',
@@ -146,12 +142,10 @@ describe('graph policy', () => {
         'text.select',
         'spatialWorld.export',
         'script.run',
-        'game.pbrTile',
-        'game.spriteProp',
-        'game.vfxAlpha',
         'game.audioDsp',
-        'game.levelMap',
+        'game.build',
         'game.economy',
+        'game.economyModel',
         'game.numerical'
       ].sort()
     )

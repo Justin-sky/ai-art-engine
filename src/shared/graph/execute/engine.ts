@@ -555,8 +555,6 @@ async function executeOneNode(
     composeGifFrames: options.composeGifFrames,
     renderSvgFrames: options.renderSvgFrames,
     composeImageIconPackSheet: options.composeImageIconPackSheet,
-    composeImageLayerStack: options.composeImageLayerStack,
-    decomposeImageUiLayers: options.decomposeImageUiLayers,
     uiRgbaCodec: options.uiRgbaCodec,
     composeComicPageImage: options.composeComicPageImage,
     composePortraitIdPhoto: options.composePortraitIdPhoto,

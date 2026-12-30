@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   cloneGraphDocument,
   createNodeFromType,
-  runGraph,
   type GraphDocument,
   type GraphNode,
   type GraphNodeParams,
@@ -19,7 +18,6 @@ import {
   unregisterOpenGraphEditor
 } from '../src/renderer/src/features/mcp/openGraphEditors'
 import {
-  buildDirectContentDoneState,
   handleGraphEdit,
   handleTaskRun,
   settleSessionMcpTasks
@@ -147,12 +145,12 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
     const workspace = useWorkspaceStore()
     project.projectPath = 'F:/demo-battle'
 
-    const gddNode = createNodeFromType('asset.gameSystem', { x: 120, y: 120 }, { id: 'gdd_battle' })
-    gddNode.title = '战斗系统策划案 (GDD v1.0)' // cjk-ok
-    gddNode.params.prompt = '整理逆向战斗系统策划案' // cjk-ok
+    const storyNode = createNodeFromType('asset.novel', { x: 120, y: 120 }, { id: 'story_battle' })
+    storyNode.title = '战斗系统故事 (Story v1.0)' // cjk-ok
+    storyNode.params.prompt = '整理逆向战斗系统故事' // cjk-ok
 
     const initialGraph: GraphDocument = {
-      nodes: [gddNode],
+      nodes: [storyNode],
       edges: [],
       viewport: { x: 0, y: 0, zoom: 1 }
     }
@@ -208,16 +206,16 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
     await handleTaskRun({
       mcpTaskId: 'mcp-run-battle-1',
       assetId: 'canvas-battle',
-      nodeIds: ['gdd_battle'],
+      nodeIds: ['story_battle'],
       sessionId: 'sess-battle'
     })
 
     const taskStore = useGraphTaskStore()
-    await waitUntil(() => mounted.runStates.gdd_battle?.status === 'running')
+    await waitUntil(() => mounted.runStates.story_battle?.status === 'running')
     expect(taskStore.runningCount).toBe(1)
 
-    // Step 2: Agent 将已逆向核实的完整 GDD 正文直接写入 params.text
-    const verifiedGdd = [
+    // Step 2: Agent 将已逆向核实的完整 Story 正文直接写入 params.text
+    const verifiedStory = [
       '## 1. 文档范围与证据等级',
       '',
       '**目标**：依据 DECOMPILED 工程重建共用战斗内核、客户端战斗表现和回放/结算校验流程。',
@@ -227,14 +225,14 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
     ].join('\n') // cjk-ok
 
     await handleGraphEdit({
-      requestId: 'req-edit-direct-gdd',
+      requestId: 'req-edit-direct-story',
       assetId: 'canvas-battle',
       ops: [
         {
           op: 'node_update',
-          nodeId: 'gdd_battle',
+          nodeId: 'story_battle',
           params: {
-            text: verifiedGdd
+            text: verifiedStory
           }
         }
       ]
@@ -242,22 +240,22 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
 
     // 在途任务立即收敛为完成，画布节点不再卡在 running，且输出端口立即可用
     expect(taskStore.runningCount).toBe(0)
-    expect(mounted.runStates.gdd_battle?.status).toBe('done')
-    expect(mounted.runStates.gdd_battle?.outputs?.out).toMatchObject({
+    expect(mounted.runStates.story_battle?.status).toBe('done')
+    expect(mounted.runStates.story_battle?.outputs?.out).toMatchObject({
       kind: 'text',
-      text: verifiedGdd
+      text: verifiedStory
     })
-    expect(mounted.runStates.gdd_battle?.outputs?.['out-all']).toMatchObject({
+    expect(mounted.runStates.story_battle?.outputs?.['out-all']).toMatchObject({
       kind: 'texts'
     })
-    expect(mounted.getDoc().nodes[0]?.params.text).toBe(verifiedGdd)
+    expect(mounted.getDoc().nodes[0]?.params.text).toBe(verifiedStory)
 
     // Step 3: 即使后台慢速 LLM 稍后才返回泛化文本，也绝不能覆盖已保存的 DECOMPILED 正文或污染状态
-    resolveSlowLlm({ text: '# 泛化编造的错误策划案\n完全覆盖了逆向结果' }) // cjk-ok
+    resolveSlowLlm({ text: '# 泛化编造的错误故事\n完全覆盖了逆向结果' }) // cjk-ok
     await new Promise((r) => setTimeout(r, 80))
 
-    expect(mounted.getDoc().nodes[0]?.params.text).toBe(verifiedGdd)
-    expect(mounted.runStates.gdd_battle?.status).toBe('done')
+    expect(mounted.getDoc().nodes[0]?.params.text).toBe(verifiedStory)
+    expect(mounted.runStates.story_battle?.status).toBe('done')
     expect(taskStore.runningCount).toBe(0)
   })
 
@@ -266,9 +264,9 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
     const workspace = useWorkspaceStore()
     project.projectPath = 'F:/demo-parallel'
 
-    const populatedGdd = createNodeFromType('asset.gameSystem', { x: 0, y: 0 }, { id: 'gdd_a' })
-    populatedGdd.title = '已写入正文的策划案' // cjk-ok
-    populatedGdd.params.text =
+    const populatedStory = createNodeFromType('asset.novel', { x: 0, y: 0 }, { id: 'story_a' })
+    populatedStory.title = '已写入正文的故事' // cjk-ok
+    populatedStory.params.text =
       '## 1. 核心机制\n依据反编译配置表确认：阶段 2 默认解锁高级王城，核心要塞为阶段 3，中心城为阶段 4。' // cjk-ok
 
     const unfinishedText = createNodeFromType('asset.novel', { x: 360, y: 0 }, { id: 'novel_a' })
@@ -282,7 +280,7 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
     detachedGameNode.params.prompt = '一句话游戏后台自动运行' // cjk-ok
 
     const graphA: GraphDocument = {
-      nodes: [populatedGdd, unfinishedText],
+      nodes: [populatedStory, unfinishedText],
       edges: [],
       viewport: { x: 0, y: 0, zoom: 1 }
     }
@@ -355,7 +353,7 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
     await handleTaskRun({
       mcpTaskId: 'mcp-sess-a-run',
       assetId: 'canvas-sess-a',
-      nodeIds: ['gdd_a', 'novel_a'],
+      nodeIds: ['story_a', 'novel_a'],
       sessionId: 'sess-alpha'
     })
     await handleTaskRun({
@@ -374,16 +372,16 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
 
     const taskStore = useGraphTaskStore()
     await waitUntil(() => taskStore.runningCount === 3)
-    // 模拟 gdd_a 在会话结束时仍处于未收尾状态，但其节点本身已带有完整正文
-    mountedA.runStates.gdd_a = { status: 'running' }
+    // 模拟 story_a 在会话结束时仍处于未收尾状态，但其节点本身已带有完整正文
+    mountedA.runStates.story_a = { status: 'running' }
 
     const settled = settleSessionMcpTasks('sess-alpha', 'SESSION_ENDED')
     expect(settled).toBe(1)
 
     // 会话 A 的普通遗留 task_run 已停止；会话 B 与 keepAliveAfterSessionEnd 游戏运行继续保持活跃
     expect(taskStore.runningCount).toBe(2)
-    expect(mountedA.runStates.gdd_a?.status).toBe('done')
-    expect(mountedA.getDoc().nodes.find((n) => n.id === 'gdd_a')?.params.text).toContain(
+    expect(mountedA.runStates.story_a?.status).toBe('done')
+    expect(mountedA.getDoc().nodes.find((n) => n.id === 'story_a')?.params.text).toContain(
       '阶段 2 默认解锁高级王城'
     )
     expect(mountedA.runStates.novel_a).toBeUndefined()
@@ -393,13 +391,13 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
 
   it('3. mergeSubsetGraphIntoBase 对 GRAPH_CANCELLED 节点绝不用旧快照覆盖实时画布上的新参数', () => {
     const liveNode: GraphNode = {
-      id: 'gdd_1',
-      typeId: 'asset.gameSystem',
+      id: 'story_1',
+      typeId: 'asset.novel',
       category: 'asset',
-      title: 'GDD',
+      title: 'Story',
       x: 0,
       y: 0,
-      params: { text: '## 最新保存的逆向策划案正文（不可被取消的任务覆盖）' } // cjk-ok
+      params: { text: '## 最新保存的逆向故事正文（不可被取消的任务覆盖）' } // cjk-ok
     }
     const doneSibling: GraphNode = {
       id: 'txt_2',
@@ -421,42 +419,18 @@ describe('会话结束与直接写入正文时的画布节点运行态收敛（�
       ],
       edges: []
     }
-    const merged = mergeSubsetGraphIntoBase(base, staleSubset, ['gdd_1', 'txt_2'], {
-      gdd_1: { status: 'error', error: 'GRAPH_CANCELLED' },
+    const merged = mergeSubsetGraphIntoBase(base, staleSubset, ['story_1', 'txt_2'], {
+      story_1: { status: 'error', error: 'GRAPH_CANCELLED' },
       txt_2: { status: 'done', outputs: { out: { kind: 'text', text: 'updated-by-done-node' } } }
     })
 
-    expect(merged.nodes.find((n) => n.id === 'gdd_1')?.params.text).toBe(
-      '## 最新保存的逆向策划案正文（不可被取消的任务覆盖）'
+    expect(merged.nodes.find((n) => n.id === 'story_1')?.params.text).toBe(
+      '## 最新保存的逆向故事正文（不可被取消的任务覆盖）'
     )
     expect(merged.nodes.find((n) => n.id === 'txt_2')?.params.text).toBe('updated-by-done-node')
   })
 
-  it('4. 200 字以上的结构化 GDD 成稿在 executeGameSystemNode 中直接快速落盘，且主进程 finishTurn 定向收敛孤儿画布运行', async () => {
-    const gddNode = createNodeFromType('asset.gameSystem', { x: 0, y: 0 }, { id: 'gdd_fast' })
-    const conciseVerifiedGdd = [
-      '# 战斗系统策划案 (GDD v1.0)',
-      '## 1. 文档范围与证据等级',
-      '依据反编译工程核实客户端战斗状态机、帧同步输入队列、技能释放与 Buff 结算顺序，区分已证实逻辑与待服务端确认项。',
-      '## 2. 技能与 Buff 结算',
-      '每帧按固定优先级处理：控制免疫判定 -> 位移与碰撞帧 -> 伤害护盾抵扣 -> 回合末持续效果衰减与战报回放校验。',
-      '## 3. 验收测试矩阵',
-      '覆盖同帧双端回放一致性、断线重连快照恢复、多段连击护盾溢出边界与结算校验码对齐，确保客户端表现与共享战斗内核完全一致。'
-    ].join('\n') // cjk-ok
-    expect(conciseVerifiedGdd.length).toBeGreaterThanOrEqual(200)
-    expect(conciseVerifiedGdd.length).toBeLessThan(600)
-    gddNode.params.text = conciseVerifiedGdd
-
-    const generateTextSpy = vi.fn(async () => ({ text: 'SHOULD_NOT_BE_CALLED' }))
-    const runRes = await runGraph(
-      { nodes: [gddNode], edges: [] },
-      { targetNodeIds: ['gdd_fast'], generateText: generateTextSpy }
-    )
-    expect(runRes.ok).toBe(true)
-    expect(generateTextSpy).not.toHaveBeenCalled()
-    expect(runRes.states.gdd_fast?.status).toBe('done')
-    expect(buildDirectContentDoneState(gddNode)?.status).toBe('done')
-
+  it('finishes the current session without cancelling detached jobs', () => {
     // 主进程结束清理与一句话游戏脱钩保护契约校验
     expect(HARNESS_SRC).toContain(
       "abortActiveMcpCanvasRuns('会话已结束', publicSessionId, { skipDetached: true })"

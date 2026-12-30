@@ -47,7 +47,6 @@ import {
   executePromptOptimizeNode,
   executeNovelGenerateNode,
   executeScreenplayGenerateNode,
-  executeGameSystemGenerateNode,
   executeSelectImageNode,
   executeSelectVideoNode,
   executeFramePullNode,
@@ -75,11 +74,8 @@ import {
   executeGridSplitNode,
   executeIconPackNode,
   executePortraitNode,
-  executeLayerSplitNode,
   executeMediaReviewNode,
   executeMediaReworkNode,
-  executeUiSplitNode,
-  executeUiGenNode,
   executeTimelineOutputNode,
   executeAnim2dNode,
   executeFrameAnimGenNode,
@@ -97,25 +93,20 @@ import {
   executeSpatialWorldExportNode,
   executeModelTextureNode,
   executeModelAnimationNode,
-  executeGamePbrTileNode,
   executeGameAudioDspNode,
-  executeGameLevelMapNode,
   executeGameEconomyNode,
+  executeGameEconomyModelNode,
+  executeGameBuildNode,
   executeGameNumericalNode
 } from './execute'
 import {
-  DEFAULT_GAME_SYSTEM_SYSTEM_PROMPT_ZH,
   DEFAULT_NOVEL_OUTLINE_SYSTEM_PROMPT_ZH,
-  DEFAULT_NOVEL_SYSTEM_PROMPT_ZH,
-  DEFAULT_UI_SPLIT_SYSTEM_PROMPT_ZH
+  DEFAULT_NOVEL_SYSTEM_PROMPT_ZH
 } from './systemPromptSchemes'
 import {
-  DEFAULT_GAME_SYSTEM_USER_PROMPT_ZH,
   DEFAULT_NOVEL_OUTLINE_USER_PROMPT_ZH,
-  DEFAULT_NOVEL_USER_PROMPT_ZH,
-  DEFAULT_UI_SPLIT_USER_PROMPT_ZH
+  DEFAULT_NOVEL_USER_PROMPT_ZH
 } from './userPromptSchemes'
-import { UI_SPLIT_INNER_GRAPH_VERSION } from './uiSplitParse'
 import {
   ANIM2D_GIF_FPS_DEFAULT,
   ANIM2D_GIF_OUT_PORT_ID,
@@ -241,15 +232,6 @@ const ASSET_META: Array<{
     type: 'screenplay',
     label: 'Screenplay',
     icon: '📜',
-    outType: GraphPortType.text,
-    addable: true,
-    weight: 0.85,
-    processingIn: GraphPortType.text
-  },
-  {
-    type: 'gameSystem',
-    label: '策划案生成',
-    icon: '🕹️',
     outType: GraphPortType.text,
     addable: true,
     weight: 0.85,
@@ -827,47 +809,20 @@ function assetDef(meta: (typeof ASSET_META)[number]): NodeTypeDefinition {
                               label: 'In'
                             }
                           ]
-                        : meta.type === 'gameSystem'
-                          ? [
-                              {
-                                id: 'in',
-                                direction: 'in' as const,
-                                dataType: GraphPortType.text,
-                                multiple: true,
-                                label: 'Text'
-                              },
-                              {
-                                id: 'in-economy',
-                                direction: 'in' as const,
-                                dataType: GraphPortType.text,
-                                multiple: false,
-                                label: 'Economy',
-                                labelKey: 'graph.port.novelEconomyIn'
-                              },
-                              {
-                                id: 'in-numerical',
-                                direction: 'in' as const,
-                                dataType: GraphPortType.text,
-                                multiple: false,
-                                label: 'Numerical',
-                                labelKey: 'graph.port.numericalIn'
-                              },
-                              ...galleryOutPorts(meta.outType)
-                            ]
-                          : [
-                              ...(meta.processingIn
-                                ? [
-                                    {
-                                      id: 'in',
-                                      direction: 'in' as const,
-                                      dataType: meta.processingIn,
-                                      multiple: true,
-                                      label: 'In'
-                                    }
-                                  ]
-                                : []),
-                              ...galleryOutPorts(meta.outType)
-                            ]
+                        : [
+                            ...(meta.processingIn
+                              ? [
+                                  {
+                                    id: 'in',
+                                    direction: 'in' as const,
+                                    dataType: meta.processingIn,
+                                    multiple: true,
+                                    label: 'In'
+                                  }
+                                ]
+                              : []),
+                            ...galleryOutPorts(meta.outType)
+                          ]
 
   const defaultViewer = {
     position: { x: 0, y: 2.2, z: 10 },
@@ -955,21 +910,6 @@ function assetDef(meta: (typeof ASSET_META)[number]): NodeTypeDefinition {
           loop: true
         }
       }
-      if (meta.type === 'gameSystem') {
-        return {
-          text: '…',
-          generateInstruction: DEFAULT_GAME_SYSTEM_USER_PROMPT_ZH,
-          generateSystemPrompt: DEFAULT_GAME_SYSTEM_SYSTEM_PROMPT_ZH,
-          generateModel: '',
-          generateProviderInstanceId: '',
-          gameSystemArchetype: '',
-          gameSystemTargetAspect: '16:9',
-          weight: meta.weight,
-          volume: 1,
-          muted: false,
-          loop: true
-        }
-      }
       if (meta.type === 'gamePlay') {
         return {
           text: '',
@@ -1004,11 +944,9 @@ function assetDef(meta: (typeof ASSET_META)[number]): NodeTypeDefinition {
             isAssetRefNode(ctx.node) ? executeMotionAssetRefNode(ctx) : executeCamera3dNode(ctx)
         : meta.type === 'screenplay'
           ? executeScreenplayGenerateNode
-          : meta.type === 'gameSystem'
-            ? executeGameSystemGenerateNode
-            : meta.type === 'gamePlay'
-              ? executeGamePlayAssetNode
-              : executeAssetNode
+          : meta.type === 'gamePlay'
+            ? executeGamePlayAssetNode
+            : executeAssetNode
   }
 }
 
@@ -2364,42 +2302,6 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
     execute: executeIconPackNode
   },
   {
-    typeId: 'image.layerSplit',
-    category: 'note',
-    label: 'UI layer split',
-    icon: '🗂️',
-    defaultTitle: 'UI layer split',
-    defaultSize: { ...ASSET_SIZE },
-    sizeLimits: { ...ASSET_LIMITS },
-    ports: [
-      { id: 'in', direction: 'in', dataType: GraphPortType.image, multiple: false, label: 'In' },
-      ...galleryOutPorts(GraphPortType.image)
-    ],
-    defaultParams: () => ({
-      imageLayerSplit: {
-        prompt: '',
-        resolution: '2K',
-        selectedId: '',
-        canvasWidth: 0,
-        canvasHeight: 0,
-        layers: [],
-        sourceFingerprint: ''
-      },
-      generateModel: '',
-      generateProviderInstanceId: '',
-      repairModel: '',
-      repairProviderInstanceId: ''
-    }),
-    addable: true,
-    deletable: true,
-    inspector: 'none',
-    inspectorId: 'studio.graph.layerSplit',
-    card: 'media',
-    assetType: 'image',
-    contributeToGeneration: false,
-    execute: executeLayerSplitNode
-  },
-  {
     typeId: 'prompt.optimize',
     category: 'note',
     label: 'Prompt optimize',
@@ -2565,100 +2467,6 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
     card: 'media',
     contributeToGeneration: false,
     execute: executeMediaReworkNode
-  },
-  {
-    typeId: 'ui.split',
-    category: 'note',
-    label: 'UI 界面拆分',
-    icon: '🪟',
-    defaultTitle: 'UI 界面拆分',
-    defaultSize: { ...ASSET_SIZE },
-    sizeLimits: { ...ASSET_LIMITS },
-    ports: [
-      { id: 'in', direction: 'in', dataType: GraphPortType.text, multiple: true, label: 'In' },
-      {
-        id: 'out',
-        direction: 'out',
-        dataType: GraphPortType.texts,
-        multiple: true,
-        label: 'UI Screens'
-      }
-    ],
-    defaultParams: () => ({
-      text: '',
-      generatedTexts: [],
-      selectedTextId: '',
-      generateInstruction: DEFAULT_UI_SPLIT_USER_PROMPT_ZH,
-      generateSystemPrompt: DEFAULT_UI_SPLIT_SYSTEM_PROMPT_ZH,
-      generateModel: '',
-      generateProviderInstanceId: ''
-    }),
-    addable: true,
-    deletable: true,
-    inspector: 'none',
-    inspectorId: 'studio.graph.uiSplit',
-    card: 'media',
-    contributeToGeneration: false,
-    execute: executeUiSplitNode
-  },
-  {
-    typeId: 'ui.gen',
-    category: 'note',
-    label: 'UI 界面生成',
-    icon: '🖼️',
-    defaultTitle: 'UI 界面生成',
-    defaultSize: { ...ASSET_SIZE },
-    sizeLimits: { ...ASSET_LIMITS },
-    ports: [
-      {
-        id: 'in',
-        direction: 'in',
-        dataType: GraphPortType.texts,
-        multiple: true,
-        label: 'UI Screens'
-      },
-      {
-        id: 'in-image',
-        direction: 'in',
-        dataType: GraphPortType.image,
-        multiple: true,
-        label: 'Style Ref'
-      },
-      {
-        id: 'out',
-        direction: 'out',
-        dataType: GraphPortType.images,
-        multiple: true,
-        label: 'UI Images'
-      },
-      {
-        id: 'out-selected',
-        direction: 'out',
-        dataType: GraphPortType.image,
-        multiple: false,
-        label: 'Selected UI'
-      }
-    ],
-    defaultParams: () => ({
-      text: '',
-      uiScreens: [],
-      uiSplitAssetId: '',
-      uiSplitGraphVersion: UI_SPLIT_INNER_GRAPH_VERSION,
-      generateModel: '',
-      generateProviderInstanceId: '',
-      generateAspectRatio: '9:16',
-      generateTransparentBg: true,
-      uiGenTrackMode: 'dual',
-      uiGenStylePreset: 'auto',
-      styleImagesUseGlobal: true
-    }),
-    addable: true,
-    deletable: true,
-    inspector: 'none',
-    inspectorId: 'studio.graph.uiGen',
-    card: 'media',
-    contributeToGeneration: false,
-    execute: executeUiGenNode
   },
   {
     typeId: 'anim.2d',
@@ -3355,131 +3163,6 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
     execute: executeModelAnimationNode
   },
   {
-    typeId: 'game.pbrTile',
-    category: 'note',
-    label: '无缝瓦片与PBR', // cjk-ok
-    icon: '🧱',
-    defaultTitle: '无缝瓦片与PBR', // cjk-ok
-    description:
-      '对输入贴图/精灵执行环面无缝瓦片融合（Toroidal Cosine Seam Blend），并派生 Sobel 切线空间法线贴图（Normal）、粗糙度（Roughness）、ORM 打包贴图（AO+Roughness+Metallic）与高度图（Height），同时自动测算 UI 9-Slice 拉伸边界与 2D 物理碰撞凸包（out-meta JSON）。', // cjk-ok
-    defaultSize: { ...ASSET_SIZE },
-    sizeLimits: { ...ASSET_LIMITS },
-    ports: [
-      { id: 'in', direction: 'in', dataType: GraphPortType.image, multiple: true, label: 'In' },
-      ...galleryOutPorts(GraphPortType.image),
-      {
-        id: 'out-meta',
-        direction: 'out',
-        dataType: GraphPortType.text,
-        multiple: false,
-        label: 'Manifest'
-      }
-    ],
-    defaultParams: () => ({
-      gamePbrAssetMode: 'pbr_tile',
-      gameTileSeamless: true,
-      gameTileBlendRatio: 0.22,
-      gamePbrNormalStrength: 2.8,
-      gamePbrInvertRoughness: false,
-      gamePbrMaterialPreset: 'stone_dungeon',
-      gamePropShadowOpacity: 0.42,
-      gamePropFootprintRatio: 0.25,
-      gameUiSymmetricLock: true,
-      gameIconRarityTier: 'legendary',
-      gameVfxBlackClip: 0.04,
-      gameVfxWhitePoint: 0.88,
-      gameVfxGamma: 0.85,
-      gameVfxColorBoost: 1.15,
-      gameFrameShape: 'rect_card',
-      gameStrokeWidthPx: 3,
-      gameStrokeColorPreset: 'gold'
-    }),
-    addable: true,
-    deletable: true,
-    inspector: 'none',
-    inspectorId: 'studio.graph.gameNode',
-    card: 'media',
-    assetType: 'image',
-    contributeToGeneration: false,
-    execute: executeGamePbrTileNode
-  },
-  {
-    typeId: 'game.spriteProp',
-    category: 'note',
-    label: '精灵描边与物件', // cjk-ok
-    icon: '✨',
-    defaultTitle: '精灵描边与物件', // cjk-ok
-    description:
-      '通用 2D 精灵与场景物件加工节点：支持距离场抗锯齿外描边 + 悬浮投影 + Alpha 加权多级 MIP 锐化链（128/64/32px），以及模块化场景物件自动抠底 + Y-Sort 遮挡排序基线 + 接地环境阴影 + 底座碰撞多边形提取。', // cjk-ok
-    defaultSize: { ...ASSET_SIZE },
-    sizeLimits: { ...ASSET_LIMITS },
-    ports: [
-      { id: 'in', direction: 'in', dataType: GraphPortType.image, multiple: true, label: 'In' },
-      ...galleryOutPorts(GraphPortType.image),
-      {
-        id: 'out-meta',
-        direction: 'out',
-        dataType: GraphPortType.text,
-        multiple: false,
-        label: 'Manifest'
-      }
-    ],
-    defaultParams: () => ({
-      gamePbrAssetMode: 'sprite_stroke_mip',
-      gameStrokeWidthPx: 3,
-      gameStrokeColorPreset: 'gold',
-      gamePropShadowOpacity: 0.42,
-      gamePropFootprintRatio: 0.25,
-      gamePbrMaxHullVertices: 8,
-      gamePbrPivotMode: 'bottom_center'
-    }),
-    addable: true,
-    deletable: true,
-    inspector: 'none',
-    inspectorId: 'studio.graph.gameNode',
-    card: 'media',
-    assetType: 'image',
-    contributeToGeneration: false,
-    execute: executeGamePbrTileNode
-  },
-  {
-    typeId: 'game.vfxAlpha',
-    category: 'note',
-    label: '2D特效去黑底', // cjk-ok
-    icon: '🔥',
-    defaultTitle: '2D特效去黑底', // cjk-ok
-    description:
-      '2D 游戏特效黑底转透明去黑边节点（VFX Unpremultiply Linear Alpha）：将黑底/暗底火焰、刀光、法阵、激光特效图还原为无黑边线性半透明辉光 PNG 贴图。', // cjk-ok
-    defaultSize: { ...ASSET_SIZE },
-    sizeLimits: { ...ASSET_LIMITS },
-    ports: [
-      { id: 'in', direction: 'in', dataType: GraphPortType.image, multiple: true, label: 'In' },
-      ...galleryOutPorts(GraphPortType.image),
-      {
-        id: 'out-meta',
-        direction: 'out',
-        dataType: GraphPortType.text,
-        multiple: false,
-        label: 'Manifest'
-      }
-    ],
-    defaultParams: () => ({
-      gamePbrAssetMode: 'vfx_demult',
-      gameVfxBlackClip: 0.04,
-      gameVfxWhitePoint: 0.88,
-      gameVfxGamma: 0.85,
-      gameVfxColorBoost: 1.15
-    }),
-    addable: true,
-    deletable: true,
-    inspector: 'none',
-    inspectorId: 'studio.graph.gameNode',
-    card: 'media',
-    assetType: 'image',
-    contributeToGeneration: false,
-    execute: executeGamePbrTileNode
-  },
-  {
     typeId: 'game.audioDsp',
     category: 'note',
     label: '游戏音频工坊', // cjk-ok
@@ -3515,47 +3198,11 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
     execute: executeGameAudioDspNode
   },
   {
-    typeId: 'game.levelMap',
-    category: 'note',
-    label: '2D关卡地图生成', // cjk-ok
-    icon: '🏰',
-    defaultTitle: '2D关卡地图生成', // cjk-ok
-    description:
-      '程序化生成 2D 游戏关卡地图（支持 BSP 地牢 / 元胞洞穴 / 幸存者竞技场 / 横版跳跃跑酷），同时输出高对比度 2D 关卡预览图（out）与标准 Tiled .tmj JSON（out-text，可直接连入可玩游戏沙盒节点）。', // cjk-ok
-    defaultSize: { ...ASSET_SIZE },
-    sizeLimits: { ...ASSET_LIMITS },
-    ports: [
-      { id: 'in', direction: 'in', dataType: GraphPortType.text, multiple: true, label: 'Config' },
-      ...galleryOutPorts(GraphPortType.image),
-      {
-        id: 'out-text',
-        direction: 'out',
-        dataType: GraphPortType.text,
-        multiple: false,
-        label: 'Tiled JSON'
-      }
-    ],
-    defaultParams: () => ({
-      gameLevelAlgorithm: 'bsp_dungeon',
-      gameLevelWidth: 32,
-      gameLevelHeight: 20,
-      gameLevelSeed: 1337
-    }),
-    addable: true,
-    deletable: true,
-    inspector: 'none',
-    inspectorId: 'studio.graph.gameNode',
-    card: 'media',
-    assetType: 'image',
-    contributeToGeneration: false,
-    execute: executeGameLevelMapNode
-  },
-  {
     typeId: 'game.economy',
     category: 'note',
-    label: '机制设计', // cjk-ok
+    label: '游戏机制', // cjk-ok
     icon: '⚖️',
-    defaultTitle: '机制设计', // cjk-ok
+    defaultTitle: '游戏机制', // cjk-ok
     description:
       '游戏机制设计与系统动力学模拟节点（支持「🧩 3图元极简创造模式 ⇄ 📐 10图元专业蓝图模式」双向无损转换）：可设计核心玩法循环、战斗技能冷却、合成转化、抽卡软硬保底、资源经济供需与短剧冲突张力闭环，支持步进模拟与 P10/P50/P90 蒙特卡洛置信带分析，输出可视化拓扑曲线图（out）与 Godot/Unity 运行时脚本及遥测 JSON（out-text）。', // cjk-ok
     defaultSize: { ...ASSET_SIZE },
@@ -3569,7 +3216,7 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
         dataType: GraphPortType.text,
         multiple: false,
         label: 'Mechanics',
-        labelKey: 'graph.port.novelEconomyIn'
+        labelKey: 'graph.port.mechanicsOut'
       }
     ],
     defaultParams: () => ({
@@ -3589,13 +3236,68 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
     execute: executeGameEconomyNode
   },
   {
+    typeId: 'game.economyModel',
+    category: 'note',
+    label: '经济模型', // cjk-ok
+    icon: '📊',
+    defaultTitle: '经济模型', // cjk-ok
+    description:
+      '按全局、系统与玩法分层建立资源模型。独立核算发放、消耗、过期和转账，支持多方案模拟、分位曲线和逐笔追溯。可选接入游戏机制节点的资源池。', // cjk-ok
+    defaultSize: { ...ASSET_SIZE },
+    sizeLimits: { ...ASSET_LIMITS },
+    ports: [
+      {
+        id: 'in',
+        direction: 'in',
+        dataType: GraphPortType.text,
+        multiple: false,
+        label: 'Game mechanics',
+        labelKey: 'graph.port.mechanicsOut'
+      },
+      {
+        id: 'in-numerical',
+        direction: 'in',
+        dataType: GraphPortType.text,
+        multiple: false,
+        label: 'Numerical',
+        labelKey: 'graph.port.numericalOut'
+      },
+      {
+        id: 'in-build',
+        direction: 'in',
+        dataType: GraphPortType.text,
+        multiple: false,
+        label: 'Build',
+        labelKey: 'graph.port.buildOut'
+      },
+      ...galleryOutPorts(GraphPortType.image),
+      {
+        id: 'out-text',
+        direction: 'out',
+        dataType: GraphPortType.text,
+        multiple: false,
+        label: 'Economy model',
+        labelKey: 'graph.port.economyModelOut'
+      }
+    ],
+    defaultParams: () => ({ gameEconomyModelJson: '' }),
+    addable: true,
+    deletable: true,
+    inspector: 'none',
+    inspectorId: 'studio.graph.gameNode',
+    card: 'media',
+    assetType: 'image',
+    contributeToGeneration: false,
+    execute: executeGameEconomyModelNode
+  },
+  {
     typeId: 'game.numerical',
     category: 'note',
     label: '数值系统', // cjk-ok
-    icon: '⚔️',
+    icon: '∑',
     defaultTitle: '数值系统', // cjk-ok
     description:
-      '游戏微观战斗仿真与战力配表工作台节点：专职负责战斗调度内核（洗抽牌库 / 法力节奏 / ATB 速度行动条）、等级与境界成长包络线 vs 怪物膨胀墙（Power Envelope）、伤害乘区公式边际收益（Multiplier Pipeline）、抽卡与词条强化期望（Loot Roll）及卡牌/技能/装备超模审计。支持从 in-economy 接入上游「经济系统」宏观资源产出率，并在 out-text（数值系统）输出完整数值规约、配表 JSON 与分章战力切片。', // cjk-ok
+      '自定义输入量、数据表、计算公式和结算流程。可独立试算并查看各步结果，也可连入经济模型，按玩家和时间实时计算。', // cjk-ok
     defaultSize: { ...ASSET_SIZE },
     sizeLimits: { ...ASSET_LIMITS },
     ports: [
@@ -3618,14 +3320,7 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
         labelKey: 'graph.port.numericalOut'
       }
     ],
-    defaultParams: () => ({
-      gameNumericalPreset: 'slay_the_spire_dbg',
-      gameNumericalWorkbenchJson: '',
-      gameEconomyPreset: 'roguelike_run',
-      gameEconomySteps: 20,
-      gameEconomyMonteCarloRuns: 50,
-      gameEconomySeed: 2026
-    }),
+    defaultParams: () => ({ gameNumericalJson: '' }),
     addable: true,
     deletable: true,
     inspector: 'none',
@@ -3634,6 +3329,44 @@ export const BUILTIN_NODE_TYPES: NodeTypeDefinition[] = [
     assetType: 'image',
     contributeToGeneration: false,
     execute: executeGameNumericalNode
+  },
+  {
+    typeId: 'game.build',
+    category: 'note',
+    label: '构筑系统', // cjk-ok
+    icon: '◇',
+    defaultTitle: '构筑系统', // cjk-ok
+    description: '组合自定义组件、槽位和羁绊，查看属性变化、枚举方案并接入数值系统交叉试算。', // cjk-ok
+    defaultSize: { ...ASSET_SIZE },
+    sizeLimits: { ...ASSET_LIMITS },
+    ports: [
+      {
+        id: 'in-numerical',
+        direction: 'in',
+        dataType: GraphPortType.text,
+        multiple: false,
+        label: 'Numerical',
+        labelKey: 'graph.port.numericalOut'
+      },
+      ...galleryOutPorts(GraphPortType.image),
+      {
+        id: 'out-text',
+        direction: 'out',
+        dataType: GraphPortType.text,
+        multiple: false,
+        label: 'Build',
+        labelKey: 'graph.port.buildOut'
+      }
+    ],
+    defaultParams: () => ({ gameBuildJson: '' }),
+    addable: true,
+    deletable: true,
+    inspector: 'none',
+    inspectorId: 'studio.graph.gameNode',
+    card: 'media',
+    assetType: 'image',
+    contributeToGeneration: false,
+    execute: executeGameBuildNode
   }
 ]
 

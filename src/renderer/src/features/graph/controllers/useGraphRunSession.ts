@@ -57,11 +57,7 @@ import { composeAnim2dGif } from '../model/composeAnim2dGif'
 import { tryUnpackSourceGif } from '../model/unpackAnim2dGif'
 import { renderSvgFrames } from '../model/renderSvgFrames'
 import { composeImageIconPackSheet } from '../model/composeImageIconPackSheet'
-import {
-  composeImageLayerStack,
-  decomposeImageUiLayers,
-  uiRgbaCodec
-} from '../model/composeImageLayerStack'
+import { uiRgbaCodec } from '../model/rgbaCodec'
 import { composeComicPageImage } from '../../comic/composeComicPageImage'
 import {
   composePortraitIdentityLock,
@@ -1681,8 +1677,6 @@ export function useGraphRunSession(options: GraphRunSessionOptions) {
         unpackGifFrames: tryUnpackSourceGif,
         renderSvgFrames,
         composeImageIconPackSheet,
-        composeImageLayerStack,
-        decomposeImageUiLayers,
         uiRgbaCodec,
         composeComicPageImage,
         composePortraitIdPhoto,

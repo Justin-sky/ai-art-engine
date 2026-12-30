@@ -1,7 +1,27 @@
 import type { GraphNodeParams } from '../graph/types'
-import type { MxSettings } from './machinationsV2'
+import type { MxSettings, MxDocument } from './machinationsV2'
 
 export type GameSimulationSettings = Pick<MxSettings, 'steps' | 'runs' | 'seed'>
+
+/** The node field is authoritative. Older Studio bridge versions only wrote mxDocJson. */
+export function readMxDiagramJson(
+  params?: { gameEconomyDiagramJson?: unknown; mxDocJson?: unknown } | null
+): string {
+  for (const field of [params?.gameEconomyDiagramJson, params?.mxDocJson]) {
+    if (typeof field === 'string' && field.trim()) return field.trim()
+    if (field && typeof field === 'object' && !Array.isArray(field)) return JSON.stringify(field)
+  }
+  return ''
+}
+
+export function mxDocumentPatch(doc: MxDocument, serialized = JSON.stringify(doc)) {
+  return {
+    gameEconomyDiagramJson: serialized,
+    gameEconomySteps: doc.settings.steps,
+    gameEconomyMonteCarloRuns: doc.settings.runs,
+    gameEconomySeed: doc.settings.seed
+  }
+}
 
 /** The graph runner, canvas inspector and mechanics editor share the same limits.
  * Older nodes store 20 even when their template sets a different duration.

@@ -35,7 +35,6 @@ import {
 } from '@shared/gameAssets'
 import { useMxStudioStore } from './mxStudioStore'
 import { commitSimulationSetting } from './mechanicsSimulation'
-import MxNumericalWorkbenchPanel from './MxNumericalWorkbenchPanel.vue'
 
 const { t, locale } = useI18n()
 const isEn = computed(() =>
@@ -1942,10 +1941,9 @@ function toggleAiSpectator(): void {
 </script>
 
 <template>
-  <section class="mx-bottom-dock" :class="{ 'is-full-workbench': s.mode.value === 'workbench' }">
+  <section class="mx-bottom-dock">
     <!-- ═════════════ 顶部可拖拽缩放手柄 ═════════════ -->
     <div
-      v-if="s.mode.value !== 'workbench'"
       class="mx-dock-resize-handle"
       :class="{ 'is-dragging': isResizingDock }"
       @pointerdown="startResizeDock"
@@ -1955,7 +1953,7 @@ function toggleAiSpectator(): void {
     </div>
 
     <!-- ═════════════ 顶部标签栏：Results | Diagnostics | Auto-Balancer | Runtime Debugger ═════════════ -->
-    <header v-if="s.resultsOpen.value && s.resultsTab.value !== 'workbench'" class="mx-res-tabs">
+    <header v-if="s.resultsOpen.value" class="mx-res-tabs">
       <div class="mx-res-tabs-left">
         <button
           v-for="(label, tab) in resultTabs"
@@ -2009,15 +2007,7 @@ function toggleAiSpectator(): void {
     </button>
 
     <!-- ═════════════ 面板主体 ═════════════ -->
-    <div
-      v-if="s.resultsOpen.value || s.mode.value === 'workbench'"
-      class="mx-res-content"
-      :style="
-        s.mode.value === 'workbench'
-          ? { flex: '1', minHeight: '0', height: 'auto' }
-          : { height: `${dockHeight}px` }
-      "
-    >
+    <div v-if="s.resultsOpen.value" class="mx-res-content" :style="{ height: `${dockHeight}px` }">
       <!-- ─── TAB 1: RESULTS ─── -->
       <template v-if="s.resultsTab.value === 'results'">
         <div class="mx-res-upper">
@@ -3605,11 +3595,6 @@ function toggleAiSpectator(): void {
         </div>
       </template>
 
-      <!-- ─── TAB 3.5: NUMERICAL & ROGUELIKE LAB ─── -->
-      <template v-else-if="s.resultsTab.value === 'workbench'">
-        <MxNumericalWorkbenchPanel />
-      </template>
-
       <!-- ─── TAB 4: RUNTIME DEBUGGER ─── -->
       <template v-else>
         <div class="mx-debugger-wrap">
@@ -3665,7 +3650,7 @@ function toggleAiSpectator(): void {
     </div>
 
     <!-- ═════════════ 最底部播放控制栏（Transport Bar） ═════════════ -->
-    <footer v-show="s.mode.value !== 'workbench'" class="mx-transport-bar">
+    <footer class="mx-transport-bar">
       <div class="mx-tp-left">
         <button
           type="button"
@@ -3797,13 +3782,6 @@ function toggleAiSpectator(): void {
   user-select: none;
   flex-shrink: 0;
 }
-.mx-bottom-dock.is-full-workbench {
-  max-height: none;
-  flex: 1;
-  min-height: 0;
-  border-top: none;
-}
-
 .mx-dock-resize-handle {
   position: relative;
   height: 8px;

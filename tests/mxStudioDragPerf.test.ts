@@ -330,11 +330,11 @@ describe('MxStudioStore zero-clone geometry drag & topologyRevision isolation', 
     expect(mxStudioSrc).toContain('<MxFloatingTip />')
 
     const numStudioSrc = readFileSync(
-      resolve(root, 'src/renderer/src/components/dive/machinations/NumericalStudio.vue'),
+      resolve(root, 'src/renderer/src/components/dive/machinations/simulation/simulation.css'),
       'utf8'
     )
-    expect(numStudioSrc).toContain('<MxFloatingTip />')
-    expect(numStudioSrc).toContain('--bg-elev: var(--bg-elevated)')
+    expect(numStudioSrc).toContain('color: var(--text)')
+    expect(numStudioSrc).toContain('background: var(--bg-panel)')
 
     const overflowTipSrc = readFileSync(
       resolve(root, 'src/renderer/src/components/OverflowTip.vue'),

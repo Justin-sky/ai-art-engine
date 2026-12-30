@@ -64,7 +64,7 @@ export type MxDrawer =
   | 'clips'
   | 'history'
   | 'docs'
-export type MxMode = 'build' | 'scenarios' | 'workbench'
+export type MxMode = 'build' | 'scenarios'
 export type MxComplexityMode = 'simple' | 'pro'
 export type MxCanvasTheme = 'auto' | 'light' | 'dark'
 export type MxFormulaModalTarget =
@@ -112,9 +112,9 @@ export function createMxStudioStore(initial: MxDocument) {
   const complexityMode = ref<MxComplexityMode>('simple')
   const inspectorOpen = ref(true)
   const resultsOpen = ref(true)
-  const resultsTab = ref<
-    'results' | 'playable' | 'diagnostics' | 'balancer' | 'workbench' | 'debugger'
-  >('results')
+  const resultsTab = ref<'results' | 'playable' | 'diagnostics' | 'balancer' | 'debugger'>(
+    'results'
+  )
   const canvasTheme = ref<MxCanvasTheme>('auto')
   const snapToGrid = ref(true)
   const flowHeatmap = ref(false)
@@ -1656,9 +1656,6 @@ export function createMxStudioStore(initial: MxDocument) {
     compareRunIds.value = newRuns.filter((r) => r.id !== primaryRun?.id).map((r) => r.id)
     playStep.value = primaryRun?.stepsRun ?? steps
     resultsOpen.value = true
-    if (resultsTab.value === 'workbench') {
-      resultsTab.value = 'results'
-    }
   }
 
   function enterScenariosMode(): void {
@@ -1670,9 +1667,6 @@ export function createMxStudioStore(initial: MxDocument) {
 
   function enterBuildMode(): void {
     mode.value = 'build'
-    if (resultsTab.value === 'workbench') {
-      resultsTab.value = 'results'
-    }
     if (drawer.value === 'params') {
       drawer.value = ''
     }

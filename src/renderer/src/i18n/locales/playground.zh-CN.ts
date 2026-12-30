@@ -31,9 +31,6 @@ export default {
     downstreamBtn: '🔗 下游全链路 ▾',
     saveProjectBtn: '💾 存入本地多工程',
     downloadCta: '⬇ 下载全量桌面版（免费开源）',
-    dsNumerical: '⚔️ 联动「数值系统」微观 DPS / 养成配表',
-    dsGdd: '📋 联动「策划案工作台」自动生成 100 分制 GDD',
-    dsUiPsd: '🎨 联动「游戏 UI 拆层」直出 TySh 可编辑 PSD / Unity / Godot',
     dsPlayableHtml: '🕹️ 联动「一句话 HTML5 游戏」无头冒烟自检成片',
     dsSpine: '🦴 联动「2D 骨骼舞台」直出 Spine 2D 动画包',
     dsNovel: '📚 联动「小说与漫剧工作台」21 题材五阶段拍片'
@@ -45,8 +42,7 @@ export default {
   },
   toast: {
     exportedTitle: '已导出 {file}！',
-    exportedBody:
-      '在免费全量桌面版中，可直接将该机制接入多模态节点画布，自动联动游戏 UI（PSD/Unity/Godot）、系统策划案与可玩 HTML5 原型。',
+    exportedBody: '在桌面端将游戏机制、数值系统和经济模型连接到同一张画布。',
     exportedAction: '了解全量桌面版 →',
     importedOk: '已成功导入机制图：{title}',
     importedErr: '导入失败：请选择有效的 Machinations JSON 文件'
@@ -64,12 +60,12 @@ export default {
       downstream: {
         badge: '🔗 跨工作台多模态工程管线联动',
         title: '在全量桌面版中，把当前经济模型一键连向整条游戏与短剧生产线',
-        desc: '线上 Playground 仅提取了独立的「游戏机制与经济沙盘（game.economy）」单工作台。下载安装全量桌面版后，你的机制节点可通过强类型端口直接驱动下游 10+ 工业级子工作台：'
+        desc: '网页版提供游戏机制、数值系统和经济模型编辑器。桌面端支持在画布上连接多个节点。'
       },
       mcp: {
         badge: '🔌 102 工具双向本地 MCP 服务',
         title: '让 Claude Code、Cursor 与 Codex 直接接管你的数值沙盘与美术管线',
-        desc: '全量桌面版内置 127.0.0.1 本地 MCP 服务（93 个全模态画布/数值/UI/影视工具 + 9 个 Blender 3D 建模工具）。一行 npx -y ai-art-engine-mcp 即可让外部编程 Agent 读取当前数值曲线、反推参数并同步生成 Unity / Godot 工程代码。'
+        desc: '桌面端的本地 MCP 服务可以让外部工具读取数值曲线、试算参数并导出工程代码。'
       },
       workspace: {
         badge: '💾 本地多工程持久化与 PNG 即工作流',
@@ -78,8 +74,8 @@ export default {
       },
       export_nudge: {
         badge: '🚀 从单点机制走向完整可编辑游戏工程',
-        title: '代码与架构已就绪！用全量桌面版补齐 UI、骨骼与可玩原型',
-        desc: '你刚刚导出了机制工程产物。在免费开源的全量桌面版 AI Art Engine 中，不仅能继续深度调优数值，还能一站式产出配套的原生可编辑 PSD、Unity/Godot UI、Spine 2D 角色骨骼与无头冒烟自检的 single.html 可玩原型。'
+        title: '继续调试数值、导出动画和可玩原型',
+        desc: '在桌面端继续调试数值模型，制作 Spine 2D 角色动画或 HTML5 原型。'
       },
       cta: {
         badge: '🎁 免费解锁完整 10+ 专业子工作台与 AI Agent',
@@ -90,17 +86,16 @@ export default {
     highlightsTitle: '全量桌面版额外解锁的核心能力：',
     highlights: {
       h1Title: '内置 AI 对话 & 6 路多工程并行',
-      h1Desc: '一句话搭机制、拆 UI、写剧本，多工程后台并发互不阻塞',
-      h2Title: '游戏 UI 拆层 → 原生 TySh PSD & Unity/Godot',
-      h2Desc: '16 类控件识别 + 离线 OCR 提字抹底 + 图集零幻觉拼装',
+      h1Desc: '创建机制图、配置数值和编写剧本。',
+      h2Title: '数值系统与经济模型',
+      h2Desc: '定义参数、数据表、公式和流程，追踪每次结算的资源变化。',
       h3Title: 'Spine 2D 骨骼绑定 & 一句话可玩 HTML5',
       h3Desc: '单张立绘直出 Spine 骨骼包；无头浏览器冒烟自检生成可玩游戏',
       h4Title: '102 工具本地 MCP & 21 题材 AI 漫剧工作台',
       h4Desc: 'Claude Code / Cursor / Blender 直连；短剧锁脸拍片直出剪映草稿'
     },
     carryWorkTitle: '无缝带走你当前的沙盘进度：',
-    carryWorkDesc:
-      '先保存当前画布为 .mx.json，打开桌面版「经济系统」节点点击「导入 JSON」即可 100% 还原。',
+    carryWorkDesc: '将当前机制图保存为 .mx.json，再从桌面版「游戏机制」节点导入 JSON。',
     exportCurrentBtn: '📦 导出当前 .mx.json 备用',
     primaryWin: '⬇ 下载 Windows 桌面版 (.exe)',
     primaryMac: '⬇ 下载 macOS 桌面版 (.dmg)',

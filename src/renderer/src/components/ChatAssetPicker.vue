@@ -1,8 +1,8 @@
 <template>
   <StudioFloatingWindow
     :open="open"
-    :title="t('studio.chat.mentionTitle')"
-    :subtitle="t('studio.chat.mentionSubtitle')"
+    :title="t(allowCanvasAgent ? 'studio.chat.mentionAgentTitle' : 'studio.chat.mentionTitle')"
+    :subtitle="t(allowCanvasAgent ? 'studio.chat.mentionAgentHint' : 'studio.chat.mentionSubtitle')"
     :z-index="2600"
     :default-width="640"
     :default-height="480"
@@ -10,6 +10,24 @@
     :min-height="320"
     @close="emit('cancel')"
   >
+    <div
+      v-if="allowCanvasAgent"
+      class="canvas-agent-list"
+      role="group"
+      :aria-label="agentLabels.title"
+    >
+      <button
+        v-for="id in externalIds"
+        :key="id"
+        type="button"
+        class="agent"
+        :disabled="pending.size > 0"
+        @click="emit('agent', id)"
+      >
+        <span>@{{ canvasAgentLabel(id) }}</span>
+        <small v-if="rows[id]">{{ agentStatus(id) }}</small>
+      </button>
+    </div>
     <div class="toolbar">
       <div class="type-tabs">
         <button
@@ -82,12 +100,16 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { externalIds, type ExternalAgentId } from '@shared/agents'
+import { canvasAgentLabel } from '@shared/canvasAgentMention'
 import type { AssetInfo, AssetType } from '@shared/domain'
 import { isAnimatedImageFilePath, isModelFilePath, isVectorImageFilePath } from '@shared/import'
 import { resolvePreviewMediaPath } from '@shared/media/thumbnailPath'
 import { ensureModelPreviewUrl } from '../features/media/ensureModelPreviewUrl'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { resolveAssetPreviewUrl } from '../features/media/assetUrlCache'
+import { localAgentLabels } from '../i18n/locales/localAgents'
+import { useLocalAgentAccounts } from '../stores/localAgentAccounts'
 import { useProjectStore } from '../stores/project'
 import StudioFloatingWindow from './StudioFloatingWindow.vue'
 
@@ -126,16 +148,29 @@ function mentionKindOf(asset: AssetInfo): MentionAssetKind {
 
 const props = defineProps<{
   open: boolean
+  allowCanvasAgent?: boolean
   /** 已引用资产路径（去重） */
   excludedPaths: string[]
 }>()
 
 const emit = defineEmits<{
+  agent: [id: ExternalAgentId]
   confirm: [relativePaths: string[]]
   cancel: []
 }>()
 
-const { t } = useStudioI18n()
+const { t, locale } = useStudioI18n()
+const agentLabels = computed(() => localAgentLabels(locale.value))
+// Only show cached status. Opening the asset picker must not probe CLIs or trigger sign-in.
+const { rows } = useLocalAgentAccounts()
+function agentStatus(id: ExternalAgentId) {
+  const row = rows[id]
+  if (!row?.available) return agentLabels.value.absent
+  if (row.auth === 'signed-out') return agentLabels.value.signedOut
+  if (row.auth === 'signed-in') return agentLabels.value.signedIn
+  return agentLabels.value.installed
+}
+
 const project = useProjectStore()
 const query = ref('')
 const typeFilter = ref<MentionKind>('all')
@@ -266,6 +301,41 @@ function confirm(): void {
 </script>
 
 <style scoped>
+.canvas-agent-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.agent {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--accent-45);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--accent-fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.agent small {
+  color: var(--text-muted);
+}
+
+.agent:hover:not(:disabled),
+.agent:focus-visible {
+  background: var(--accent-18);
+}
+
+.agent:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .toolbar {
   display: flex;
   flex-direction: column;

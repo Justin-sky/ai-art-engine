@@ -2,6 +2,7 @@
   <nav
     v-if="frames.length"
     class="editor-dive-bar"
+    :class="{ 'with-tools': toolbar }"
     data-tutorial-id="graph-dive-bar"
     :aria-label="t('studio.dive.up')"
   >
@@ -9,22 +10,25 @@
       type="button"
       class="dive-up"
       data-tutorial-id="graph-dive-up"
-      :title="t('studio.dive.up')"
-      @click="emit('popTo', -1)"
+      :title="toolbar ? t('studio.dive.up') + ' · ' + parentTitle : t('studio.dive.up')"
+      :aria-label="t('studio.dive.up')"
+      @click="emit('popTo', toolbar ? frames.length - 2 : -1)"
     >
       {{ t('studio.dive.up') }}
     </button>
-    <ol class="dive-crumbs">
+    <ol v-if="!toolbar || frames.length > 1" class="dive-crumbs">
       <li>
-        <button type="button" class="dive-crumb" @click="emit('popTo', -1)">
+        <button type="button" class="dive-crumb" :title="rootTitle" @click="emit('popTo', -1)">
           {{ rootTitle || t('studio.dive.root') }}
         </button>
       </li>
       <li v-for="(frame, index) in frames" :key="frame.key" class="dive-crumb-item">
         <span class="dive-sep" aria-hidden="true">{{ t('studio.dive.sep') }}</span>
         <button
+          v-if="!toolbar || index < frames.length - 1"
           type="button"
           class="dive-crumb"
+          :title="frame.title"
           :class="{ current: index === frames.length - 1 }"
           :disabled="index === frames.length - 1"
           @click="emit('popTo', index)"
@@ -33,16 +37,22 @@
         </button>
       </li>
     </ol>
-    <WorkspaceFullscreenBtn v-if="showFullscreenToggle" class="dive-fullscreen-btn" />
+    <div v-if="toolbar" :ref="toolbar" class="dive-tools" />
+    <WorkspaceFullscreenBtn
+      v-if="showFullscreenToggle"
+      :compact="!!toolbar"
+      class="dive-fullscreen-btn"
+    />
   </nav>
 </template>
 
 <script setup lang="ts">
+import { computed, inject } from 'vue'
 import { useStudioI18n } from '../composables/useStudioI18n'
-import type { EditorDiveFrame } from '../features/graph/model/editorDive'
+import { editorDiveKey, type EditorDiveFrame } from '../features/graph/model/editorDive'
 import WorkspaceFullscreenBtn from './WorkspaceFullscreenBtn.vue'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     rootTitle: string
     frames: EditorDiveFrame[]
@@ -58,6 +68,11 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useStudioI18n()
+const dive = inject(editorDiveKey, null)
+const toolbar = computed(() => (props.frames.at(-1)?.type === 'view' ? dive?.toolbar : undefined))
+const parentTitle = computed(
+  () => props.frames.at(-2)?.title || props.rootTitle || t('studio.dive.root')
+)
 </script>
 
 <style scoped>
@@ -136,5 +151,46 @@ const { t } = useStudioI18n()
 
 .dive-fullscreen-btn {
   margin-left: auto;
+}
+
+.with-tools {
+  gap: 6px;
+  container: dive-bar / inline-size;
+}
+.with-tools .dive-up {
+  height: 24px;
+}
+.dive-tools {
+  flex: 1;
+  min-width: 0;
+}
+.with-tools .dive-crumbs {
+  flex-wrap: nowrap;
+  max-width: min(24%, 360px);
+}
+.with-tools .dive-crumbs li {
+  display: flex;
+  min-width: 0;
+}
+.with-tools .dive-crumbs li:last-child {
+  flex: none;
+}
+.with-tools .dive-crumbs li:last-child .dive-sep {
+  margin-right: 0;
+}
+@container dive-bar (max-width: 980px) {
+  .with-tools .dive-crumbs {
+    display: none;
+  }
+}
+@container dive-bar (max-width: 540px) {
+  .with-tools .dive-up {
+    font-size: 0;
+    padding: 0 6px;
+  }
+  .with-tools .dive-up::before {
+    content: '←';
+    font-size: 14px;
+  }
 }
 </style>

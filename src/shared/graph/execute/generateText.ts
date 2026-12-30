@@ -1,3 +1,5 @@
+import { numericalFromParams } from '../../gameAssets/simulation/node'
+import { numericalBundle } from '../../gameAssets/simulation/output'
 import type { GraphNode } from '../types'
 import { isAssetRefNode } from '../nodeRole'
 import { expandInstructionMentions, instructionHasMentions } from '../instructionMentions'
@@ -7,7 +9,6 @@ import {
 } from '../screenplayFormat'
 import { buildManjuScreenplayDirective, resolveManjuGenre } from '../film/manjuGenres'
 import {
-  resolveGameSystemSystemPrompt,
   resolveNovelOutlineSystemPrompt,
   resolveNovelSystemPrompt,
   resolveScreenplaySystemPrompt,
@@ -16,7 +17,6 @@ import {
 import {
   buildNovelPrompt,
   buildScreenplayPrompt,
-  defaultGameSystemUserPrompt,
   defaultNovelOutlineUserPrompt,
   defaultNovelUserPrompt,
   buildToPromptUserPrompt
@@ -33,20 +33,14 @@ import {
   exportMxChapterEconomySlice,
   exportMxEconomyResourceNarrativeSpec,
   exportMxNarrativeProgressionBrief,
-  extractNovelIpContextForGameSystem,
   generateMxArcChapterOutlinePlan,
   generateMxFullLifecycleArcScheduleMarkdown,
-  inferGameSystemArchetypeFromContext,
   inferNovelGenreFromText,
-  isGameSystemArchetypeId,
   normalizeNovelCharacterRoster,
   normalizeNovelForeshadowingPool,
   parseMxDocumentJson,
-  resolveGameSystemArchetype,
   resolveNovelGenreProfile,
-  synthesizeGameSystemDocOffline,
   synthesizeGenreNovelChapterOffline,
-  unwrapEconomyBundleForGameSystem,
   unwrapEconomyBundleForNarrative,
   type MxNovelCharacterStatusEntry,
   type MxNovelForeshadowingEntry,
@@ -1259,7 +1253,10 @@ async function resolveUpstreamNovelChainContext(
       }
     } else if (curNode.typeId === 'game.numerical' && !upstreamNumericalNode) {
       upstreamNumericalNode = { node: curNode, depth: cur.depth }
-    } else if (curNode.typeId === 'game.economy' && !upstreamEconomyOnlyNode) {
+    } else if (
+      (curNode.typeId === 'game.economy' || curNode.typeId === 'game.economyModel') &&
+      !upstreamEconomyOnlyNode
+    ) {
       upstreamEconomyOnlyNode = { node: curNode, depth: cur.depth }
     }
 
@@ -1388,25 +1385,10 @@ async function resolveUpstreamNovelChainContext(
     const rawText =
       (await readNodeTextWithFallback(numNode, ctx.readRunText)) ||
       (numNode.params.text?.trim() ?? '')
-    if (rawText && rawText !== '…') {
-      upstreamEconomyRawText = rawText
-    } else {
-      const wbJson = numNode.params.gameNumericalWorkbenchJson?.trim() ?? ''
-      let wb = createMxWorkbenchPreset(
-        (numNode.params.gameNumericalPreset as any) || 'short_drama_progression'
-      )
-      if (wbJson) {
-        try {
-          const parsedWb = JSON.parse(wbJson)
-          if (parsedWb && typeof parsedWb === 'object') wb = { ...wb, ...parsedWb }
-        } catch {
-          // ignore
-        }
-      }
-      const mxDoc = createMxFromTemplate('short_drama_reversal_loop')
-      mxDoc.workbench = wb
-      upstreamEconomyRawText = exportMxNarrativeProgressionBrief(wb, mxDoc)
-    }
+    const custom = numericalFromParams(numNode.params, numNode.title)
+    upstreamEconomyRawText = rawText?.includes('"numerical_bundle"')
+      ? rawText
+      : JSON.stringify(numericalBundle(custom, undefined, 0))
     numericalPassthroughValue =
       numRelPath && ctx.readRunText
         ? { kind: 'text', text: '', relativePath: numRelPath }
@@ -1421,6 +1403,8 @@ async function resolveUpstreamNovelChainContext(
       (await readNodeTextWithFallback(econ, ctx.readRunText)) || (econ.params.text?.trim() ?? '')
     if (rawText && rawText !== '…') {
       upstreamEconomyOnlyRawText = rawText
+    } else if (econ.typeId === 'game.economyModel') {
+      upstreamEconomyOnlyRawText = econ.params.gameEconomyModelJson?.trim()
     } else {
       const diagramRaw = econ.params.gameEconomyDiagramJson?.trim() ?? ''
       const parsedDoc = diagramRaw ? parseMxDocumentJson(diagramRaw) : null
@@ -3181,333 +3165,6 @@ export async function executeNovelGenerateNode(
     inheritedGalleryItems: upstreamChain.inheritedGalleryItems
   })
   return { ...baseOut, ...passthroughOutputs }
-}
-
-function unwrapIncomingChunkForGameSystem(
-  rawChunk: string,
-  upstreamNovelMeta?: {
-    novelGenreId?: string
-    worldBible?: string
-    stateLedger?: string
-    characterRosterJson?: string
-    foreshadowingJson?: string
-    totalChapters?: number
-    customStagesText?: string
-    customAxisProtagonist?: string
-    customAxisAntagonist?: string
-    customUnlockTerm?: string
-  }
-): string {
-  const trimmed = (rawChunk ?? '').trim()
-  if (!trimmed) return ''
-  // 1. 优先识别并解包上游 game.economy 数值工作台与 Machinations 载荷
-  const unwrappedEcon = unwrapEconomyBundleForGameSystem(trimmed)
-  if (unwrappedEcon !== trimmed) {
-    return unwrappedEcon
-  }
-  // 2. 识别上游 asset.novel 小说正文/大纲并提取 IP 角色卡池、境界阶梯、神兵道具与章节关卡表
-  if (trimmed.includes('【上游小说 IP（asset.novel）➔ 游戏系统策划案')) {
-    // cjk-ok
-    return trimmed
-  }
-  const looksLikeNovel =
-    !/#\s*系统概述|#\s*功能点设计/i.test(trimmed) && // cjk-ok
-    (Boolean(upstreamNovelMeta) ||
-      /小说名[：:]|【核心设定与人物档案】|【全书分卷与长线大纲】|第\s*\d+\s*(?:\/\s*\d+\s*)?章/.test(
-        trimmed
-      ) || // cjk-ok
-      trimmed.length >= 600)
-  if (
-    looksLikeNovel &&
-    (Boolean(upstreamNovelMeta) ||
-      /小说名[：:]|【核心设定|第\s*\d+\s*(?:\/\s*\d+\s*)?章/.test(trimmed)) // cjk-ok
-  ) {
-    const ipBlock = extractNovelIpContextForGameSystem({
-      novelText: trimmed,
-      ...upstreamNovelMeta
-    })
-    return ipBlock ? `${trimmed}\n\n${ipBlock}` : trimmed
-  }
-  return trimmed
-}
-
-/** 游戏系统策划案生成：打通上游经济系统（game.economy）与小说 IP（asset.novel），生成可直接喂给下游 ui.split 的系统策划案 */
-export async function executeGameSystemGenerateNode(
-  rawCtx: NodeExecuteContext
-): Promise<Record<string, GraphValue>> {
-  const ctx = await hydrateContextForTextConsumer(rawCtx)
-  const { node } = ctx
-  if (isAssetRefNode(node)) {
-    return executeTextAssetRefNode(ctx)
-  }
-
-  // 从画布拓扑识别直连的上游小说节点与经济系统节点，读取结构化世界观、人物名录与数值工作台
-  const doc = ctx.document
-  const directUpstreamNovelNode = doc?.edges
-    ? doc.edges
-        .filter((e) => e.target === node.id)
-        .map((e) => doc.nodes.find((n) => n.id === e.source))
-        .find((n) => n?.typeId === 'asset.novel' || n?.typeId === 'novel.outline')
-    : undefined
-  const directUpstreamEconomyNode = doc?.edges
-    ? doc.edges
-        .filter((e) => e.target === node.id)
-        .map((e) => doc.nodes.find((n) => n.id === e.source))
-        .find((n) => n?.typeId === 'game.numerical' || n?.typeId === 'game.economy')
-    : undefined
-  const upstreamEconomyDoc = (() => {
-    if (!directUpstreamEconomyNode) return undefined
-    const diagramRaw = directUpstreamEconomyNode.params.gameEconomyDiagramJson?.trim() ?? ''
-    if (diagramRaw) {
-      const parsed = parseMxDocumentJson(diagramRaw)
-      if (parsed) return parsed
-    }
-    const textRaw = directUpstreamEconomyNode.params.text?.trim() ?? ''
-    if (textRaw.includes('"machinations_economy_bundle"')) {
-      try {
-        const bundle = JSON.parse(textRaw) as { document?: unknown }
-        if (bundle.document) {
-          const parsed = parseMxDocumentJson(JSON.stringify(bundle.document))
-          if (parsed) return parsed
-        }
-      } catch {
-        // fallback below
-      }
-    }
-    if (directUpstreamEconomyNode.typeId === 'game.numerical') {
-      const mxDoc = createMxFromTemplate('roguelike_run')
-      const wbJson = directUpstreamEconomyNode.params.gameNumericalWorkbenchJson?.trim() ?? ''
-      let wb = createMxWorkbenchPreset(
-        (directUpstreamEconomyNode.params.gameNumericalPreset as any) || 'slay_the_spire_dbg'
-      )
-      if (wbJson) {
-        try {
-          const parsedWb = JSON.parse(wbJson)
-          if (parsedWb && typeof parsedWb === 'object') wb = { ...wb, ...parsedWb }
-        } catch {
-          // ignore
-        }
-      }
-      mxDoc.workbench = wb
-      return mxDoc
-    }
-    return createMxFromTemplate(
-      (directUpstreamEconomyNode.params.gameEconomyPreset as MxTemplateId) || 'roguelike_run'
-    )
-  })()
-  const upstreamNovelMeta = directUpstreamNovelNode
-    ? {
-        novelGenreId: directUpstreamNovelNode.params.novelGenre,
-        worldBible: directUpstreamNovelNode.params.novelWorldBible,
-        stateLedger: directUpstreamNovelNode.params.novelStateLedger,
-        characterRosterJson: directUpstreamNovelNode.params.novelCharacterRosterJson,
-        foreshadowingJson: directUpstreamNovelNode.params.novelForeshadowingJson,
-        totalChapters: directUpstreamNovelNode.params.novelTotalChapters,
-        customStagesText: directUpstreamNovelNode.params.novelCustomStagesText,
-        customAxisProtagonist: directUpstreamNovelNode.params.novelCustomAxisProtagonist,
-        customAxisAntagonist: directUpstreamNovelNode.params.novelCustomAxisAntagonist,
-        customUnlockTerm: directUpstreamNovelNode.params.novelCustomUnlockTerm
-      }
-    : undefined
-
-  const mentionSources = resolveMentionSources(ctx).map((s) => ({
-    ...s,
-    text: unwrapIncomingChunkForGameSystem(s.text, upstreamNovelMeta)
-  }))
-  const instructionRaw = node.params.generateInstruction?.trim() ?? ''
-  const instruction = expandInstructionMentions(instructionRaw, mentionSources)
-  const selected = selectIncomingValuesForInstruction(ctx, instructionRaw)
-
-  // 按端口语义读取：in-economy（经济系统数值契约）+ in（文本/小说累计章节合集）
-  const collectValueDocStrings = (vals: GraphValue[]): string[] => {
-    const out: string[] = []
-    for (const v of vals) {
-      if (v.kind === 'text' && v.text.trim()) {
-        out.push(v.text.trim())
-      } else if (v.kind === 'texts') {
-        const joined = v.items
-          .map((it) => {
-            const body = (it.text ?? '').trim()
-            if (!body) return ''
-            const title = (it.title ?? '').trim()
-            if (title && !body.startsWith(title) && !body.startsWith(`# ${title}`)) {
-              return `## ${title}\n${body}`
-            }
-            return body
-          })
-          .filter(Boolean)
-          .join('\n\n')
-        if (joined) out.push(joined)
-      } else {
-        for (const item of flattenTextValues([v])) {
-          if (item.text.trim()) out.push(item.text.trim())
-        }
-      }
-    }
-    return out
-  }
-
-  const incomingDocs: string[] = instructionHasMentions(instructionRaw)
-    ? []
-    : (() => {
-        const allPortVals = [
-          ...(ctx.inputs['in-economy'] ?? []),
-          ...(ctx.inputs['in-numerical'] ?? []),
-          ...(ctx.inputs.in ?? []),
-          ...selected
-        ]
-        const rawDocs = collectValueDocStrings(allPortVals)
-        const deduped: string[] = []
-        const seen = new Set<string>()
-        for (const d of rawDocs) {
-          const unwrapped = unwrapIncomingChunkForGameSystem(d, upstreamNovelMeta)
-          if (unwrapped && !seen.has(unwrapped)) {
-            seen.add(unwrapped)
-            deduped.push(unwrapped)
-          }
-        }
-        for (const s of mentionSources) {
-          const t = s.text.trim()
-          if (t && !seen.has(t)) {
-            seen.add(t)
-            deduped.push(t)
-          }
-        }
-        return deduped
-      })()
-  const incomingText = incomingDocs.filter(Boolean).join('\n\n')
-
-  const explicitArchetypeId = isGameSystemArchetypeId(node.params.gameSystemArchetype)
-    ? node.params.gameSystemArchetype
-    : undefined
-  const targetAspect =
-    node.params.gameSystemTargetAspect === '9:16' ||
-    node.params.gameSystemTargetAspect === '16:9' ||
-    node.params.gameSystemTargetAspect === '1:1'
-      ? node.params.gameSystemTargetAspect
-      : undefined
-  const isDefaultGameSysInstr =
-    !instruction.trim() ||
-    instruction.trim() === defaultGameSystemUserPrompt('zh-CN').trim() ||
-    instruction.trim() === defaultGameSystemUserPrompt('en-US').trim()
-  const customInstruction = isDefaultGameSysInstr ? '' : instruction.trim()
-
-  if (!ctx.generateText) {
-    const localText = normalizeLocalScreenplayText(node.params.text)
-    const hasRichUpstreamOrArchetype =
-      Boolean(explicitArchetypeId) ||
-      Boolean(directUpstreamEconomyNode) ||
-      Boolean(directUpstreamNovelNode) ||
-      incomingText.includes('【上游经济系统（game.economy）➔ 游戏系统策划案') || // cjk-ok
-      incomingText.includes('【上游小说 IP（asset.novel）➔ 游戏系统策划案') // cjk-ok
-    if (hasRichUpstreamOrArchetype) {
-      const inferredArch =
-        explicitArchetypeId ??
-        inferGameSystemArchetypeFromContext({
-          prompt: customInstruction || incomingText,
-          novelGenre: upstreamNovelMeta?.novelGenreId,
-          economyPreset: upstreamEconomyDoc?.templateId,
-          workbenchPreset: upstreamEconomyDoc?.workbench?.activePresetId
-        })
-      const offlineDoc = synthesizeGameSystemDocOffline({
-        archetypeId: inferredArch,
-        customInstruction,
-        incomingText,
-        wb: upstreamEconomyDoc?.workbench,
-        targetAspect
-      })
-      return await persistScreenplayGeneration(ctx, offlineDoc)
-    }
-    const text = customInstruction || incomingText || localText || instruction.trim()
-    if (!text.trim()) return dualTextGalleryOutputs([], '')
-    return await persistScreenplayGeneration(ctx, text)
-  }
-
-  if (ctx.signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError')
-  }
-
-  const localDraft = normalizeLocalScreenplayText(node.params.text)
-  // 底稿并入：指令为空且 text 非空时，以底稿为基础扩写。若 text 就是上次生成产物
-  // （rerun 场景），不并入，保持「重新生成」语义、避免输出反复自喂漂移。
-  const draftIsPreviousOutput = isDraftFromPreviousGeneration(
-    localDraft,
-    node.params.generatedTexts
-  )
-  // 若 Agent/用户已直接把完整 Markdown 策划案写入 params.text（非上次生成缓存且具备多级标题与正文的成稿），
-  // 直接持久化落盘到 Cache/Texts 并返回，避免无意义地再跑一次 5 分钟的 LLM 重生覆盖掉已写好的 GDD。
-  if (
-    localDraft &&
-    !draftIsPreviousOutput &&
-    localDraft.length >= 200 &&
-    /^#{1,3}\s+\S/m.test(localDraft)
-  ) {
-    return await persistScreenplayGeneration(ctx, localDraft)
-  }
-  let userPrompt: string
-  if (customInstruction) {
-    userPrompt = customInstruction
-  } else if (localDraft && !draftIsPreviousOutput) {
-    const lead =
-      ctx.locale === 'en'
-        ? 'Below is an existing human-readable draft of the game system design document. Expand and complete it into a deliverable version, preserving its structure and decisions:'
-        : '以下是已有人类可读的策划案底稿，请在其结构与既有决策的基础上扩写、补全为完整交付版（不要推翻底稿结论）：' // cjk-ok
-    userPrompt = `${defaultGameSystemUserPrompt(ctx.locale)}\n\n${lead}\n\n${localDraft}`
-  } else {
-    userPrompt = defaultGameSystemUserPrompt(ctx.locale)
-  }
-
-  const activeArchetypeId =
-    explicitArchetypeId ??
-    inferGameSystemArchetypeFromContext({
-      prompt: customInstruction || incomingText,
-      novelGenre: upstreamNovelMeta?.novelGenreId,
-      economyPreset: upstreamEconomyDoc?.templateId,
-      workbenchPreset: upstreamEconomyDoc?.workbench?.activePresetId
-    })
-  const arch = resolveGameSystemArchetype(activeArchetypeId)
-  const hasCombatOrUpstreamModel =
-    Boolean(explicitArchetypeId && explicitArchetypeId !== 'universal_full_ui') ||
-    Boolean(directUpstreamEconomyNode) ||
-    Boolean(directUpstreamNovelNode) ||
-    arch.id !== 'universal_full_ui'
-  const archetypeDirective =
-    customInstruction && !hasCombatOrUpstreamModel
-      ? [
-          `【工程交付完备度约束（供下游 ui.split / ui.gen 自动拆图使用）】`, // cjk-ok
-          `- 领域与模块边界：严格以用户主需求的业务/教学/仿真/产品定位及界面划分为准，严禁混入与主需求无关的战斗、境界突破、宿敌数值或概率抽卡模块。`, // cjk-ok
-          `- 章节与界面拆图规范：确保包含完整系统概述、可验收目标、带 P0/P1/P2 与异常边界的功能设计、包含 ASCII 字符框线草图与 9-slice 九宫格 PSD 分层规范的 UI 布局设计（默认画幅 ${targetAspect ?? arch.defaultScreens[0]?.aspectRatio ?? '16:9'}）、交互反馈规范及业务数据配置表。` // cjk-ok
-        ].join('\n')
-      : [
-          `【本案系统原型约束：${arch.icon} ${arch.labelZh}（${arch.id}）】`, // cjk-ok
-          `- 核心玩法/交互闭环：${arch.coreLoopZh}`, // cjk-ok
-          `- 核心体验目标：${arch.playerGoalZh}`, // cjk-ok
-          `- 必备功能模块：${arch.defaultFeatures.map((f) => `${f.code || f.id}《${f.nameZh}》(${f.priority})`).join('、')}`, // cjk-ok
-          `- 必备 UI 界面清单（供下游 ui.split 拆分）：${arch.defaultScreens.map((s) => `《${s.titleZh}》(${s.screenKind}/${targetAspect ?? s.aspectRatio})`).join('、')}` // cjk-ok
-        ].join('\n')
-
-  let prompt = incomingText ? `${userPrompt.trim()}\n\n${incomingText}` : userPrompt
-  if (archetypeDirective) {
-    prompt = `${prompt.trim()}\n\n${archetypeDirective}`
-  }
-  const system = resolveGameSystemSystemPrompt(node.params.generateSystemPrompt, ctx.locale)
-
-  const result = await ctx.generateText({
-    prompt,
-    system,
-    model: node.params.generateModel || undefined,
-    providerInstanceId: node.params.generateProviderInstanceId || undefined
-  })
-  if (ctx.signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError')
-  }
-  const text = result.text.trim()
-  if (!text)
-    throw fail(SHARED_ERRORS.resultMissing, {
-      what: { zh: '游戏系统策划案', en: 'game system design document' }
-    }) // cjk-ok 双语错误数据（zh/en，由 errors/catalog 统一格式化）
-
-  return await persistScreenplayGeneration(ctx, text)
 }
 
 async function collectImageUrlsForPrompt(

@@ -83,10 +83,6 @@ export function isDirectorProcessingNode(
   return node.typeId === 'asset.motion' && isProcessingAssetNode(node)
 }
 
-export function isUiSplitNode(node: Pick<GraphNode, 'typeId'>): boolean {
-  return node.typeId === 'ui.split'
-}
-
 /** 批量子图编排节点：执行时可能入队多份子图。 */
 export function isBatchSubgraphCookNode(_node: Pick<GraphNode, 'typeId'>): boolean {
   return false
@@ -269,10 +265,6 @@ export function isIconPackEditorNode(node: Pick<GraphNode, 'typeId'>): boolean {
   return node.typeId === 'image.iconPack'
 }
 
-export function isLayerSplitEditorNode(node: Pick<GraphNode, 'typeId'>): boolean {
-  return node.typeId === 'image.layerSplit'
-}
-
 export function isCutoutNode(node: NodeRoleTarget): boolean {
   return (
     node?.typeId === 'image.cutout' ||
@@ -291,24 +283,14 @@ export function isComicPageNode(node: Pick<GraphNode, 'typeId'>): boolean {
   return node.typeId === 'comic.page'
 }
 
-const GAME_IMAGE_ASSET_NODE_TYPE_IDS = new Set(['game.pbrTile', 'game.spriteProp', 'game.vfxAlpha'])
-
-const GAME_PRODUCTION_NODE_TYPE_IDS = new Set([
-  'game.pbrTile',
-  'game.spriteProp',
-  'game.vfxAlpha',
+export const GAME_PRODUCTION_NODE_TYPE_IDS = new Set([
   'game.audioDsp',
-  'game.levelMap',
   'game.economy',
-  'game.numerical'
+  'game.economyModel',
+  'game.numerical',
+  'game.build'
 ])
 
-/** 游戏图像资产加工节点（无缝瓦片与PBR / 精灵描边与物件 / 2D特效去黑底） */
-export function isGameImageAssetNode(node: Pick<GraphNode, 'typeId'> | null | undefined): boolean {
-  return typeof node?.typeId === 'string' && GAME_IMAGE_ASSET_NODE_TYPE_IDS.has(node.typeId)
-}
-
-/** 游戏生产工坊节点（无缝瓦片 / UI容器 / 精灵物件 / 特效去黑底 / 音频工坊 / 关卡拓扑） */
 export function isGameProductionNode(node: Pick<GraphNode, 'typeId'> | null | undefined): boolean {
   return typeof node?.typeId === 'string' && GAME_PRODUCTION_NODE_TYPE_IDS.has(node.typeId)
 }

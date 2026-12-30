@@ -19,8 +19,7 @@ import {
   newestModelSelectedId,
   newestTextSelectedId,
   newestVideoSelectedId,
-  newestVoiceSelectedId,
-  pickImageItem
+  newestVoiceSelectedId
 } from './gallery'
 
 /** 预览/汇总时按路径补全文；无 readRunText 或无路径则原样返回 */
@@ -63,41 +62,19 @@ export function resolveGalleryOutputsFromNodeParams(
       return {
         id: item.id,
         ...(resolvedTitle ? { title: resolvedTitle } : {}),
-        ...(item.layerPrompt ? { layerPrompt: item.layerPrompt } : {}),
         dataUrl: item.dataUrl ?? '',
         relativePath: item.relativePath,
         createdAt: item.createdAt
       }
     })
-    const selectedId =
-      params.selectedImageId?.trim() ||
-      (options?.typeId === 'ui.gen'
-        ? items.find((item) => item.title?.startsWith('\u5e95\u56fe\u00b7'))?.id
-        : undefined) ||
-      newestImageSelectedId(items)
-    if (options?.typeId === 'ui.gen') {
-      const picked = pickImageItem(items, selectedId)
-      const layerPrompt =
-        picked?.layerPrompt?.trim() || params.uiSelectedLayerPrompt?.trim() || undefined
-      const outSelected: GraphValue | undefined = picked
-        ? {
-            kind: 'image',
-            id: picked.id,
-            ...(picked.title ? { title: picked.title } : {}),
-            ...(layerPrompt ? { layerPrompt } : {}),
-            dataUrl: picked.dataUrl || '',
-            createdAt: picked.createdAt,
-            ...(picked.relativePath ? { relativePath: picked.relativePath } : {})
-          }
-        : undefined
-      return {
-        out: { kind: 'images', items },
-        'out-all': { kind: 'images', items },
-        ...(outSelected ? { 'out-selected': outSelected } : {})
-      }
-    }
+    const selectedId = params.selectedImageId?.trim() || newestImageSelectedId(items)
     const base = dualImageGalleryOutputs(items, selectedId)
-    if (options?.typeId === 'game.economy' || options?.typeId === 'game.numerical') {
+    if (
+      options?.typeId === 'game.economyModel' ||
+      options?.typeId === 'game.economy' ||
+      options?.typeId === 'game.build' ||
+      options?.typeId === 'game.numerical'
+    ) {
       const econRel =
         typeof params.previewRelativePath === 'string' ? params.previewRelativePath.trim() : ''
       const econText = typeof params.text === 'string' ? params.text.trim() : ''
@@ -180,10 +157,6 @@ export function resolveGalleryOutputsFromNodeParams(
       id: item.id,
       title: item.title,
       text: item.text ?? '',
-      ...(item.cleanPrompt ? { cleanPrompt: item.cleanPrompt } : {}),
-      ...(item.screenKind ? { screenKind: item.screenKind } : {}),
-      ...(item.aspectRatio ? { aspectRatio: item.aspectRatio } : {}),
-      ...(item.layerPrompt ? { layerPrompt: item.layerPrompt } : {}),
       relativePath: item.relativePath,
       createdAt: item.createdAt
     }))
@@ -212,9 +185,6 @@ export function resolveGalleryOutputsFromNodeParams(
       }
     }
     const selectedId = params.selectedTextId?.trim() || newestTextSelectedId(items)
-    if (options?.typeId === 'ui.split') {
-      return { out: { kind: 'texts', items } }
-    }
     const dual = dualTextGalleryOutputs(items, selectedId)
     const isOutlineNode =
       options?.typeId === 'novel.outline' ||

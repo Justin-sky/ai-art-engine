@@ -116,8 +116,6 @@ const LIVE_CANVAS_PARAM_KEYS = new Set([
   'generateDuration',
   'generateAudio',
   'generateFrameMode',
-  'imageLayerSplit',
-  'layerSplitPsdRelativePath',
   'notes',
   'filmStoryboard',
   'filmSourceHash',
@@ -145,7 +143,7 @@ const LIVE_CANVAS_PARAM_KEYS = new Set([
   'novelForeshadowingJson',
   'gameEconomySimSummary',
   'gameNumericalReport',
-  'gameSystemQaReport'
+  'gameBuildReport'
 ])
 
 function slimLiveCanvasParams(params: Partial<GraphNodeParams>): Partial<GraphNodeParams> | null {

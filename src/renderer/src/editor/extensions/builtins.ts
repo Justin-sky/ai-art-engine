@@ -13,7 +13,7 @@ import WorkspaceToolbar from '../../components/WorkspaceToolbar.vue'
  * 各资源编辑器体积大且依赖 editor/graph 模型，必须异步加载：
  * 1) 避免与主编辑器互相静态引用形成循环依赖；
  * 2) 打开对应 dock 面板时才加载，减小首屏体积。
- * 注意：不得改回静态 import，否则 EditorDiveChildHost / EditorDiveUiSplitView
+ * 注意：不得改回静态 import，否则 EditorDiveChildHost
  * 中的动态导入将无法拆包。
  */
 const AssetEditor = defineAsyncComponent(() => import('../../components/AssetEditor.vue'))

@@ -272,6 +272,8 @@ export interface MxSettings {
 
 export interface MxDocument {
   schema: 'mx@2'
+  /** Preserve an embedded model for imports. Mechanics always execute the mx@2 graph. */
+  economy?: import('./economy/model').EconomyPlan
   title: string
   description?: string
   templateId?: string
@@ -318,6 +320,8 @@ type ExprNode =
   | { t: 'call'; fn: string; args: ExprNode[] }
 
 export interface MxExprContext {
+  /** Observe evaluated branches only. The editor must not replay random or skipped branches. */
+  observe?: (node: Readonly<ExprNode>, value: number) => void
   vars: Record<string, number>
   arrays?: Record<string, number[] | number[][]>
   rng: () => number
@@ -581,6 +585,12 @@ function evalFlatValues(args: ExprNode[], ctx: MxExprContext): number[] {
 }
 
 function evalAst(node: ExprNode, ctx: MxExprContext): number {
+  const result = evaluateNode(node, ctx)
+  ctx.observe?.(node, result)
+  return result
+}
+
+function evaluateNode(node: ExprNode, ctx: MxExprContext): number {
   switch (node.t) {
     case 'num':
       return node.v
@@ -966,7 +976,9 @@ const KNOWN_MX_FUNCTIONS = new Set([
  */
 export function validateMxFormula(
   formula: string | undefined,
-  kind: 'resource' | 'state' | 'register' | 'end' = 'resource'
+  kind: 'resource' | 'state' | 'register' | 'end' = 'resource',
+  /** Other clocks that share the expression grammar must declare native aliases explicitly. */
+  includeImplicitVariables = false
 ): MxFormulaValidation {
   const s = (formula ?? '').trim()
   if (!s) return { valid: true, referencedVars: [] }
@@ -1037,9 +1049,7 @@ export function validateMxFormula(
       if (
         low !== 'pi' &&
         low !== 'e' &&
-        low !== 'step' &&
-        low !== 't' &&
-        low !== 'self' &&
+        (includeImplicitVariables || (low !== 'step' && low !== 't' && low !== 'self')) &&
         low !== 'true' &&
         low !== 'false'
       ) {
@@ -6213,7 +6223,7 @@ export function generateMxAgentWithAi(
       : `${pick.name} ${existingCount + 1}`
   }
 
-  let interactiveIds = doc.nodes.filter((n) => n.trigger === 'interactive').map((n) => n.id)
+  const interactiveIds = doc.nodes.filter((n) => n.trigger === 'interactive').map((n) => n.id)
   if (!interactiveIds.length) {
     // 若图中还没有任何 Interactive 节点，挑选前 2 个 Source / Converter 转为 Interactive 供 Agent 操控
     const actionable = doc.nodes.filter(
@@ -11669,7 +11679,7 @@ export function applyMxDiagnosticQuickFixInPlace(
 
         let changed = false
         let focusEdgeId: string | undefined
-        let focusNodeId: string | undefined = cp.id
+        const focusNodeId: string | undefined = cp.id
         if (cp.trigger === 'automatic') {
           cp.trigger = 'passive'
           changed = true
@@ -12708,7 +12718,7 @@ export function normalizeMxDocument(raw: unknown): MxDocument {
   const nodes = (Array.isArray(r.nodes) ? r.nodes : [])
     .map((item, idx) => {
       if (!item || typeof item !== 'object') return null
-      const n = item as Record<string, any>
+      const n = item as MxNode & Record<string, unknown>
       const rawKind = String(n.kind ?? n.type ?? '')
         .toLowerCase()
         .trim()
@@ -12796,7 +12806,7 @@ export function normalizeMxDocument(raw: unknown): MxDocument {
   const normalizedRawEdges = rawEdges
     .map((item, idx) => {
       if (!item || typeof item !== 'object') return null
-      const e = item as Record<string, any>
+      const e = item as MxEdge & Record<string, unknown>
       const id = typeof e.id === 'string' && e.id.trim() ? e.id.trim() : `e_${idx + 1}`
       const from = String(e.from ?? e.source ?? e.sourceId ?? '').trim()
       const to = String(e.to ?? e.target ?? e.targetId ?? '').trim()
@@ -13009,6 +13019,7 @@ export function normalizeMxDocument(raw: unknown): MxDocument {
   return {
     schema: 'mx@2',
     title: String(r.title ?? base.title),
+    ...(r.economy ? { economy: r.economy as MxDocument['economy'] } : {}),
     description: r.description,
     templateId: isXianxiaLifespanDoc ? 'xianxia_lifespan_alchemy' : r.templateId,
     resources: resolvedResources,

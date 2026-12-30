@@ -2,14 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildGameGraphPlanFromSpec,
   buildSpritePrompt,
-  buildUiSuiteGraphPlanFromPrompt,
   inferGameSpecFromKeywords,
-  inferUiStylePresetFromPrompt,
-  isOneSentenceUiSuitePrompt,
   normalizeGameSpec,
   ONE_SENTENCE_GAME_GENRES,
   ONE_SENTENCE_GAME_NODE_KEYS,
-  ONE_SENTENCE_UI_SUITE_NODE_KEYS,
   type GameSpec
 } from '../src/shared/gameAssets/oneSentenceGameSpec'
 import { materializeGraphPlan } from '../src/shared/graph'
@@ -17,7 +13,6 @@ import { compilePlayableGameSandboxHtml } from '../src/shared/gameAssets'
 import {
   autoKeySpriteBackground,
   downscaleRgbaToMaxEdge,
-  executeGamePbrTileNode,
   PLAYABLE_SPRITE_MAX_EDGE,
   prepareSandboxSprite
 } from '../src/shared/graph/execute/gameNodes'
@@ -188,7 +183,7 @@ describe('buildGameGraphPlanFromSpec', () => {
     }
   }
 
-  it('builds sprite, tile PBR, level map and audio DSP nodes for the game workflow', () => {
+  it('builds sprite images and audio DSP nodes for the game workflow', () => {
     const spec = normalizeGameSpec(
       {
         genre: 'avg_dialogue',
@@ -203,8 +198,6 @@ describe('buildGameGraphPlanFromSpec', () => {
     const sprites = doc.nodes.filter((n) => n.typeId === 'asset.image')
     expect(sprites).toHaveLength(3)
     for (const sprite of sprites) expect(sprite.params.generateAspectRatio).toBe('1:1')
-    expect(doc.nodes.some((n) => n.typeId === 'game.pbrTile')).toBe(true)
-    expect(doc.nodes.some((n) => n.typeId === 'game.levelMap')).toBe(true)
     expect(doc.nodes.some((n) => n.typeId === 'game.audioDsp')).toBe(true)
   })
 
@@ -470,7 +463,7 @@ describe('MCP access', () => {
   })
 })
 
-describe('sandbox & UI suite contracts', () => {
+describe('sandbox lifecycle', () => {
   it('includes aiart:playable-lifecycle and visibilitychange auto-pause in compiled sandbox HTML', () => {
     const compiled = compilePlayableGameSandboxHtml({
       title: 'Lifecycle Test',
@@ -481,36 +474,5 @@ describe('sandbox & UI suite contracts', () => {
     expect(compiled.html).toContain('visibilitychange')
     expect(compiled.html).toContain('syncSandboxPaused')
     expect(compiled.html).toContain('cancelAnimationFrame(rafId)')
-  })
-
-  it('materializes a Genshin-style UI suite pipeline (ui.split -> ui.gen -> image.layerSplit) from a single sentence ("生成原神风格全套UI")', async () => {
-    const prompt = '生成原神风格全套UI' // cjk-ok
-    expect(isOneSentenceUiSuitePrompt(prompt)).toBe(true)
-    expect(inferUiStylePresetFromPrompt(prompt)).toBe('celestial_star_gold')
-
-    const deps = fakeDeps()
-    const created = await createOneSentenceGame({ prompt }, deps)
-    expect(created.ok).toBe(true)
-    const plan = deps.commit.mock.calls[0]![0].plan
-    const mat = materializeGraphPlan(plan)
-    expect(mat.ok).toBe(true)
-    expect(mat.warnings).toEqual([])
-
-    const uiBuilt = buildUiSuiteGraphPlanFromPrompt(prompt)
-    expect(uiBuilt.stylePreset).toBe('celestial_star_gold')
-    expect(ONE_SENTENCE_UI_SUITE_NODE_KEYS.uiLayerSplit).toBe('ui_layer_split')
-
-    const sysNodes = mat.document!.nodes.filter((n) => n.typeId === 'asset.gameSystem')
-    const uiSplitNodes = mat.document!.nodes.filter((n) => n.typeId === 'ui.split')
-    const uiGenNodes = mat.document!.nodes.filter((n) => n.typeId === 'ui.gen')
-    const layerSplitNodes = mat.document!.nodes.filter((n) => n.typeId === 'image.layerSplit')
-
-    expect(sysNodes).toHaveLength(1)
-    expect(uiSplitNodes).toHaveLength(1)
-    expect(uiGenNodes).toHaveLength(1)
-    expect(layerSplitNodes).toHaveLength(1)
-
-    expect(uiGenNodes[0]!.params.generateTransparentBg).toBe(true)
-    expect(mat.document!.edges).toHaveLength(3)
   })
 })

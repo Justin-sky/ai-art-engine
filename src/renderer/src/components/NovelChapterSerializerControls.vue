@@ -328,7 +328,7 @@ function spawnNextChapterNode(): void {
     linkSources.push({ nodeId: cur.id, portId: 'out', targetPort: 'in-outline' })
     for (const edge of incoming) {
       const src = graphEditorHosts.getNode(props.hostId, edge.sourceNodeId)
-      if (src?.typeId === 'game.economy') {
+      if (src?.typeId === 'game.economy' || src?.typeId === 'game.economyModel') {
         linkSources.push({ nodeId: src.id, portId: 'out-text', targetPort: 'in-economy' })
       } else if (src?.typeId === 'game.numerical') {
         linkSources.push({ nodeId: src.id, portId: 'out-text', targetPort: 'in-numerical' })

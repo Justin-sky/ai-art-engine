@@ -1,0 +1,449 @@
+.sim-ui {
+  --sim-accent: color-mix(in srgb, var(--text) 21%, #08aa91);
+  --sim-tint: color-mix(in srgb, var(--sim-accent) 10%, var(--bg-panel));
+  --sim-dim: color-mix(in srgb, var(--text) 69%, var(--bg-panel));
+  --sim-warn: color-mix(in srgb, var(--text) 23%, #ed7044);
+  color: var(--text);
+  font-size: 13px;
+  text-align: start;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  min-height: 0;
+}
+.sim-ui * {
+  box-sizing: border-box;
+}
+.sim-ui :is(h2, h3, h4, p) {
+  margin: 0;
+}
+.sim-ui h2 {
+  font-size: 22px;
+  letter-spacing: -0.3px;
+}
+.sim-ui h3 {
+  font-size: 16px;
+}
+.sim-ui :is(button, input:not([type='checkbox']), select, textarea) {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  min-height: 31px;
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+}
+.sim-ui label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--sim-dim);
+  min-width: 0;
+}
+.sim-ui textarea {
+  resize: vertical;
+}
+.sim-ui :is(button, summary) {
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sim-ui button {
+  background: var(--bg-panel);
+  font-weight: 500;
+}
+.sim-ui summary {
+  white-space: normal;
+  padding-block: 6px;
+  font-size: 12px;
+  color: var(--sim-accent);
+}
+.sim-ui button.active,
+.sim-ui button:hover:enabled {
+  color: var(--sim-accent);
+  background: var(--sim-tint);
+  border-color: var(--sim-accent);
+}
+.sim-ui :is(input, button, select, textarea):focus-visible {
+  outline: 2px solid var(--sim-accent);
+  outline-offset: 1px;
+}
+.sim-ui button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sim-ui button.sim-primary {
+  background: #087b6c;
+  border-color: #087b6c;
+  color: white;
+  font-weight: 650;
+}
+.sim-ui button.sim-primary:hover:enabled {
+  background: #078876;
+  color: white;
+}
+.sim-ui button.danger:hover:enabled {
+  color: var(--sim-warn);
+  border-color: var(--sim-warn);
+}
+.sim-ui :is(.mono, code) {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.sim-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  container: numeric/inline-size;
+}
+.sim-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  white-space: nowrap;
+  container: numhead/inline-size;
+}
+.sim-head.docked {
+  background: none;
+  padding: 0;
+  flex: 1;
+  border: 0;
+  height: 100%;
+}
+.sim-head > * {
+  flex: none;
+}
+.sim-head button {
+  min-height: 28px;
+  padding: 4px 9px;
+}
+.sim-head .sim-title {
+  flex: 0 1 340px;
+  min-width: 90px;
+  text-overflow: ellipsis;
+  font-weight: 620;
+}
+.sim-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 6px;
+}
+.sim-brand b,
+.sim-value {
+  color: var(--sim-accent);
+  font-size: 14px;
+  font-weight: 650;
+}
+.sim-flex,
+.sim-ui .grow {
+  flex: 1;
+  min-width: 0;
+}
+.sim-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.sim-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 18px 10px;
+  width: 172px;
+  overflow: auto;
+  flex: none;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+}
+.sim-nav button,
+.sim-ui button.sim-jump {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-color: transparent;
+  font-size: 13px;
+  text-align: start;
+}
+.sim-nav button.active,
+.sim-nav button:hover:enabled {
+  border-color: transparent;
+  background: var(--sim-tint);
+  font-weight: 640;
+}
+.sim-nav i,
+.sim-jump i {
+  font:
+    600 15px/1.25 ui-monospace,
+    Consolas,
+    monospace;
+  width: 22px;
+  text-align: center;
+  color: var(--sim-accent);
+}
+.sim-nav small,
+.sim-jump b {
+  margin-left: auto;
+  color: var(--sim-dim);
+}
+.sim-nav button:last-child {
+  margin-top: auto;
+}
+.sim-main {
+  flex: 1;
+  overflow: auto;
+  min-width: 0;
+  scrollbar-gutter: stable;
+}
+.sim-content {
+  max-width: 1370px;
+  margin-inline: auto;
+  padding: clamp(16px, 2.6vw, 42px);
+}
+.sim-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 14px;
+}
+.sim-line,
+.sim-inline,
+.sim-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.sim-ui .sim-line > input:not([type='checkbox']):not(.grow),
+.sim-ui .sim-line > input[type='search']:not(.grow) {
+  width: min(220px, 100%);
+  flex: 0 1 auto;
+}
+.sim-ui .sim-line > input[type='number']:not(.grow) {
+  width: min(135px, 100%);
+}
+.mx-eco .sim-ui button.active,
+.mx-eco .sim-ui button[aria-pressed='true'] {
+  color: var(--sim-accent);
+  border-color: var(--sim-accent);
+  background: var(--sim-tint);
+}
+.mx-eco .sim-ui button.sim-primary {
+  background: #087d70;
+  border-color: #087d70;
+  color: #fff;
+}
+.sim-line > :is(h2, h3, h4):first-child {
+  margin-right: auto;
+}
+.sim-line .sim-select {
+  min-width: min(250px, 100%);
+  max-width: 100%;
+}
+.sim-row {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+}
+.sim-row button {
+  background: none;
+  border: 0;
+  padding: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sim-row code {
+  max-width: 52%;
+  color: var(--sim-accent);
+}
+.sim-ui .sim-search {
+  width: min(280px, 100%);
+}
+.sim-cards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+}
+.sim-card,
+.sim-step,
+.sim-empty,
+.sim-error,
+.sim-tip,
+.sim-vars {
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  min-width: 0;
+}
+.sim-step {
+  background: var(--bg);
+}
+.sim-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+}
+.sim-ui button.sim-jump {
+  font-size: 15px;
+  padding: 0 4px;
+}
+.sim-jump b {
+  font-size: 21px;
+}
+.sim-ui .sim-add {
+  border-style: dashed;
+  color: var(--sim-accent);
+}
+.sim-note,
+.sim-vars {
+  color: var(--sim-dim);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.sim-tip,
+.sim-sub {
+  background: var(--sim-tint);
+}
+.sim-vars {
+  padding: 5px 12px;
+}
+.sim-vars code {
+  padding: 4px 7px;
+  background: var(--bg);
+  border-radius: 4px;
+}
+.sim-error {
+  color: var(--sim-warn);
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--sim-warn) 7%, var(--bg-panel));
+  font-size: 12px;
+}
+.sim-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 15px;
+  padding: 42px 15px;
+  color: var(--sim-dim);
+  border-style: dashed;
+}
+.sim-scroll {
+  overflow: auto;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.sim-table {
+  font-size: 12px;
+  line-height: 1.5;
+  border-collapse: collapse;
+  background: var(--bg-panel);
+  width: 100%;
+  text-align: start;
+}
+.sim-table :is(th, td) {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+}
+.sim-table th {
+  background: var(--sim-tint);
+  color: var(--sim-dim);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sim-table tr:last-child td {
+  border-bottom: 0;
+}
+.sim-table .sim-line {
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+.sim-table input:not([type='checkbox']) {
+  min-width: 106px;
+  width: 100%;
+}
+.sim-table input.sim-unit {
+  min-width: 50px;
+  width: 68px;
+}
+.sim-table .sim-formula {
+  min-width: 230px;
+  width: 38%;
+}
+.sim-ui .sim-ref {
+  font-size: 11px;
+  color: var(--sim-accent);
+  padding: 0 5px;
+  min-height: 22px;
+  border: 0;
+}
+.sim-ui .sim-code {
+  width: 100%;
+  min-height: 45vh;
+  white-space: pre;
+  tab-size: 2;
+}
+.sim-track {
+  height: 5px;
+  background: var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.sim-track > div {
+  height: 100%;
+  background: var(--sim-accent);
+}
+@container numhead (max-width:830px) {
+  .sim-info {
+    display: none;
+  }
+}
+@container numhead (max-width:605px) {
+  .sim-brand {
+    display: none;
+  }
+  .sim-head button {
+    padding-inline: 6px;
+  }
+}
+@container numeric (max-width:810px) {
+  .sim-body {
+    flex-direction: column;
+  }
+  .sim-nav {
+    flex-direction: row;
+    width: 100%;
+    padding: 6px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .sim-nav button {
+    padding: 5px 8px;
+    gap: 6px;
+    min-width: max-content;
+  }
+  .sim-nav i {
+    display: none;
+  }
+  .sim-content {
+    padding: 14px;
+  }
+}

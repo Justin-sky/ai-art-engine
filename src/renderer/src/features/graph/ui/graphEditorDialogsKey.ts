@@ -11,9 +11,6 @@ import type {
   ImageGridSplitState,
   IconPackState,
   ImageCutoutState,
-  ImageLayerSplitState,
-  ImageLayerSplitNestedRequest,
-  ImageLayerSplitRepairRequest,
   ImageMatteState,
   ImageRedrawState,
   ImageUpscaleState,
@@ -269,22 +266,6 @@ export type GraphEditorDialogsApi = {
     /** 最近一次运行产出的帧序列 sheet 工程相对路径（'' = 尚未产出） */
     setupAnimSheetPath: string
   }
-  layerSplit: {
-    open: boolean
-    setup: ImageLayerSplitState | null
-    sourceUrl: string
-    sourceLoading: boolean
-    layerUrls: Record<string, string>
-    generateModel: string
-    generateProviderInstanceId: string
-    repairModel: string
-    repairProviderInstanceId: string
-    splitting: boolean
-    splitError: string
-    repairing: boolean
-    repairError: string
-    repairDoneMessage: string
-  }
   closeTextNotepad: () => void
   saveTextNotepad: (text: string) => void
   closeSelectImage: () => void
@@ -398,13 +379,6 @@ export type GraphEditorDialogsApi = {
   }) => void | Promise<void>
   /** dive 面包屑回退前结束 2D 舞台编辑，补记撤销命令 */
   flushStage2d: () => void
-  closeLayerSplit: () => void
-  previewLayerSplit: (payload: unknown) => void
-  saveLayerSplit: (payload: unknown) => void
-  splitSelectedLayerSplit: (payload: ImageLayerSplitNestedRequest) => void | Promise<void>
-  repairSelectedLayerSplit: (payload: ImageLayerSplitRepairRequest) => void | Promise<void>
-  /** dive 面包屑回退前提交图层拆分的实时预览编辑，补记撤销命令 */
-  flushLayerSplit: () => void
 }
 
 export const graphEditorDialogsKey: InjectionKey<GraphEditorDialogsApi> =

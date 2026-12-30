@@ -1,5 +1,6 @@
 import type { GraphNodeParams } from '@shared/graph/types'
 import {
+  readMxDiagramJson,
   resolveGameSimulationSettings,
   type GameSimulationSettings
 } from '@shared/gameAssets/gameSimulationSettings'
@@ -12,7 +13,7 @@ import {
 import type { MxStudioStore } from './mxStudioStore'
 
 export function readMechanicsDocument(params: GraphNodeParams): MxDocument {
-  const raw = params.gameEconomyDiagramJson?.trim()
+  const raw = readMxDiagramJson(params)
   const doc = raw
     ? normalizeMxDocument(JSON.parse(raw))
     : createMxFromTemplate(params.gameEconomyPreset ?? 'roguelike_run')
@@ -39,7 +40,7 @@ export function simulationParamPatch(
     seed: 'gameEconomySeed'
   }
   const patch: Partial<GraphNodeParams> = { [fields[key]]: next }
-  const raw = params.gameEconomyDiagramJson?.trim()
+  const raw = readMxDiagramJson(params)
   // An explicit 20 must survive the legacy duration fallback on template nodes.
   if (!raw && !(key === 'steps' && next === 20)) return patch
   try {

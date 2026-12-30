@@ -7,8 +7,6 @@ import {
   exportWebCssNineSliceSnippet,
   sliceNinePatchRegionsRgba
 } from '../src/shared/gameAssets/uiNineSlice'
-import { executeGamePbrTileNode } from '../src/shared/graph/execute/gameNodes'
-import type { NodeExecuteContext } from '../src/shared/graph/execute/types'
 
 function createTestUiPanelRgba(width = 64, height = 48): Uint8ClampedArray {
   const rgba = new Uint8ClampedArray(width * height * 4)
@@ -104,47 +102,5 @@ describe('UI Container & 9-Slice Practicality Upgrade', () => {
     const webCss = exportWebCssNineSliceSnippet(manifest, { stretchMode: 'stretch' })
     expect(webCss).toContain('border-image-slice: 10 12 10 12 fill;')
     expect(webCss).toContain('border-image-repeat: stretch;')
-  })
-
-  it('executes raw_nine_slice mode with custom L/R/T/B borders', async () => {
-    const updatedParams: Record<string, unknown> = {}
-    const ctx: NodeExecuteContext = {
-      hostId: 'test-host',
-      node: {
-        id: 'ui-node-1',
-        typeId: 'game.pbrTile',
-        title: 'CustomDialog',
-        x: 0,
-        y: 0,
-        width: 240,
-        height: 160,
-        inputs: [],
-        outputs: [],
-        params: {
-          gamePbrAssetMode: 'raw_nine_slice',
-          gameNineSliceLeft: 14,
-          gameNineSliceRight: 14,
-          gameNineSliceTop: 12,
-          gameNineSliceBottom: 12,
-          gameNineSliceStretchMode: 'tile',
-          gameUiSymmetricLock: true
-        }
-      },
-      inputs: {},
-      updateNodeParams: (_nodeId, patch) => {
-        Object.assign(updatedParams, patch)
-      }
-    }
-
-    const outputs = await executeGamePbrTileNode(ctx)
-    expect(outputs['out-meta']?.kind).toBe('text')
-    const meta = JSON.parse((outputs['out-meta'] as { kind: 'text'; text: string }).text)
-    expect(meta.mode).toBe('raw_nine_slice')
-    expect(meta.summary.borders).toEqual({ left: 14, right: 14, top: 12, bottom: 12 })
-    expect(meta.summary.stretchMode).toBe('tile')
-    expect(meta.summary.patchDimensions).toHaveLength(9)
-    expect(meta.godotNinePatchTscn).toContain('patch_margin_left = 14')
-    expect(meta.unityNineSliceSnippet).toContain('-unity-slice-left: 14;')
-    expect(meta.webCssNineSliceSnippet).toContain('border-image-slice: 12 14 12 14 fill;')
   })
 })

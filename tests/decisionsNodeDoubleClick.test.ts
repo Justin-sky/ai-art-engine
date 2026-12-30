@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
  *
  * 这里按源码顺序断言：决策分支必须存在、必须排在记事本兜底之前，
  * 且预览区双击提示与分发保持一致。纯文本溯源是刻意的 —— 这段是深埋在 4000 行
- * 卡片组件里的 if 链，顺序本身才是回归点（同 gameSystemNodeDoubleClick.test.ts）。
+ * 卡片组件里的 if 链，顺序本身才是回归点。
  */
 
 const CARD_PATH = join(process.cwd(), 'src/renderer/src/components/GraphNodeCard.vue')

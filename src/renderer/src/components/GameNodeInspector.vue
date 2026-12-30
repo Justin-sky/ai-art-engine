@@ -20,303 +20,8 @@
       @toggle="toggleRun"
     />
 
-    <!-- 1A. game.pbrTile: 四方连续无缝瓦片 & Wang-16 自动地形 -->
-    <section v-if="node.typeId === 'game.pbrTile'" class="panel-card">
-      <div class="section-title">{{ t('gameNodes.pbrTile.sectionTitle') }}</div>
-
-      <label class="field">
-        <span>{{ t('gameNodes.pbrTile.assetModeLabel') }}</span>
-        <select
-          :value="node.params.gamePbrAssetMode ?? 'pbr_tile'"
-          @change="onStringParam('gamePbrAssetMode', $event)"
-        >
-          <option value="pbr_tile">{{ t('gameNodes.pbrTile.modePbrTile') }}</option>
-          <option value="autotile_wang16">{{ t('gameNodes.pbrTile.modeAutotileWang16') }}</option>
-        </select>
-      </label>
-
-      <label class="check-row">
-        <input
-          type="checkbox"
-          :checked="node.params.gameTileSeamless !== false"
-          @change="onBoolParam('gameTileSeamless', $event)"
-        />
-        <span>{{ t('gameNodes.pbrTile.seamlessToggle') }}</span>
-      </label>
-
-      <label v-if="node.params.gameTileSeamless !== false" class="slider-field">
-        <div class="slider-head">
-          <span>{{ t('gameNodes.pbrTile.blendRatio') }}</span>
-          <b>{{ Math.round(Number(node.params.gameTileBlendRatio ?? 0.22) * 100) }}%</b>
-        </div>
-        <input
-          type="range"
-          min="0.05"
-          max="0.45"
-          step="0.01"
-          :value="node.params.gameTileBlendRatio ?? 0.22"
-          @change="onNumberParam('gameTileBlendRatio', $event)"
-        />
-      </label>
-
-      <template v-if="(node.params.gamePbrAssetMode ?? 'pbr_tile') === 'pbr_tile'">
-        <label class="slider-field">
-          <div class="slider-head">
-            <span>{{ t('gameNodes.pbrTile.normalStrength') }}</span>
-            <b>{{ Number(node.params.gamePbrNormalStrength ?? 2.8).toFixed(1) }}</b>
-          </div>
-          <input
-            type="range"
-            min="0.5"
-            max="8"
-            step="0.1"
-            :value="node.params.gamePbrNormalStrength ?? 2.8"
-            @change="onNumberParam('gamePbrNormalStrength', $event)"
-          />
-        </label>
-
-        <label class="check-row">
-          <input
-            type="checkbox"
-            :checked="Boolean(node.params.gamePbrInvertRoughness)"
-            @change="onBoolParam('gamePbrInvertRoughness', $event)"
-          />
-          <span>{{ t('gameNodes.pbrTile.invertRoughness') }}</span>
-        </label>
-      </template>
-
-      <div v-if="node.params.gamePbrReport" class="report-chip">
-        {{ node.params.gamePbrReport }}
-      </div>
-    </section>
-
-    <!-- 1C. game.spriteProp: 通用精灵外描边+MIP链 & 模块化场景物件 Y-Sort -->
-    <section v-else-if="node.typeId === 'game.spriteProp'" class="panel-card">
-      <div class="section-title">{{ t('gameNodes.spriteProp.sectionTitle') }}</div>
-
-      <label class="field">
-        <span>{{ t('gameNodes.spriteProp.modeLabel') }}</span>
-        <select
-          :value="node.params.gamePbrAssetMode ?? 'sprite_stroke_mip'"
-          @change="onStringParam('gamePbrAssetMode', $event)"
-        >
-          <option value="sprite_stroke_mip">
-            {{ t('gameNodes.pbrTile.modeSpriteStrokeMip') }}
-          </option>
-          <option value="scene_prop">{{ t('gameNodes.pbrTile.modeSceneProp') }}</option>
-        </select>
-      </label>
-
-      <template
-        v-if="(node.params.gamePbrAssetMode ?? 'sprite_stroke_mip') === 'sprite_stroke_mip'"
-      >
-        <label class="slider-field">
-          <div class="slider-head">
-            <span>{{ t('gameNodes.pbrTile.strokeWidthLabel') }}</span>
-            <b>{{ Number(node.params.gameStrokeWidthPx ?? 3) }} px</b>
-          </div>
-          <input
-            type="range"
-            min="1"
-            max="8"
-            step="1"
-            :value="node.params.gameStrokeWidthPx ?? 3"
-            @change="onNumberParam('gameStrokeWidthPx', $event)"
-          />
-        </label>
-        <label class="field">
-          <span>{{ t('gameNodes.pbrTile.strokeColorLabel') }}</span>
-          <select
-            :value="node.params.gameStrokeColorPreset ?? 'gold'"
-            @change="onStringParam('gameStrokeColorPreset', $event)"
-          >
-            <option value="gold">{{ t('gameNodes.pbrTile.strokeColorGold') }}</option>
-            <option value="white">{{ t('gameNodes.pbrTile.strokeColorWhite') }}</option>
-            <option value="black">{{ t('gameNodes.pbrTile.strokeColorBlack') }}</option>
-            <option value="cyan">{{ t('gameNodes.pbrTile.strokeColorCyan') }}</option>
-            <option value="crimson">{{ t('gameNodes.pbrTile.strokeColorCrimson') }}</option>
-          </select>
-        </label>
-      </template>
-
-      <template v-else>
-        <label class="slider-field">
-          <div class="slider-head">
-            <span>{{ t('gameNodes.pbrTile.propShadowOpacity') }}</span>
-            <b>{{ Math.round(Number(node.params.gamePropShadowOpacity ?? 0.42) * 100) }}%</b>
-          </div>
-          <input
-            type="range"
-            min="0"
-            max="0.9"
-            step="0.02"
-            :value="node.params.gamePropShadowOpacity ?? 0.42"
-            @change="onNumberParam('gamePropShadowOpacity', $event)"
-          />
-        </label>
-        <label class="slider-field">
-          <div class="slider-head">
-            <span>{{ t('gameNodes.pbrTile.propFootprintRatio') }}</span>
-            <b>{{ Math.round(Number(node.params.gamePropFootprintRatio ?? 0.25) * 100) }}%</b>
-          </div>
-          <input
-            type="range"
-            min="0.1"
-            max="0.55"
-            step="0.02"
-            :value="node.params.gamePropFootprintRatio ?? 0.25"
-            @change="onNumberParam('gamePropFootprintRatio', $event)"
-          />
-        </label>
-      </template>
-
-      <div v-if="node.params.gamePbrReport" class="report-chip">
-        {{ node.params.gamePbrReport }}
-      </div>
-    </section>
-
-    <!-- 1D. game.vfxAlpha: 专业 2D 特效工坊 (Flipbook / 去黑底 / 元素换色 / 通道打包) -->
-    <section v-else-if="node.typeId === 'game.vfxAlpha'" class="panel-card">
-      <div class="section-title">{{ t('gameNodes.vfxAlpha.sectionTitle') }}</div>
-
-      <label class="field">
-        <span>{{ t('gameNodes.vfxAlpha.modeLabel') }}</span>
-        <select
-          :value="node.params.gameVfxMode ?? 'vfx_flipbook'"
-          @change="onStringParam('gameVfxMode', $event)"
-        >
-          <option value="vfx_flipbook">{{ t('gameNodes.vfxAlpha.modeFlipbook') }}</option>
-          <option value="vfx_demult">{{ t('gameNodes.vfxAlpha.modeDemult') }}</option>
-          <option value="vfx_trail_ribbon">{{ t('gameNodes.vfxAlpha.modeRibbon') }}</option>
-          <option value="vfx_channel_pack">{{ t('gameNodes.vfxAlpha.modeChannelPack') }}</option>
-        </select>
-      </label>
-
-      <label class="field">
-        <span>{{ t('gameNodes.vfxAlpha.archetypeLabel') }}</span>
-        <select
-          :value="node.params.gameVfxArchetype ?? 'slash_arc'"
-          @change="onStringParam('gameVfxArchetype', $event)"
-        >
-          <option value="slash_arc">{{ t('gameNodes.vfxAlpha.archSlash') }}</option>
-          <option value="fire_explosion">{{ t('gameNodes.vfxAlpha.archExplosion') }}</option>
-          <option value="arcane_vortex">{{ t('gameNodes.vfxAlpha.archVortex') }}</option>
-          <option value="lightning_burst">{{ t('gameNodes.vfxAlpha.archLightning') }}</option>
-          <option value="heal_aura">{{ t('gameNodes.vfxAlpha.archHeal') }}</option>
-          <option value="poison_nova">{{ t('gameNodes.vfxAlpha.archPoison') }}</option>
-        </select>
-      </label>
-
-      <label class="field">
-        <span>{{ t('gameNodes.vfxAlpha.paletteLabel') }}</span>
-        <select
-          :value="node.params.gameVfxPalette ?? 'original'"
-          @change="onStringParam('gameVfxPalette', $event)"
-        >
-          <option value="original">{{ t('gameNodes.vfxAlpha.palOriginal') }}</option>
-          <option value="solar_fire">{{ t('gameNodes.vfxAlpha.palSolarFire') }}</option>
-          <option value="arcane_cyan">{{ t('gameNodes.vfxAlpha.palArcaneCyan') }}</option>
-          <option value="void_purple">{{ t('gameNodes.vfxAlpha.palVoidPurple') }}</option>
-          <option value="fel_emerald">{{ t('gameNodes.vfxAlpha.palFelEmerald') }}</option>
-          <option value="holy_gold">{{ t('gameNodes.vfxAlpha.palHolyGold') }}</option>
-          <option value="blood_crimson">{{ t('gameNodes.vfxAlpha.palBloodCrimson') }}</option>
-        </select>
-      </label>
-
-      <label v-if="(node.params.gameVfxMode ?? 'vfx_flipbook') === 'vfx_flipbook'" class="field">
-        <span>{{ t('gameNodes.vfxAlpha.frameCountLabel') }}</span>
-        <select
-          :value="node.params.gameVfxFrameCount ?? 8"
-          @change="onNumberParam('gameVfxFrameCount', $event)"
-        >
-          <option :value="4">{{ t('gameNodes.vfxAlpha.frames4') }}</option>
-          <option :value="8">{{ t('gameNodes.vfxAlpha.frames8') }}</option>
-          <option :value="16">{{ t('gameNodes.vfxAlpha.frames16') }}</option>
-        </select>
-      </label>
-
-      <label class="slider-field">
-        <div class="slider-head">
-          <span>{{ t('gameNodes.vfxAlpha.bloomStrengthLabel') }}</span>
-          <b>{{ Math.round(Number(node.params.gameVfxBloomStrength ?? 0.45) * 100) }}%</b>
-        </div>
-        <input
-          type="range"
-          min="0"
-          max="1.5"
-          step="0.05"
-          :value="node.params.gameVfxBloomStrength ?? 0.45"
-          @change="onNumberParam('gameVfxBloomStrength', $event)"
-        />
-      </label>
-
-      <label class="slider-field">
-        <div class="slider-head">
-          <span>{{ t('gameNodes.vfxAlpha.dissolveErosionLabel') }}</span>
-          <b>{{ Math.round(Number(node.params.gameVfxDissolveErosion ?? 0.35) * 100) }}%</b>
-        </div>
-        <input
-          type="range"
-          min="0"
-          max="1.0"
-          step="0.05"
-          :value="node.params.gameVfxDissolveErosion ?? 0.35"
-          @change="onNumberParam('gameVfxDissolveErosion', $event)"
-        />
-      </label>
-
-      <label class="slider-field">
-        <div class="slider-head">
-          <span>{{ t('gameNodes.vfxAlpha.turbulenceLabel') }}</span>
-          <b>{{ Math.round(Number(node.params.gameVfxTurbulence ?? 0.45) * 100) }}%</b>
-        </div>
-        <input
-          type="range"
-          min="0"
-          max="1.2"
-          step="0.05"
-          :value="node.params.gameVfxTurbulence ?? 0.45"
-          @change="onNumberParam('gameVfxTurbulence', $event)"
-        />
-      </label>
-
-      <label class="slider-field">
-        <div class="slider-head">
-          <span>{{ t('gameNodes.vfxAlpha.sparkCountLabel') }}</span>
-          <b>{{ Number(node.params.gameVfxSparkCount ?? 36) }}</b>
-        </div>
-        <input
-          type="range"
-          min="0"
-          max="96"
-          step="4"
-          :value="node.params.gameVfxSparkCount ?? 36"
-          @change="onNumberParam('gameVfxSparkCount', $event)"
-        />
-      </label>
-
-      <label class="slider-field">
-        <div class="slider-head">
-          <span>{{ t('gameNodes.pbrTile.vfxBlackClip') }}</span>
-          <b>{{ Number(node.params.gameVfxBlackClip ?? 0.04).toFixed(2) }}</b>
-        </div>
-        <input
-          type="range"
-          min="0"
-          max="0.35"
-          step="0.01"
-          :value="node.params.gameVfxBlackClip ?? 0.04"
-          @change="onNumberParam('gameVfxBlackClip', $event)"
-        />
-      </label>
-
-      <div v-if="node.params.gamePbrReport" class="report-chip">
-        {{ node.params.gamePbrReport }}
-      </div>
-    </section>
-
     <!-- 2. game.audioDsp: 游戏音频工坊 -->
-    <section v-else-if="node.typeId === 'game.audioDsp'" class="panel-card">
+    <section v-if="node.typeId === 'game.audioDsp'" class="panel-card">
       <div class="section-title">{{ t('gameNodes.audioDsp.sectionTitle') }}</div>
 
       <label class="field">
@@ -461,71 +166,6 @@
       </div>
     </section>
 
-    <!-- 3. game.levelMap: 程序化 2D 关卡地图生成 -->
-    <section v-else-if="node.typeId === 'game.levelMap'" class="panel-card">
-      <div class="section-title">{{ t('gameNodes.levelMap.sectionTitle') }}</div>
-
-      <label class="field">
-        <span>{{ t('gameNodes.levelMap.algorithm') }}</span>
-        <select
-          :value="node.params.gameLevelAlgorithm ?? 'bsp_dungeon'"
-          @change="onStringParam('gameLevelAlgorithm', $event)"
-        >
-          <option value="bsp_dungeon">{{ t('gameNodes.levelMap.algBsp') }}</option>
-          <option value="cellular_cave">{{ t('gameNodes.levelMap.algCave') }}</option>
-          <option value="arena_waves">{{ t('gameNodes.levelMap.algArena') }}</option>
-          <option value="platformer_course">{{ t('gameNodes.levelMap.algPlatformer') }}</option>
-          <option value="tower_defense">{{ t('gameNodes.levelMap.algTowerDefense') }}</option>
-          <option value="labyrinth_maze">{{ t('gameNodes.levelMap.algLabyrinth') }}</option>
-          <option value="node_graph_map">{{ t('gameNodes.levelMap.algNodeGraph') }}</option>
-        </select>
-      </label>
-
-      <div class="grid2">
-        <label class="field">
-          <span>{{ t('gameNodes.levelMap.width') }}</span>
-          <input
-            type="number"
-            min="12"
-            max="64"
-            step="2"
-            :value="node.params.gameLevelWidth ?? 32"
-            @change="onNumberParam('gameLevelWidth', $event)"
-          />
-        </label>
-        <label class="field">
-          <span>{{ t('gameNodes.levelMap.height') }}</span>
-          <input
-            type="number"
-            min="10"
-            max="48"
-            step="2"
-            :value="node.params.gameLevelHeight ?? 20"
-            @change="onNumberParam('gameLevelHeight', $event)"
-          />
-        </label>
-      </div>
-
-      <div class="seed-row">
-        <label class="field grow">
-          <span>{{ t('gameNodes.levelMap.seed') }}</span>
-          <input
-            type="number"
-            step="1"
-            :value="node.params.gameLevelSeed ?? 1337"
-            @change="onNumberParam('gameLevelSeed', $event)"
-          />
-        </label>
-        <button type="button" class="dice-btn" @click="randomizeLevelSeed">
-          🎲 {{ t('gameNodes.levelMap.randomSeed') }}
-        </button>
-      </div>
-
-      <div v-if="node.params.gameLevelReport" class="report-chip">
-        {{ node.params.gameLevelReport }}
-      </div>
-    </section>
-
     <!-- 4. game.economy: Machinations 游戏经济与数值平衡模拟 -->
     <section v-else-if="node.typeId === 'game.economy'" class="panel-card">
       <div class="grid2">
@@ -564,7 +204,7 @@
           />
         </label>
         <button type="button" class="dice-btn" @click="randomizeEconomySeed">
-          {{ t('gameNodes.levelMap.randomSeed') }}
+          {{ t('mx.sim.randomSeed') }}
         </button>
       </div>
 
@@ -573,17 +213,54 @@
       </div>
     </section>
 
-    <!-- 5. game.numerical: 战斗公式、成长曲线与战力封顶模拟 -->
-    <section v-else-if="node.typeId === 'game.numerical'" class="panel-card">
-      <label class="field">
-        <span>{{ isEn ? 'Numerical Preset' : '数值体系预设' }}</span>
-        <select :value="numericalPreset" @change="onNumericalPresetChange">
-          <option v-for="preset in MX_WORKBENCH_PRESETS" :key="preset.id" :value="preset.id">
-            {{ isEn ? preset.nameEn : preset.nameZh }}
-          </option>
-        </select>
-      </label>
+    <section v-else-if="node.typeId === 'game.economyModel'" class="panel-card">
+      <div class="section-title">{{ t('mx.eco.title') }}</div>
+      <template v-if="model">
+        <strong>{{ model.title }}</strong>
+        <p class="hint">
+          {{ t('mx.eco.modules') }} · {{ model.modules.length }} {{ t('mx.eco.resources') }} ·
+          {{ model.resources.length }} {{ t('mx.eco.rules') }} · {{ model.rules.length }}
+        </p>
+        <p class="hint">
+          {{ model.settings.players }} {{ t('mx.eco.players') }} · {{ model.settings.ticks }}
+          {{ t('mx.eco.ticks') }} · {{ t('mx.eco.seed') }} {{ model.settings.seed }}
+        </p>
+        <div v-if="node.params.gameEconomyModelReport" class="report-chip">
+          {{ node.params.gameEconomyModelReport }}
+        </div>
+      </template>
+      <p v-else class="hint">{{ t('mx.eco.startHint') }}</p>
+    </section>
 
+    <section v-else-if="node.typeId === 'game.build'" class="panel-card">
+      <div v-if="build" class="report-chip">
+        <strong>{{ build.title }}</strong>
+        <div>{{ build.loadouts.find((l) => l.id === build?.active)?.name }}</div>
+        <div>
+          {{ bt('components') }} · {{ build.components.length }}　{{ bt('synergies') }} ·
+          {{ build.synergies.length }}
+        </div>
+      </div>
+      <div v-else class="report-chip">{{ bt('invalidBuild') }}</div>
+      <div v-if="node.params.gameBuildReport" class="report-chip">
+        {{ node.params.gameBuildReport }}
+      </div>
+    </section>
+    <section v-else-if="node.typeId === 'game.numerical'" class="panel-card">
+      <div v-if="numerical" class="report-chip">
+        <strong>{{ numerical.title }}</strong>
+        <div>
+          {{
+            t('mx.sim.counts', {
+              inputs: numerical.inputs.length,
+              tables: numerical.tables.length,
+              formulas: numerical.formulas.length,
+              processes: numerical.processes.length
+            })
+          }}
+        </div>
+      </div>
+      <div v-else class="report-chip">{{ t('mx.sim.unsupported') }}</div>
       <div v-if="node.params.gameNumericalReport" class="report-chip">
         {{ node.params.gameNumericalReport }}
       </div>
@@ -598,14 +275,10 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import {
-  buildThemedArtboardSuitePayload,
-  createMxWorkbenchPreset,
-  MX_WORKBENCH_PRESETS,
-  type MxWorkbenchPresetId,
-  type UiStylePreset
-} from '@shared/gameAssets'
 import type { GraphNodeParams } from '@shared/graph'
+import { buildFromParams } from '@shared/gameAssets/build/node'
+import { useBuildText } from './dive/machinations/build/labels'
+import { parseEconomyModel } from '@shared/gameAssets/economy/node'
 import {
   resolveGameSimulationSettings,
   type GameSimulationSettings
@@ -615,7 +288,7 @@ import {
   readMechanicsDocument,
   simulationParamPatch
 } from './dive/machinations/mechanicsSimulation'
-import { promptAlert, promptConfirm } from '../composables/useStudioPrompt'
+import { numericalFromParams } from '@shared/gameAssets/simulation/node'
 import GraphNodeRunControl from './GraphNodeRunControl.vue'
 import GraphNodeOutputPreview from './GraphNodeOutputPreview.vue'
 import { useStudioI18n } from '../composables/useStudioI18n'
@@ -626,17 +299,14 @@ import { useWorkspaceStore } from '../stores/workspace'
 import { graphEditorHosts } from '../features/graph/model/graphEditorHosts'
 
 const GAME_NODE_TYPES = new Set([
-  'game.pbrTile',
-  'game.spriteProp',
-  'game.vfxAlpha',
   'game.audioDsp',
-  'game.levelMap',
   'game.economy',
-  'game.numerical'
+  'game.economyModel',
+  'game.numerical',
+  'game.build'
 ])
 
-const { t, locale, graphTypeLabel } = useStudioI18n()
-const isEn = computed(() => String(locale.value || '').startsWith('en'))
+const { t, graphTypeLabel } = useStudioI18n()
 const editor = useEditorKernel()
 const workspace = useWorkspaceStore()
 
@@ -667,26 +337,43 @@ const simulation = computed(() => {
     return resolveGameSimulationSettings(params)
   }
 })
-const numericalPreset = computed(
-  () => node.value?.params.gameNumericalPreset ?? 'slay_the_spire_dbg'
-)
+const bt = useBuildText()
+const build = computed(() => {
+  if (!node.value || node.value.typeId !== 'game.build') return
+  try {
+    return buildFromParams(node.value.params, node.value.title)
+  } catch {
+    return undefined
+  }
+})
+const numerical = computed(() => {
+  if (!node.value || node.value.typeId !== 'game.numerical') return
+  try {
+    return numericalFromParams(node.value.params, node.value.title)
+  } catch {
+    return undefined
+  }
+})
 
+const model = computed(() => {
+  const raw = node.value?.params.gameEconomyModelJson
+  if (!raw) return
+  try {
+    return parseEconomyModel(raw)
+  } catch {
+    return undefined
+  }
+})
 const nodeBadge = computed(() => {
   switch (node.value?.typeId) {
-    case 'game.pbrTile':
-      return 'PBR + AutoTile'
-    case 'game.spriteProp':
-      return 'Stroke + Mips + Y-Sort'
-    case 'game.vfxAlpha':
-      return 'Linear Alpha Demult'
     case 'game.audioDsp':
       return (node.value.params.gameAudioDspMode ?? 'loop_bgm') === 'loop_bgm'
         ? 'Loop BGM'
         : '4× SFX'
-    case 'game.levelMap':
-      return `${node.value.params.gameLevelWidth ?? 32}×${node.value.params.gameLevelHeight ?? 20}`
     case 'game.economy':
       return `${simulation.value.runs} × ${simulation.value.steps}`
+    case 'game.economyModel':
+      return model.value?.revision ?? 'economy@1'
     default:
       return ''
   }
@@ -694,18 +381,14 @@ const nodeBadge = computed(() => {
 
 const nodeHint = computed(() => {
   switch (node.value?.typeId) {
-    case 'game.pbrTile':
-      return t('gameNodes.pbrTile.hint')
-    case 'game.spriteProp':
-      return t('gameNodes.spriteProp.hint')
-    case 'game.vfxAlpha':
-      return t('gameNodes.vfxAlpha.hint')
     case 'game.audioDsp':
       return t('gameNodes.audioDsp.hint')
-    case 'game.levelMap':
-      return t('gameNodes.levelMap.hint')
     case 'game.economy':
       return t('gameNodes.workbench.mechanicsHint')
+    case 'game.economyModel':
+      return t('mx.eco.modelHint')
+    case 'game.build':
+      return t('gameNodes.workbench.buildHint')
     case 'game.numerical':
       return t('gameNodes.workbench.numericalHint')
     default:
@@ -731,56 +414,7 @@ function onNumberParam(key: keyof GraphNodeParams, event: Event): void {
 
 function onStringParam(key: keyof GraphNodeParams, event: Event): void {
   const val = (event.target as HTMLInputElement | HTMLSelectElement).value
-  if (key === 'gameUiStylePreset') {
-    const suiteTitle = (node.value?.title || 'CELESTIAL CHRONICLES').trim()
-    const themed = buildThemedArtboardSuitePayload(val as UiStylePreset, suiteTitle)
-    patchParams({
-      gameUiStylePreset: val as UiStylePreset,
-      gameUiArtboardJson: themed.jsonString,
-      gameUiArtboardPreviewDataUrl: undefined
-    })
-    return
-  }
-  if (key === 'gamePbrAssetMode') {
-    patchParams({
-      [key]: val,
-      gameUiArtboardPreviewDataUrl: undefined
-    } as Partial<GraphNodeParams>)
-    return
-  }
   patchParams({ [key]: val } as Partial<GraphNodeParams>)
-}
-
-async function onNumericalPresetChange(event: Event): Promise<void> {
-  const select = event.target as HTMLSelectElement
-  const preset = select.value as MxWorkbenchPresetId
-  const previous = numericalPreset.value
-  select.value = previous
-  const id = node.value?.id
-  const host = hostId.value
-  if (!id || !host || preset === previous) return
-  const raw = node.value?.params.gameNumericalWorkbenchJson
-  const next = createMxWorkbenchPreset(preset)
-  if (raw?.trim()) {
-    const title = t('gameNodes.workbench.switchPreset')
-    try {
-      const existing = JSON.parse(raw)
-      if (!existing || typeof existing !== 'object' || Array.isArray(existing)) throw new Error()
-      next.domainTables = existing.domainTables
-    } catch {
-      await promptAlert({ title, message: t('gameNodes.workbench.invalidWorkbench') })
-      return
-    }
-    if (!(await promptConfirm({ title, message: t('gameNodes.workbench.replacePreset') }))) return
-    if (
-      host !== hostId.value ||
-      id !== node.value?.id ||
-      previous !== numericalPreset.value ||
-      raw !== node.value.params.gameNumericalWorkbenchJson
-    )
-      return
-  }
-  patchParams({ gameNumericalPreset: preset, gameNumericalWorkbenchJson: JSON.stringify(next) })
 }
 
 function onSimulationChange(key: keyof GameSimulationSettings, event: Event): void {
@@ -790,10 +424,6 @@ function onSimulationChange(key: keyof GameSimulationSettings, event: Event): vo
   const next = normalizeSimulationInput(key, input.valueAsNumber, current)
   input.value = String(next)
   if (next !== current) patchParams(simulationParamPatch(node.value.params, key, next))
-}
-
-function randomizeLevelSeed(): void {
-  patchParams({ gameLevelSeed: Math.floor(100 + Math.random() * 99000) })
 }
 
 function randomizeEconomySeed(): void {

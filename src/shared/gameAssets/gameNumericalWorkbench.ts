@@ -34,6 +34,7 @@ import {
   type GameWaveRow
 } from './gameDataTables'
 import { createMxRng, evaluateMxExpression } from './machinationsV2'
+import { economyBrief } from './economy/brief'
 import {
   mxScaleEffectScript,
   simulateMxDeckVsDeckMatrix,
@@ -370,8 +371,8 @@ export function autoBalanceWorkbenchEntities(cfg: MxMultiplierPipelineConfig): {
     }
 
     const curVal = newStats[targetKey] ?? 0
-    let lo = 0
-    let hi = Math.max(20, curVal * 4 + 20)
+    const lo = 0
+    const hi = Math.max(20, curVal * 4 + 20)
     let bestVal = curVal
     let bestDiff = Math.abs(
       evaluateMxExpression(cfg.entityValueFormula, { vars: rowVars, rng }, 0) - expected
@@ -11023,6 +11024,8 @@ export function unwrapEconomyBundleForNarrative(
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return rawText
   try {
     const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    const summary = !parsed.subKind && economyBrief(parsed)
+    if (summary) return summary
     let wb: MxNumericalWorkbench | null = null
     let docMeta: MxEconomyNarrativeDocMeta = {}
     let forecastMeta: MxEconomyNarrativeForecastMeta | undefined
@@ -11072,10 +11075,13 @@ export function unwrapEconomyBundleForNarrative(
           }
         : wb
 
-      const econSpec = exportMxEconomyResourceNarrativeSpec(docMeta, forecastMeta, {
-        ...options,
-        totalChapters: dynTotal ?? effectiveWb.roguelikeEnvelope.levelMax
-      })
+      const econSpec =
+        typeof parsed.economyModelBrief === 'string' && parsed.economyModelBrief
+          ? parsed.economyModelBrief
+          : exportMxEconomyResourceNarrativeSpec(docMeta, forecastMeta, {
+              ...options,
+              totalChapters: dynTotal ?? effectiveWb.roguelikeEnvelope.levelMax
+            })
       const macroBrief = exportMxNarrativeProgressionBrief(effectiveWb, docMeta)
       if (options?.currentChapter && options.currentChapter >= 1) {
         const slice = exportMxChapterNumericalSlice(

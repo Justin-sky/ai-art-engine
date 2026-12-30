@@ -1,7 +1,6 @@
 import { isDraftAssetId, type AssetInfo } from '@shared/domain'
+import type { EconomyPlan } from '@shared/gameAssets/economy/model'
 import {
-  auditGameSystemDocument,
-  GAME_SYSTEM_ARCHETYPES,
   lintMxDocumentTopology,
   MX_TEMPLATES,
   MX_WORKBENCH_PRESETS,
@@ -34,6 +33,14 @@ import {
   type EditorDiveFrame
 } from '../graph/model/editorDive'
 import { graphEditorHosts } from '../graph/model/graphEditorHosts'
+
+// Keep the same routing guidance for active, draft and newly created canvases.
+const GAME_MODEL_GUIDANCE = [
+  '  For an economy model, resource cycles, subsystem flows or ledgers (经济模型、经济系统、资源循环), use `game.economyModel` with `gameEconomyModelJson` (economy@1).', // cjk-ok
+  'For Game Mechanics (游戏机制) or a Machinations diagram, use `game.economy` with `gameEconomyDiagramJson` (mx@2). Start with a single focused node on its Base layer unless a full multi-layer diagram is requested.', // cjk-ok
+  'For custom loadouts, synergies or pairwise balance use game.build with gameBuildJson (build@1). Its in-numerical accepts game.numerical out-text. Connect game.build out-text to game.economyModel in-build for joint settlement.',
+  'For custom numerical simulations use game.numerical with gameNumericalJson (numerical@1). No genre presets. Connect game.economy out-text to game.economyModel in, and game.numerical out-text to game.economyModel in-numerical. The simulation@1 profile on the model explicitly defines live bindings. For audio use game.audioDsp.'
+].join(' ')
 
 function readAssetGraph(asset: AssetInfo | undefined): GraphDocument | null {
   const graphJson = (asset?.genParams as Record<string, unknown> | undefined)?.graphJson as
@@ -159,6 +166,28 @@ export function sanitizeNodeParamsForContext(
         }
         continue
       }
+    }
+    if (key === 'gameEconomyModelJson' && typeof value === 'string' && value.trim()) {
+      try {
+        const p = JSON.parse(value) as EconomyPlan
+        const root = p.modules.find((m) => !m.parent)
+        summary.economyModelSummary = {
+          title: p.title,
+          schema: p.schema,
+          revision: p.revision,
+          settings: p.settings,
+          resources: p.resources.length,
+          rules: p.rules.length,
+          modules: p.modules.length,
+          branches: p.modules
+            .filter((m) => m.parent === root?.id)
+            .slice(0, 20)
+            .map(({ id, name }) => ({ id, name }))
+        }
+      } catch {
+        summary.economyModelSummary = { invalid: true }
+      }
+      continue
     }
     if (key === 'gameEconomyDiagramJson' && typeof value === 'string' && value.trim()) {
       try {
@@ -490,16 +519,26 @@ export function buildActiveWorkspaceContext(): string | undefined {
           `  Dived Node Current Params: ${JSON.stringify(sanitizedParams)}`,
           ...formatNodeEditableSchemaSummary(divedNode, '  ')
         )
+        if (divedNode.typeId === 'game.build') {
+          lines.push(
+            '  Active Build System (gameBuildJson, build@1). Use machinations_studio build_validate, build_run or build_trace with the current nodeId. Matchup processes come from the connected numerical node.'
+          )
+        }
+        if (divedNode.typeId === 'game.economyModel') {
+          lines.push(
+            '  The active node is an independent Economy Model. Inspect and edit it with machinations_studio economy_* operations using the current nodeId. Its field is gameEconomyModelJson (economy@1). Never replace it with an mx@2 diagram.'
+          )
+        }
         if (divedNode.typeId === 'game.economy') {
           const tplIds = [
             ...MX_TEMPLATES.map((t) => t.id),
             ...MX_WORKBENCH_PRESETS.map((w) => w.id)
           ].join('|')
           lines.push(
-            `  [Machinations Economy Studio & 5-Layer Numerical Workbench Live Protocol]: The user is currently inside the Economy & Numerical Studio for nodeId="${divedNode.id}".`,
+            `  [Game Mechanics Studio & 5-Layer Numerical Workbench Live Protocol]: The user is currently inside Game Mechanics (Machinations) for nodeId="${divedNode.id}".`,
             `    * To switch to a built-in Machinations template or Numerical Workbench preset, call \`graph_edit({ assetId: "${hostAssetId}", ops: [{ op: "node_update", nodeId: "${divedNode.id}", preset: "${tplIds}" }] })\`.`,
             `    * To build or replace the custom Machinations diagram, pass \`params: { gameEconomyDiagramJson: { schema: "mx@2", title: "...", settings: { steps: 30, seed: 42, speed: 1, actionMode: "simultaneous", botMode: "off|greedy|smart" }, layers: [{ id: "layer_base", name: "Base", visible: true, locked: false }], resources: [{ id: "res_gold", name: "Gold", color: "#2563eb" }], params: [{ id: "p1", name: "x1", value: 1 }], agents: [...], nodes: [{ id: "...", kind: "...", label: "...", layerId: "layer_base", ... }], edges: [...] } }\` (omit \`x\`/\`y\` for clean auto-layout!).`,
-            `    * **Focused Default vs. Explicit Complete Mechanics Rule**: By default, model a concise, focused core loop (6–12 nodes on the default \`layer_base\` layer) and NEVER create unrequested \`asset.gameSystem\` (GDD) or \`game.numerical\` nodes. **ONLY** when the user explicitly requests complete / full-suite mechanics ("完整机制" / "全套机制" / "所有机制"), build a comprehensive 20–32 node multi-subsystem diagram and split categories into separate \`layers\` (always keeping \`{ id: "layer_base", name: "Base", visible: true, locked: false }\` first as default layer for manual edits).`, // cjk-ok
+            `    * **Focused Default vs. Explicit Complete Mechanics Rule**: By default, model a concise, focused core loop (6–12 nodes on the default \`layer_base\` layer) and NEVER create unrequested \`game.numerical\` nodes. **ONLY** when the user explicitly requests complete / full-suite mechanics ("完整机制" / "全套机制" / "所有机制"), build a comprehensive 20–32 node multi-subsystem diagram and split categories into separate \`layers\` (always keeping \`{ id: "layer_base", name: "Base", visible: true, locked: false }\` first as default layer for manual edits).`, // cjk-ok
             `    * To edit the 5 Deep Numerical Workbench modules (Layer 1 Multiplier Pipeline, Layer 2 Entity Budget Table, Layer 3 Gacha Pity & Substat Roll, Layer 4 Roguelike Power vs Enemy Wall Envelope, Layer 5 Combat Kernel ATB/Turn/Deck), pass dot-paths under \`gameEconomyDiagramJson.workbench.*\`, e.g. \`params: { "gameEconomyDiagramJson.workbench.multiplier.finalFormula": "ATK * SkillPct * CritBonus", "gameEconomyDiagramJson.workbench.lootRoll.softPityStart": 65, "gameEconomyDiagramJson.workbench.lootRoll.hardPityPull": 80, "gameEconomyDiagramJson.workbench.combatKernel.kernel": "turn_based|atb_speed|deck_mana|roguelike_mult|survivor_wave" }\`.`,
             `    * To tweak an existing diagram node or edge in-place, pass dot-paths such as \`params: { "gameEconomyDiagramJson.nodes[id=hp].initial": 150, "gameEconomyDiagramJson.edges[id=e1].formula": "2D6+1" }\`, then run \`task_run({ assetId: "${hostAssetId}", nodeIds: ["${divedNode.id}"] })\`.`
           )
@@ -511,15 +550,6 @@ export function buildActiveWorkspaceContext(): string | undefined {
             `    * 3-Way Conditioned Markov-Chain Architecture ($P(C_t | C_{t-1}, O_t, E_t)$): Use a dedicated \`novel.outline\` node for the World Bible + per-chapter outlines, a \`game.economy\` node for the numerical progression system, and independent \`asset.novel\` nodes for each chapter (\`第1章 -> 第2章 -> 第3章\`), wiring \`novel.outline (out) -> C_t (in)\`, \`game.economy (out-text) -> C_t (in)\`, and \`C_{t-1} (out) -> C_t (in)\`.`, // cjk-ok
             `    * To configure chapter serialization & 4-Layer Long-Term Memory, pass \`params: { novelCurrentChapter: 1, novelTotalChapters: 20, novelTargetWords: 3200, novelWorldBible: "...", novelStateLedger: "...", novelCharacterRosterJson: [...], novelForeshadowingJson: [...] }\`.`,
             `    * To write/generate the outline or current chapter with AI (equivalent to clicking the "⚡ 生成第 N 章" button in the workbench), call \`task_run({ assetId: "${hostAssetId}", nodeIds: ["${divedNode.id}"] })\` (do NOT pass \`wait: false\`).` // cjk-ok
-          )
-        } else if (divedNode.typeId === 'asset.gameSystem') {
-          const archIds = GAME_SYSTEM_ARCHETYPES.map((a) => a.id).join('|')
-          const audit = auditGameSystemDocument(String(divedNode.params?.text ?? ''))
-          lines.push(
-            `  [Game System GDD Workbench Live Protocol]: The user is currently inside the Game System Design Workbench (\`gameSystem.workbench\`) for nodeId="${divedNode.id}" (current QA Score=${audit.overallScore}/100, detected UI Screens=${audit.uiScreens.length}, features=${audit.featureCount}).`,
-            `    * To switch among the 8 Game System Archetypes or target aspect ratio, call \`graph_edit({ assetId: "${hostAssetId}", ops: [{ op: "node_update", nodeId: "${divedNode.id}", preset: "${archIds}", params: { gameSystemTargetAspect: "16:9|9:16|1:1", synthesizeOffline: true } }] })\`.`,
-            `    * To 1-click synthesize or auto-complete all 6 engineering GDD sections (Overview, Goals, P0/P1 Features + Edge Cases, UI Layout with ASCII Wireframes & 9-slice PSD specs, UI Requirements, Data & Config Tables) to reach 100/100 QA score, pass \`params: { synthesizeOffline: true }\` (or \`autoFixQa: true\`) in \`graph_edit\`, or call \`task_run({ assetId: "${hostAssetId}", nodeIds: ["${divedNode.id}"] })\` to generate with LLM.`,
-            `    * Optional Upstream/Downstream Wiring (only when present or explicitly requested): wire \`game.economy (out-text) -> asset.gameSystem (in-economy)\`, \`game.numerical (out-text) -> asset.gameSystem (in-numerical)\`, \`asset.novel (out-all) -> asset.gameSystem (in)\`, or \`asset.gameSystem (out) -> ui.split (in)\`.`
           )
         }
       }
@@ -637,7 +667,8 @@ export function buildActiveWorkspaceContext(): string | undefined {
     if (asset || liveDoc) {
       lines.push(
         `Active canvas asset: "${asset?.name ?? contextCanvasId}" (assetId: "${contextCanvasId}", type: ${asset?.type ?? 'canvas'})`,
-        `  [Canvas Node Generation & Execution Protocol]: Always target this currently open canvas (assetId: "${contextCanvasId}" or "current") when calling \`workflow_use_installed\`, \`graph_edit\`, or \`task_run\` — DO NOT switch to any other project canvas! To generate or process any image/video/audio/3D/world/GDD, call \`graph_edit({ assetId: "${contextCanvasId}", ops: [{ op: "node_upsert", nodeId: "...", typeId: "asset.image|asset.video|asset.voice|asset.dialogue|asset.sfx|asset.music|svg.gen|svg.anim|output.timeline|asset.model3d|asset.spatialWorld|game.economy|game.numerical|novel.outline|asset.novel|asset.gameSystem", title: "...", params: { prompt: "...", ... } }] })\` followed by \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["..."] })\`. When creating \`asset.gameSystem\`, ALWAYS create the node FIRST with a compact \`node_upsert\` (\`< 500\` chars: \`title\`, concise \`prompt\`, \`gameSystemArchetype\`) so the canvas & node appear immediately in real time — NEVER serialize a multi-kilobyte full GDD Markdown into \`node_upsert\`; in step 2 choose EITHER \`node_update\` writing verified Markdown into \`params.text\` (which auto-marks the node \`done\` — DO NOT call \`task_run\`!) OR leave \`params.text\` empty and call \`task_run\` (\`wait: true\`). When the user asks to create a game mechanic or economy ("游戏机制" / "经济系统"), create ONLY 1 focused \`game.economy\` node (concise core loop on \`Base\` layer by default) — NEVER auto-create \`asset.gameSystem\` (GDD / 策划案) or \`game.numerical\` nodes, and ONLY build complex 20–32 node multi-layer mechanics when the user explicitly requests "完整机制" / "全套机制". When the user says "根据下面文章生成科普视频" / "把这篇文档做成视频" (or gives any knowledge/popular-science document to turn into a video), automatically wire each section's \`asset.voice\` (narration) + visual node (\`svg.gen -> svg.anim\` 16:9 animated diagram, \`asset.image\`, or \`asset.video\`) + \`asset.music\` into \`output.timeline\` and run \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["<timelineNodeId>"] })\`. When the user provides multiple photos and asks for a Music Photo Album / Slideshow (e.g. "给定几张照片帮我生成音乐相册" / "电子相册"), automatically wire locked \`asset.image\` photo nodes (\`locked: true, params: { sourceRelativePath }\`) + \`asset.music\` BGM node into \`output.timeline\` (\`nodeId: "timeline-out"\`) and run \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["timeline-out"] })\` to synthesize the MP4 with Ken Burns camera motion and transitions. When the user asks for "一镜入画" / "古画复活" / "古画活起来" (e.g. with \`@Assets/qm-jpg.jpeg\`), NEVER generate a single long-take \`asset.video\` from the full painting; ALWAYS build the multi-act pipeline (\`N = 1..K\`, default 3 acts or any \`K\` acts requested by the user: \`scroll-src\` -> \`actN-crop\` [image.process crop 16:9] -> \`actN-recognize\` [image.toPrompt] -> \`actN-real\` [asset.image 1:1 photorealistic restoration] -> \`actN-video\` [asset.video with \`generateFrameMode: "first", generateAudio: true\`, \`actN-real\` wired to \`in-first-frame\`, starting from the 1:1 wide restored photo for 1.5s and then smoothly zooming/pushing the camera into a close-up of the talking characters in the scene with lip-synced dialogue audio] + \`actN-voice\` + \`actN-sfx\` + \`bgm\` -> \`output.timeline\` \`timeline-out\`) and run \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["timeline-out"] })\`.` // cjk-ok
+        GAME_MODEL_GUIDANCE,
+        `  [Canvas Node Generation & Execution Protocol]: Always target this currently open canvas (assetId: "${contextCanvasId}" or "current") when calling \`workflow_use_installed\`, \`graph_edit\`, or \`task_run\` — DO NOT switch to any other project canvas! To generate or process any image/video/audio/3D/world, call \`graph_edit({ assetId: "${contextCanvasId}", ops: [{ op: "node_upsert", nodeId: "...", typeId: "asset.image|asset.video|asset.voice|asset.dialogue|asset.sfx|asset.music|svg.gen|svg.anim|output.timeline|asset.model3d|asset.spatialWorld|game.economy|game.economyModel|game.numerical|game.build|novel.outline|asset.novel", title: "...", params: { prompt: "...", ... } }] })\` followed by \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["..."] })\`.  When the user says "根据下面文章生成科普视频" / "把这篇文档做成视频" (or gives any knowledge/popular-science document to turn into a video), automatically wire each section's \`asset.voice\` (narration) + visual node (\`svg.gen -> svg.anim\` 16:9 animated diagram, \`asset.image\`, or \`asset.video\`) + \`asset.music\` into \`output.timeline\` and run \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["<timelineNodeId>"] })\`. When the user provides multiple photos and asks for a Music Photo Album / Slideshow (e.g. "给定几张照片帮我生成音乐相册" / "电子相册"), automatically wire locked \`asset.image\` photo nodes (\`locked: true, params: { sourceRelativePath }\`) + \`asset.music\` BGM node into \`output.timeline\` (\`nodeId: "timeline-out"\`) and run \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["timeline-out"] })\` to synthesize the MP4 with Ken Burns camera motion and transitions. When the user asks for "一镜入画" / "古画复活" / "古画活起来" (e.g. with \`@Assets/qm-jpg.jpeg\`), NEVER generate a single long-take \`asset.video\` from the full painting; ALWAYS build the multi-act pipeline (\`N = 1..K\`, default 3 acts or any \`K\` acts requested by the user: \`scroll-src\` -> \`actN-crop\` [image.process crop 16:9] -> \`actN-recognize\` [image.toPrompt] -> \`actN-real\` [asset.image 1:1 photorealistic restoration] -> \`actN-video\` [asset.video with \`generateFrameMode: "first", generateAudio: true\`, \`actN-real\` wired to \`in-first-frame\`, starting from the 1:1 wide restored photo for 1.5s and then smoothly zooming/pushing the camera into a close-up of the talking characters in the scene with lip-synced dialogue audio] + \`actN-voice\` + \`actN-sfx\` + \`bgm\` -> \`output.timeline\` \`timeline-out\`) and run \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["timeline-out"] })\`.` // cjk-ok
       )
       const selectedNodeId = workspaceStore.selectedGraphNodeId
       const selectedHostId = workspaceStore.selectedGraphHostId ?? `asset:${contextCanvasId}`
@@ -685,6 +716,21 @@ export function buildActiveWorkspaceContext(): string | undefined {
         })
         lines.push(`Nodes on active canvas (${liveDoc.nodes.length}):`, ...visibleNodes)
 
+        const buildNodes = liveDoc.nodes.filter((n) => n.typeId === 'game.build')
+        if (buildNodes.length) {
+          lines.push(
+            '  Build System nodes (game.build) for loadouts, synergies and balance tests: ' +
+              buildNodes.map((n) => n.id).join(', ')
+          )
+        }
+        const modelNodes = liveDoc.nodes.filter((n) => n.typeId === 'game.economyModel')
+        if (modelNodes.length) {
+          lines.push(
+            '  Economy Model nodes (game.economyModel) for resource flows, ledgers and experiments: ' +
+              modelNodes.map((n) => n.id).join(', ') +
+              '. Use economy_inspect, economy_run or economy_trace on the requested model. Keep game.economy mechanics nodes separate.'
+          )
+        }
         const economyNodeOnCanvas = liveDoc.nodes.find((n) => n.typeId === 'game.economy')
         if (economyNodeOnCanvas) {
           const tplIds = [
@@ -692,7 +738,7 @@ export function buildActiveWorkspaceContext(): string | undefined {
             ...MX_WORKBENCH_PRESETS.map((w) => w.id)
           ].join('|')
           lines.push(
-            `  [Machinations Economy Node Protocol (nodeId="${economyNodeOnCanvas.id}")]: By default, keep \`game.economy\` concise and focused on the requested core loop on \`layer_base\` (\`preset: "${tplIds}"\` or a clean 6–12 node \`gameEconomyDiagramJson\` with \`layers: [{ id: "layer_base", name: "Base", visible: true, locked: false }]\`), and NEVER auto-create unrequested \`asset.gameSystem\` (GDD) or \`game.numerical\` nodes; ONLY when the user explicitly requests complete / full-suite mechanics ("完整机制" / "全套机制"), model 20–32 nodes across categorized \`layers\` while keeping \`Base\` at index 0 (omit \`x\`/\`y\` for auto-layout; remember \`converter/source -> pool\` ALWAYS adds \`+\` so HP loss must wire \`hp_pool -> drain\`, \`state\` modifiers need \`+\`/\`-\` signs and \`state\` activators need \`>=\`/\`<=\` comparisons rather than unsigned \`"1"\`, and \`end\` nodes combine state edges via \`AND\` and never emit outgoing \`resource\` edges) in \`graph_edit\`, then call \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["${economyNodeOnCanvas.id}"] })\` and repair any \`topologyWarnings\` or inverted curves before finishing (never leave a broken draft disclaimer).` // cjk-ok
+            `  [Game Mechanics Node Protocol (nodeId="${economyNodeOnCanvas.id}")]: By default, keep \`game.economy\` concise and focused on the requested core loop on \`layer_base\` (\`preset: "${tplIds}"\` or a clean 6–12 node \`gameEconomyDiagramJson\` with \`layers: [{ id: "layer_base", name: "Base", visible: true, locked: false }]\`), and NEVER auto-create unrequested \`game.numerical\` nodes; ONLY when the user explicitly requests complete / full-suite mechanics ("完整机制" / "全套机制"), model 20–32 nodes across categorized \`layers\` while keeping \`Base\` at index 0 (omit \`x\`/\`y\` for auto-layout; remember \`converter/source -> pool\` ALWAYS adds \`+\` so HP loss must wire \`hp_pool -> drain\`, \`state\` modifiers need \`+\`/\`-\` signs and \`state\` activators need \`>=\`/\`<=\` comparisons rather than unsigned \`"1"\`, and \`end\` nodes combine state edges via \`AND\` and never emit outgoing \`resource\` edges) in \`graph_edit\`, then call \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["${economyNodeOnCanvas.id}"] })\` and repair any \`topologyWarnings\` or inverted curves before finishing (never leave a broken draft disclaimer).` // cjk-ok
           )
         }
         const novelNodeOnCanvas = liveDoc.nodes.find(
@@ -702,13 +748,6 @@ export function buildActiveWorkspaceContext(): string | undefined {
           const genreIds = NOVEL_GENRE_PROFILES.map((g) => g.id).join('|')
           lines.push(
             `  [Novel Outline & Markov-Chain Chapter Protocol (nodeId="${novelNodeOnCanvas.id}")]: Supports 8 genres (\`preset: "${genreIds}"\`), dedicated \`novel.outline\` node (World Bible + per-chapter outlines), and Markov-chained per-chapter \`asset.novel\` nodes (\`第1章 -> 第2章 -> 第3章\`). Wire 3 inputs into every chapter node: \`C_{t-1} (out) -> C_t (in)\`, \`novel.outline (out) -> C_t (in)\`, and \`game.economy (out-text) -> C_t (in)\`, then call \`task_run({ assetId: "${contextCanvasId}", nodeIds: ["chapter1"] })\` (without \`wait: false\`) to trigger the chapter node's generation.` // cjk-ok
-          )
-        }
-        const gameSystemNodeOnCanvas = liveDoc.nodes.find((n) => n.typeId === 'asset.gameSystem')
-        if (gameSystemNodeOnCanvas) {
-          const archIds = GAME_SYSTEM_ARCHETYPES.map((a) => a.id).join('|')
-          lines.push(
-            `  [Game System GDD Node Protocol (nodeId="${gameSystemNodeOnCanvas.id}")]: Supports 8 archetypes (\`preset: "${archIds}"\`), aspect ratio (\`gameSystemTargetAspect: "16:9|9:16|1:1"\`), offline 100-score 6-section GDD synthesis (\`params: { synthesizeOffline: true }\` or \`autoFixQa: true\`), and LLM generation via \`task_run\`. Only when explicitly requested by the user, wire \`game.economy (out-text)\` / \`asset.novel (out-all)\` -> \`asset.gameSystem\` -> \`ui.split (in)\`.`
           )
         }
       }
@@ -723,7 +762,8 @@ export function buildActiveWorkspaceContext(): string | undefined {
   } else {
     lines.push(
       'Left Window Active Editor: None (no canvas is currently open in the left window).',
-      '  [Canvas Node Generation & Execution Protocol]: Because NO canvas is currently open in the left window, DO NOT reuse any existing project canvas assetId. Call `workflow_use_installed({ id: "...", mode: "seed" })` or `graph_edit({ ops: [{ op: "node_upsert", nodeId: "...", typeId: "asset.image|asset.video|asset.voice|asset.dialogue|asset.sfx|asset.music|svg.gen|svg.anim|output.timeline|asset.model3d|asset.spatialWorld|game.economy|game.numerical|novel.outline|asset.novel|asset.gameSystem", title: "...", params: { prompt: "...", ... } }] })` WITHOUT passing `assetId` — the studio will automatically create, open, and focus a brand-new free canvas in the left window (even if a `.md` / document viewer tab is currently open) and return its new `assetId` for `task_run`. When creating `asset.gameSystem`, ALWAYS call `graph_edit` FIRST with a compact `node_upsert` (`< 500` chars: `title`, concise `prompt`, `gameSystemArchetype`) so the canvas & node appear immediately in real time — NEVER serialize a multi-kilobyte full GDD Markdown into `node_upsert`; in step 2 choose EITHER `node_update` writing verified Markdown into `params.text` (which auto-marks the node `done` — DO NOT call `task_run`!) OR leave `params.text` empty and call `task_run` (`wait: true`). When the user asks to create a game mechanic or economy ("游戏机制" / "经济系统"), create ONLY 1 focused `game.economy` node (concise core loop on `Base` layer by default) — NEVER auto-create `asset.gameSystem` (GDD / 策划案) or `game.numerical` nodes, and ONLY build complex 20–32 node multi-layer mechanics when the user explicitly requests "完整机制" / "全套机制".' // cjk-ok
+      GAME_MODEL_GUIDANCE,
+      '  [Canvas Node Generation & Execution Protocol]: Because NO canvas is currently open in the left window, DO NOT reuse any existing project canvas assetId. Call `workflow_use_installed({ id: "...", mode: "seed" })` or `graph_edit({ ops: [{ op: "node_upsert", nodeId: "...", typeId: "asset.image|asset.video|asset.voice|asset.dialogue|asset.sfx|asset.music|svg.gen|svg.anim|output.timeline|asset.model3d|asset.spatialWorld|game.economy|game.economyModel|game.numerical|game.build|novel.outline|asset.novel", title: "...", params: { prompt: "...", ... } }] })` WITHOUT passing `assetId` — the studio will automatically create, open, and focus a brand-new free canvas in the left window (even if a `.md` / document viewer tab is currently open) and return its new `assetId` for `task_run`. ' // cjk-ok
     )
   }
 

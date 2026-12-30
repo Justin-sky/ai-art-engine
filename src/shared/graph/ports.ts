@@ -408,7 +408,7 @@ export function resolvePreferredNovelTargetPort(
       if (!explicitTargetPort || explicitTargetPort === 'in') return 'in-outline'
       return explicitTargetPort
     }
-    if (source.typeId === 'game.economy') {
+    if (source.typeId === 'game.economy' || source.typeId === 'game.economyModel') {
       if (!explicitTargetPort || explicitTargetPort === 'in') return 'in-economy'
       return explicitTargetPort
     }
@@ -418,10 +418,10 @@ export function resolvePreferredNovelTargetPort(
     }
     return explicitTargetPort || 'in'
   }
-  if (target.typeId === 'novel.outline' || target.typeId === 'asset.gameSystem') {
+  if (target.typeId === 'novel.outline') {
     if (explicitSourcePort === 'out-economy') return 'in-economy'
     if (explicitSourcePort === 'out-numerical') return 'in-numerical'
-    if (source.typeId === 'game.economy') {
+    if (source.typeId === 'game.economy' || source.typeId === 'game.economyModel') {
       if (!explicitTargetPort || explicitTargetPort === 'in') return 'in-economy'
       return explicitTargetPort
     }
@@ -431,8 +431,19 @@ export function resolvePreferredNovelTargetPort(
     }
     return explicitTargetPort || 'in'
   }
+  if (target.typeId === 'game.economyModel' && source.typeId === 'game.build') {
+    if (!explicitTargetPort || explicitTargetPort === 'in') return 'in-build'
+    return explicitTargetPort
+  }
+  if (
+    (target.typeId === 'game.economyModel' || target.typeId === 'game.build') &&
+    source.typeId === 'game.numerical'
+  ) {
+    if (!explicitTargetPort || explicitTargetPort === 'in') return 'in-numerical'
+    return explicitTargetPort
+  }
   if (target.typeId === 'game.numerical') {
-    if (source.typeId === 'game.economy') {
+    if (source.typeId === 'game.economy' || source.typeId === 'game.economyModel') {
       if (!explicitTargetPort || explicitTargetPort === 'in') return 'in-economy'
       return explicitTargetPort
     }
@@ -454,9 +465,12 @@ export function findCompatibleOutPort(
     if (!preferred) return undefined
     if (findCompatibleInPort(target, preferred.dataType, preferredTargetPortId)) return preferred
     if (isBundleNode(target) && isBundleAcceptableDataType(preferred.dataType)) return preferred
-    // 特例：从 game.economy / game.numerical 的默认 out（图片口）拖向只收文本的节点（如创建小说/小说大纲/策划案/数值系统）时，自动改走 out-text
+    // 特例：从 game.economy / game.numerical 的默认 out（图片口）拖向只收文本的节点（如创建小说/小说大纲/数值系统）时，自动改走 out-text
     if (
-      (source.typeId === 'game.economy' || source.typeId === 'game.numerical') &&
+      (source.typeId === 'game.economyModel' ||
+        source.typeId === 'game.build' ||
+        source.typeId === 'game.economy' ||
+        source.typeId === 'game.numerical') &&
       preferredSourcePortId === 'out'
     ) {
       const textOut = outPorts.find((p) => p.id === 'out-text')

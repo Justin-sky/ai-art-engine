@@ -1,3 +1,7 @@
+import { blankBuild, parseBuild } from '../gameAssets/build/kernel'
+import { buildPatch } from '../gameAssets/build/node'
+import { blankNumerical, parseNumerical } from '../gameAssets/simulation/numeric'
+import { numericalPatch } from '../gameAssets/simulation/node'
 import {
   applyComicLayoutTemplate,
   COMIC_LAYOUT_TEMPLATES,
@@ -27,7 +31,6 @@ import {
   imageGridSplitToNodePatch,
   normalizeImageGridSplit
 } from './imageGridSplit'
-import { imageLayerSplitToNodePatch, normalizeImageLayerSplit } from './imageLayerSplit'
 import { imageMatteToNodePatch, normalizeImageMatte } from './imageMatte'
 import { imageRedrawToNodePatch, normalizeImageRedraw } from './imageRedraw'
 import { imageTransformToNodePatch, normalizeImageTransform } from './imageTransform'
@@ -55,6 +58,8 @@ import {
 } from './portraitRetouch'
 import { normalizePortraitTexture, portraitTextureToNodePatch } from './portraitTexture'
 import { resolveNodeType } from './registry'
+import { economyModelPatch, parseEconomyModel } from '../gameAssets/economy/node'
+import { economyTemplate, templateIds } from '../gameAssets/economy/templates'
 import { normalizeStage2dScene, stage2dSceneToNodePatch } from './stage2d'
 import { stage2dActionToNodePatch } from './stage2dAction'
 import { resolveStage2dActionPreset } from '../gameAssets/stage2dActionPresets'
@@ -68,12 +73,6 @@ import {
 } from '../gameAssets/machinationsV2'
 import { createMxWorkbenchPreset, MX_WORKBENCH_PRESETS } from '../gameAssets/gameNumericalWorkbench'
 import { NOVEL_GENRE_PROFILES, resolveNovelGenreProfile } from '../gameAssets/novelGenreProfiles'
-import {
-  GAME_SYSTEM_ARCHETYPES,
-  autoCompleteGameSystemDocument,
-  resolveGameSystemArchetype,
-  synthesizeGameSystemDocOffline
-} from '../gameAssets/gameSystemDesignBridge'
 import type { GraphNode, GraphNodeParams } from './types'
 
 /** 常见中文/口语键名到标准属性名的语义别名映射 */
@@ -156,7 +155,6 @@ const SEMANTIC_KEY_ALIASES: Record<string, string> = {
   expand: 'imageExpand',
   upscale: 'imageUpscale',
   gridSplit: 'imageGridSplit',
-  layerSplit: 'imageLayerSplit',
   lighting: 'lightingSetup',
   camera: 'multiAngleCamera',
   multiAngle: 'multiAngleCamera',
@@ -218,12 +216,6 @@ const SEMANTIC_KEY_ALIASES: Record<string, string> = {
   customAxisProtagonist: 'novelCustomAxisProtagonist',
   customAxisAntagonist: 'novelCustomAxisAntagonist',
   customUnlockTerm: 'novelCustomUnlockTerm',
-  archetype: 'gameSystemArchetype',
-  系统原型: 'gameSystemArchetype', // cjk-ok
-  策划模板: 'gameSystemArchetype', // cjk-ok
-  系统模板: 'gameSystemArchetype', // cjk-ok
-  targetAspect: 'gameSystemTargetAspect',
-  目标画幅: 'gameSystemTargetAspect', // cjk-ok
   previzVideoRef: 'filmRenderPrevizVideoRef',
   previz_video_ref: 'filmRenderPrevizVideoRef',
   usePrevizVideo: 'filmRenderPrevizVideoRef',
@@ -675,6 +667,22 @@ function marshalJsonStringField(key: string, editedVal: unknown): string {
     )
   }
   if (key === 'gameEconomyDiagramJson') {
+    // A plan in a diagram field would otherwise normalize to a fresh empty
+    // diagram or fallback template, discarding the user's mechanics.
+    let candidate = editedVal
+    if (typeof candidate === 'string' && candidate.trimStart().startsWith('{')) {
+      try {
+        candidate = JSON.parse(candidate)
+      } catch {
+        // Keep the existing parser's support for loose mechanics JSON.
+      }
+    }
+    if (
+      isPlainObject(candidate) &&
+      (candidate.schema === 'economy@1' || candidate.kind === 'economy_model_bundle')
+    ) {
+      throw new Error('Target a game.economyModel node for an economy model')
+    }
     if (typeof editedVal === 'string') {
       const trimmed = editedVal.trim()
       if (trimmed.includes('{') && trimmed.includes('}')) {
@@ -741,6 +749,14 @@ export function applySmartNodePreset(
   presetQuery: string
 ): { matchedPresetId: string; paramsPatch: Partial<GraphNodeParams> } | null {
   const q = presetQuery.trim().toLowerCase()
+  if (node.typeId === 'game.economyModel') {
+    const id = templateIds.find((k) =>
+      [k, economyTemplate(k).title, economyTemplate(k, 'en').title].some(
+        (title) => title.toLowerCase() === q
+      )
+    )
+    return id ? { matchedPresetId: id, paramsPatch: economyModelPatch(economyTemplate(id)) } : null
+  }
   if (!q) return null
 
   const def = resolveNodeType(node)
@@ -954,23 +970,6 @@ export function applySmartNodePreset(
     }
   }
 
-  // 11b. 数值系统 (game.numerical) 六大旗舰数值工作台预设
-  if ('gameNumericalPreset' in baseParams || def?.typeId === 'game.numerical') {
-    const wbHit = MX_WORKBENCH_PRESETS.find((w) =>
-      matchesPresetQuery({ id: w.id, name: w.nameEn, title: w.nameZh }, q)
-    )
-    if (wbHit) {
-      const wb = createMxWorkbenchPreset(wbHit.id)
-      return {
-        matchedPresetId: wbHit.id,
-        paramsPatch: {
-          gameNumericalPreset: wbHit.id,
-          gameNumericalWorkbenchJson: JSON.stringify(wb)
-        }
-      }
-    }
-  }
-
   // 12. 小说连载 8 大流派预设 (asset.novel / novel.outline) // cjk-ok
   if (
     'novelGenre' in baseParams ||
@@ -1021,35 +1020,6 @@ export function applySmartNodePreset(
           ...(!String(baseParams.novelForeshadowingJson ?? '').trim() ||
           String(baseParams.novelForeshadowingJson).trim() === '[]'
             ? { novelForeshadowingJson: JSON.stringify(seededFs) }
-            : {})
-        }
-      }
-    }
-  }
-
-  // 13. 游戏系统策划案 8 大品类模板预设 (asset.gameSystem) // cjk-ok
-  if ('gameSystemArchetype' in baseParams || def?.typeId === 'asset.gameSystem') {
-    const hit = GAME_SYSTEM_ARCHETYPES.find((a) =>
-      matchesPresetQuery({ id: a.id, name: a.labelEn, title: a.labelZh }, q)
-    )
-    if (hit) {
-      const targetAspect =
-        (baseParams.gameSystemTargetAspect as '16:9' | '9:16' | '1:1' | undefined) || '16:9'
-      const curText = String(baseParams.text ?? '').trim()
-      const shouldSynthesize =
-        !curText || curText.startsWith('# 系统概述') || curText.startsWith('# System Overview') // cjk-ok
-      return {
-        matchedPresetId: hit.id,
-        paramsPatch: {
-          gameSystemArchetype: hit.id,
-          ...(shouldSynthesize
-            ? {
-                text: synthesizeGameSystemDocOffline({
-                  archetypeId: hit.id,
-                  targetAspect,
-                  customInstruction: String(baseParams.generateInstruction ?? '')
-                })
-              }
             : {})
         }
       }
@@ -1133,10 +1103,6 @@ function finalizeSubDocumentPatches(
     const norm = normalizeIconPackState(working.iconPack as any)
     Object.assign(working, iconPackToNodePatch(norm))
   }
-  if (touchedTopKeys.has('imageLayerSplit') && working.imageLayerSplit !== undefined) {
-    const norm = normalizeImageLayerSplit(working.imageLayerSplit as any)
-    Object.assign(working, imageLayerSplitToNodePatch(norm))
-  }
   if (touchedTopKeys.has('stage2dScene') && working.stage2dScene !== undefined) {
     const norm = normalizeStage2dScene(working.stage2dScene as any)
     Object.assign(working, stage2dSceneToNodePatch(norm))
@@ -1183,17 +1149,6 @@ function finalizeSubDocumentPatches(
         working.gameEconomySeed = doc.settings.seed
       }
     }
-  }
-  if (
-    (touchedTopKeys.has('gameSystemSpecJson') || touchedTopKeys.has('gameSystemSpec')) &&
-    (working.gameSystemSpecJson !== undefined || working.gameSystemSpec !== undefined)
-  ) {
-    const rawSpec = working.gameSystemSpec ?? working.gameSystemSpecJson
-    if (!touchedTopKeys.has('text') || !String(working.text ?? '').trim()) {
-      working.text = typeof rawSpec === 'string' ? rawSpec : JSON.stringify(rawSpec, null, 2)
-    }
-    delete working.gameSystemSpecJson
-    delete working.gameSystemSpec
   }
   if (touchedTopKeys.has('novelGenre') && typeof working.novelGenre === 'string') {
     const rawGenre = working.novelGenre.trim().toLowerCase()
@@ -1246,47 +1201,6 @@ function finalizeSubDocumentPatches(
       }
     }
   }
-  if (
-    touchedTopKeys.has('gameSystemArchetype') ||
-    working.synthesizeOffline === true ||
-    working.autoFixQa === true
-  ) {
-    const rawArch = String(working.gameSystemArchetype ?? '')
-      .trim()
-      .toLowerCase()
-    const archHit =
-      GAME_SYSTEM_ARCHETYPES.find(
-        (a) =>
-          a.id === working.gameSystemArchetype ||
-          matchesPresetQuery({ id: a.id, name: a.labelEn, title: a.labelZh }, rawArch)
-      ) ?? resolveGameSystemArchetype(String(working.gameSystemArchetype ?? ''))
-    working.gameSystemArchetype = archHit.id
-    const curText = String(working.text ?? '').trim()
-    const isAutoFixOnly = working.autoFixQa === true && working.synthesizeOffline !== true
-    const forceSynth = working.synthesizeOffline === true
-    const shouldSynth =
-      forceSynth ||
-      (!isAutoFixOnly &&
-        !touchedTopKeys.has('text') &&
-        (!curText || curText.startsWith('# 系统概述') || curText.startsWith('# System Overview'))) // cjk-ok
-    delete working.synthesizeOffline
-    delete working.autoFixQa
-    const targetAspect =
-      (working.gameSystemTargetAspect as '16:9' | '9:16' | '1:1' | undefined) || '16:9'
-    if (isAutoFixOnly) {
-      working.text = autoCompleteGameSystemDocument(curText, {
-        archetypeId: archHit.id,
-        targetAspect,
-        customInstruction: String(working.generateInstruction ?? '')
-      }).text
-    } else if (shouldSynth) {
-      working.text = synthesizeGameSystemDocOffline({
-        archetypeId: archHit.id,
-        targetAspect,
-        customInstruction: String(working.generateInstruction ?? '')
-      })
-    }
-  }
 }
 
 /**
@@ -1310,6 +1224,65 @@ export function mergeSmartNodeParams(
   if (!incoming || Object.keys(incoming).length === 0) {
     return { ...before }
   }
+  if (node.typeId === 'game.build') {
+    if (
+      Object.keys(incoming).some((key) =>
+        /^(?:preset(?:Id)?|gameNumericalJson|gameEconomy(?:Preset|DiagramJson|ModelJson))(?:\.|\[|$)/.test(
+          key
+        )
+      )
+    )
+      throw new Error('Only build@1 documents are accepted on game.build')
+    if (incoming.schema || incoming.kind === 'build_bundle')
+      incoming = { gameBuildJson: parseBuild(incoming) }
+  } else if (
+    incoming.schema === 'build@1' ||
+    incoming.kind === 'build_bundle' ||
+    Object.keys(incoming).some((k) => /^gameBuildJson(\.|\[|$)/.test(k))
+  ) {
+    throw new Error('Target a game.build node for a build document')
+  }
+  if (node.typeId === 'game.numerical') {
+    if (
+      Object.keys(incoming).some((key) =>
+        /^(?:preset(?:Id)?|gameNumerical(?:Preset|WorkbenchJson|SpecJson)|gameEconomy(?:Preset|DiagramJson|ModelJson))(?:\.|\[|$)/.test(
+          key
+        )
+      )
+    )
+      throw new Error('Only numerical@1 custom documents are accepted on game.numerical')
+    if (incoming.schema || incoming.kind === 'numerical_bundle')
+      incoming = { gameNumericalJson: parseNumerical(incoming) }
+  } else if (
+    incoming.schema === 'numerical@1' ||
+    incoming.kind === 'numerical_bundle' ||
+    Object.keys(incoming).some((k) => /^gameNumericalJson(\.|\[|$)/.test(k))
+  ) {
+    throw new Error('Target a game.numerical node for a numerical document')
+  }
+  if (node.typeId === 'game.economyModel') {
+    if (
+      Object.keys(incoming).some((k) =>
+        /^(gameEconomyDiagramJson|gameEconomyPreset|mxDocJson|economyDiagram|machinationsDiagram|machinations|diagramJson|diagram|nodes|edges)(\.|\[|$)/.test(
+          k
+        )
+      )
+    ) {
+      throw new Error('Target a game.economy node for a mechanics diagram')
+    }
+    if (incoming.schema === 'economy@1') incoming = { gameEconomyModelJson: incoming }
+    if (incoming.economyPlan !== undefined) {
+      const { economyPlan, ...rest } = incoming
+      incoming = { ...rest, gameEconomyModelJson: economyPlan }
+    }
+  } else if (
+    node.typeId === 'game.economy' &&
+    (incoming.schema === 'economy@1' ||
+      incoming.kind === 'economy_model_bundle' ||
+      Object.keys(incoming).some((k) => /^(gameEconomyModelJson|economyPlan)(\.|\[|$)/.test(k)))
+  ) {
+    throw new Error('Target a game.economyModel node for an economy model')
+  }
 
   const schema = introspectNodeInstance({
     ...node,
@@ -1328,6 +1301,7 @@ export function mergeSmartNodeParams(
       topKey === 'filmStoryboard' ||
       topKey === 'filmCast' ||
       topKey === 'gameEconomyDiagramJson' ||
+      topKey === 'gameEconomyModelJson' ||
       topKey === 'novelCharacterRosterJson' ||
       topKey === 'novelForeshadowingJson' ||
       topKey === 'novelChapterHistoryJson'
@@ -1427,7 +1401,35 @@ export function mergeSmartNodeParams(
 
     // 情况 C：顶层参数直接更新或子对象深度合并
     touchedTopKeys.add(normKey)
+    if (
+      node.typeId === 'game.build' &&
+      normKey === 'gameBuildJson' &&
+      (typeof rawVal === 'string' || (isPlainObject(rawVal) && (rawVal.schema || rawVal.kind)))
+    ) {
+      working[normKey] = rawVal === '' ? '' : JSON.stringify(parseBuild(rawVal))
+      unmarshaledJsonKeys.delete(normKey)
+      continue
+    }
+    if (
+      node.typeId === 'game.numerical' &&
+      normKey === 'gameNumericalJson' &&
+      (typeof rawVal === 'string' || (isPlainObject(rawVal) && (rawVal.schema || rawVal.kind)))
+    ) {
+      working[normKey] = rawVal === '' ? '' : JSON.stringify(parseNumerical(rawVal))
+      unmarshaledJsonKeys.delete(normKey)
+      continue
+    }
     const fieldSchema = schema?.fields[normKey]
+    if (
+      node.typeId === 'game.economyModel' &&
+      normKey === 'gameEconomyModelJson' &&
+      (typeof rawVal === 'string' ||
+        (isPlainObject(rawVal) && (rawVal.schema || rawVal.kind === 'economy_model_bundle')))
+    ) {
+      working[normKey] = rawVal === '' ? '' : JSON.stringify(parseEconomyModel(rawVal))
+      unmarshaledJsonKeys.delete(normKey)
+      continue
+    }
     if (
       (fieldSchema?.type === 'json-string' ||
         normKey === 'comicPage' ||
@@ -1474,6 +1476,29 @@ export function mergeSmartNodeParams(
   // 将解包过的 JSON-string 字段重新序列化回字符串
   for (const jsonKey of unmarshaledJsonKeys) {
     working[jsonKey] = marshalJsonStringField(jsonKey, working[jsonKey])
+  }
+  if (node.typeId === 'game.build' && working.gameBuildJson !== before.gameBuildJson) {
+    Object.assign(
+      working,
+      buildPatch(working.gameBuildJson ? parseBuild(working.gameBuildJson) : blankBuild())
+    )
+  }
+  if (node.typeId === 'game.numerical' && working.gameNumericalJson !== before.gameNumericalJson) {
+    Object.assign(
+      working,
+      numericalPatch(
+        working.gameNumericalJson ? parseNumerical(working.gameNumericalJson) : blankNumerical()
+      )
+    )
+  }
+  if (
+    node.typeId === 'game.economyModel' &&
+    working.gameEconomyModelJson !== before.gameEconomyModelJson
+  ) {
+    const next = working.gameEconomyModelJson
+      ? parseEconomyModel(working.gameEconomyModelJson)
+      : undefined
+    Object.assign(working, economyModelPatch(next))
   }
 
   // 若 comicPage 发生 templateId 变更但 panels 尚未按新模板切换，且入参直接指定了 templateId，应用模板切换

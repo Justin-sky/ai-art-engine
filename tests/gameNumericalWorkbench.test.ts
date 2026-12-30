@@ -1,8 +1,7 @@
+import { blankNumerical } from '../src/shared/gameAssets/simulation/numeric'
 import { describe, expect, it } from 'vitest'
 import {
   analyzeMultiplierPipeline,
-  auditGameSystemDocument,
-  autoCompleteGameSystemDocument,
   auditNovelChapterContinuityAndPacing,
   buildNovelForeshadowingAndRosterPromptBlock,
   compileMxFormulaToCs,
@@ -18,11 +17,8 @@ import {
   exportMxGodotGd,
   exportMxUnityCs,
   extractCustomNarrativeOverridesFromText,
-  extractNovelIpContextForGameSystem,
-  GAME_SYSTEM_ARCHETYPES,
   generateMxArcChapterOutlinePlan,
   generateMxFullLifecycleArcScheduleMarkdown,
-  inferGameSystemArchetypeFromContext,
   inferMxTemplateFromPrompt,
   inferNovelGenreFromText,
   MX_WORKBENCH_PRESETS,
@@ -31,9 +27,7 @@ import {
   runMxCombatKernelSimulation,
   runMxLootAndSubstatSimulation,
   runMxRoguelikeEnvelopeSimulation,
-  runMxSimulation,
-  synthesizeGameSystemDocOffline,
-  unwrapEconomyBundleForGameSystem
+  runMxSimulation
 } from '../src/shared/gameAssets'
 import {
   applyGraphEditOps,
@@ -41,10 +35,8 @@ import {
   createNodeFromType,
   executeGameEconomyNode,
   executeGameNumericalNode,
-  executeGameSystemGenerateNode,
   executeNovelGenerateNode,
   executeScreenplayGenerateNode,
-  executeSelectTextNode,
   getNodePorts,
   narrowOutlineTextForChapter,
   normalizeGraph,
@@ -592,90 +584,6 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     expect(ch1Text).toContain('案发迷雾期') // cjk-ok
     expect(novelNode.params.novelWorldBible).toContain('推理铁律') // cjk-ok
     expect(novelNode.params.novelStateLedger).toContain('关键证据') // cjk-ok
-  })
-
-  it('closes the loop from game.economy + asset.novel into asset.gameSystem and audits UI split readiness', async () => {
-    expect(GAME_SYSTEM_ARCHETYPES.length).toBe(8)
-    expect(inferGameSystemArchetypeFromContext({ prompt: '杀戮尖塔DBG卡牌构筑' })).toBe(
-      'card_dbg_combat'
-    ) // cjk-ok
-    expect(inferGameSystemArchetypeFromContext({ novelGenre: 'mystery_detective' })).toBe(
-      'avg_mystery_branch'
-    )
-    expect(inferGameSystemArchetypeFromContext({ novelGenre: 'lovecraft_rules' })).toBe(
-      'rule_horror_sanity'
-    )
-
-    // 1. Upstream Economy Node -> Unwrap for Game System GDD
-    const econNode = createNodeFromType('game.economy', 0, 0)
-    econNode.params.gameEconomyPreset = 'short_drama_reversal_loop'
-    const econOut = await executeGameEconomyNode({ node: econNode, inputs: {} })
-    const econTextVal = econOut['out-text'] as { kind: 'text'; text: string }
-    const econUnwrapped = unwrapEconomyBundleForGameSystem(econTextVal.text)
-    expect(econUnwrapped).toContain('【上游经济系统（game.economy）➔ 游戏系统策划案') // cjk-ok
-    expect(econUnwrapped).toContain('核心乘区结算公式') // cjk-ok
-    expect(econUnwrapped).toContain('抽卡/掉宝概率与软硬保底规则') // cjk-ok
-
-    // 2. Upstream Novel Node -> Extract IP Context for Game System GDD
-    const novelNode = createNodeFromType('asset.novel', 0, 240)
-    novelNode.params.novelGenre = 'xianxia_cultivation'
-    novelNode.params.novelTotalChapters = 600
-    novelNode.params.novelCurrentChapter = 1
-    const novelOut = await executeNovelGenerateNode({
-      node: novelNode,
-      inputs: { in: [econTextVal] }
-    })
-    const novelText = (novelOut.out as { kind: 'text'; text: string }).text
-    const ipBlock = extractNovelIpContextForGameSystem({
-      novelText,
-      novelGenreId: novelNode.params.novelGenre,
-      worldBible: novelNode.params.novelWorldBible,
-      stateLedger: novelNode.params.novelStateLedger,
-      characterRosterJson: novelNode.params.novelCharacterRosterJson
-    })
-    expect(ipBlock).toContain('【上游小说 IP（asset.novel）➔ 游戏系统策划案') // cjk-ok
-    expect(ipBlock).toContain('修仙长生') // cjk-ok
-    expect(ipBlock).toContain('法宝神通') // cjk-ok
-
-    // 3. Execute asset.gameSystem Node combining Economy + Novel IP
-    const gsNode = createNodeFromType('asset.gameSystem', 360, 120)
-    gsNode.params.gameSystemArchetype = 'rpg_progression'
-    gsNode.params.gameSystemTargetAspect = '16:9'
-    const gsOut = await executeGameSystemGenerateNode({
-      node: gsNode,
-      inputs: { in: [econTextVal, novelOut.out] }
-    })
-    const gddText = (gsOut.out as { kind: 'text'; text: string }).text
-    expect(gddText).toContain('# 系统概述') // cjk-ok
-    expect(gddText).toContain('# 功能点设计') // cjk-ok
-    expect(gddText).toContain('# UI 布局设计') // cjk-ok
-    expect(gddText).toContain('# 数据与配置') // cjk-ok
-    expect(gddText).toContain('9-slice')
-
-    // 4. Audit GDD for 6-dimension engineering completeness & downstream ui.split readiness
-    const audit = auditGameSystemDocument(gddText)
-    expect(audit.overallScore).toBeGreaterThanOrEqual(85)
-    expect(audit.uiScreens.length).toBeGreaterThanOrEqual(3)
-    expect(audit.uiScreens.every((s) => s.hasWireframe && s.hasPsdSpec)).toBe(true)
-
-    // 5. Verify gameSystem.workbench Dive view registration
-    const fs = await import('node:fs')
-    const path = await import('node:path')
-    const diveModel = fs.readFileSync(
-      path.join(process.cwd(), 'src/renderer/src/features/graph/model/editorDive.ts'),
-      'utf8'
-    )
-    const hostCode = fs.readFileSync(
-      path.join(process.cwd(), 'src/renderer/src/components/EditorDiveChildHost.vue'),
-      'utf8'
-    )
-    const cardCode = fs.readFileSync(
-      path.join(process.cwd(), 'src/renderer/src/components/GraphNodeCard.vue'),
-      'utf8'
-    )
-    expect(diveModel).toContain("'gameSystem.workbench'")
-    expect(hostCode).toContain("'gameSystem.workbench'")
-    expect(cardCode).toContain("viewId: 'gameSystem.workbench'")
   })
 
   it('supports Short-Drama-Style Per-Chapter Chained Novel Workflow (Outline -> Ch.1 -> Ch.2 + text.select chap:N) with saveRunText hydration and L1-L4 memory inheritance', async () => {
@@ -1364,20 +1272,15 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     ch3Node.params.novelNodeMode = 'chapter'
     ch3Node.params.novelCurrentChapter = 3
 
-    const gsNode = createNodeFromType('asset.gameSystem', { x: 1020, y: 180 })
-    gsNode.id = 'gs-1'
-
     expect(resolvePreferredNovelTargetPort(outlineNode, ch3Node, 'in')).toBe('in-outline')
     expect(resolvePreferredNovelTargetPort(legacyOutlineAssetNode, ch3Node, 'in')).toBe(
       'in-outline'
     )
     expect(resolvePreferredNovelTargetPort(econNode, ch3Node, 'in')).toBe('in-economy')
     expect(resolvePreferredNovelTargetPort(ch2Node, ch3Node, 'in')).toBe('in')
-    expect(resolvePreferredNovelTargetPort(econNode, gsNode, 'in')).toBe('in-economy')
-    expect(resolvePreferredNovelTargetPort(ch3Node, gsNode, 'in')).toBe('in')
 
     const normalized = normalizeGraph({
-      nodes: [outlineNode, econNode, ch2Node, ch3Node, gsNode],
+      nodes: [outlineNode, econNode, ch2Node, ch3Node],
       edges: [
         { id: 'e-out-3', source: 'outline-1', sourcePort: 'out', target: 'ch-3', targetPort: 'in' },
         {
@@ -1387,15 +1290,7 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
           target: 'ch-3',
           targetPort: 'in'
         },
-        { id: 'e-2-3', source: 'ch-2', sourcePort: 'out', target: 'ch-3', targetPort: 'in' },
-        {
-          id: 'e-eco-gs',
-          source: 'econ-1',
-          sourcePort: 'out-text',
-          target: 'gs-1',
-          targetPort: 'in'
-        },
-        { id: 'e-3-gs', source: 'ch-3', sourcePort: 'out-all', target: 'gs-1', targetPort: 'in' }
+        { id: 'e-2-3', source: 'ch-2', sourcePort: 'out', target: 'ch-3', targetPort: 'in' }
       ],
       viewport: { x: 0, y: 0, zoom: 1 }
     })
@@ -1403,90 +1298,9 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     expect(normalized.edges.find((e) => e.id === 'e-out-3')?.targetPort).toBe('in-outline')
     expect(normalized.edges.find((e) => e.id === 'e-eco-3')?.targetPort).toBe('in-economy')
     expect(normalized.edges.find((e) => e.id === 'e-2-3')?.targetPort).toBe('in')
-    expect(normalized.edges.find((e) => e.id === 'e-eco-gs')?.targetPort).toBe('in-economy')
-    expect(normalized.edges.find((e) => e.id === 'e-3-gs')?.targetPort).toBe('in')
   })
 
-  it('fuses in-economy and out-all cumulative chapters + structured metadata in executeGameSystemGenerateNode', async () => {
-    const econNode = createNodeFromType('game.economy', { x: 80, y: 80 })
-    econNode.id = 'econ-1'
-    econNode.params.gameEconomyPreset = 'short_drama_reversal_loop'
-    const econOut = await executeGameEconomyNode({ node: econNode, inputs: {} })
-    const econTextVal = econOut['out-text']!
-
-    const ch3Node = createNodeFromType('asset.novel', { x: 400, y: 80 })
-    ch3Node.id = 'ch-3'
-    ch3Node.title = '小说 · 第3章' // cjk-ok
-    ch3Node.params.novelGenre = 'xianxia_cultivation'
-    ch3Node.params.novelTotalChapters = 600
-    ch3Node.params.novelCurrentChapter = 3
-    ch3Node.params.novelWorldBible = '九天玄界恒定法则：唯持太古剑印者可破天门。' // cjk-ok
-    ch3Node.params.novelStateLedger = '当前境界：筑基圆满，已解锁底牌：青莲剑阵。' // cjk-ok
-
-    const ch3OutAll = {
-      kind: 'texts' as const,
-      items: [
-        { id: 'c1', title: '第1/600章：寒门剑骨', text: '第1章：林玄于寒潭觉醒太古剑印。' }, // cjk-ok
-        {
-          id: 'c2',
-          title: '第2/600章：青莲初绽',
-          text: '第2章：林玄在演武场以青莲剑气震退外门执事。'
-        }, // cjk-ok
-        {
-          id: 'c3',
-          title: '第3/600章：剑斩天骄',
-          text: '第3章：林玄祭出青莲剑阵正面击溃内门首席！'
-        } // cjk-ok
-      ]
-    }
-
-    const gsNode = createNodeFromType('asset.gameSystem', { x: 760, y: 80 })
-    gsNode.id = 'gs-1'
-
-    const doc = {
-      version: 2 as const,
-      nodes: [econNode, ch3Node, gsNode],
-      edges: [
-        {
-          id: 'e-eco-gs',
-          source: 'econ-1',
-          sourcePort: 'out-text',
-          target: 'gs-1',
-          targetPort: 'in-economy'
-        },
-        { id: 'e-c3-gs', source: 'ch-3', sourcePort: 'out-all', target: 'gs-1', targetPort: 'in' }
-      ]
-    }
-
-    let capturedPrompt = ''
-    await executeGameSystemGenerateNode({
-      node: gsNode,
-      document: doc,
-      inputs: {
-        'in-economy': [econTextVal],
-        in: [ch3OutAll]
-      },
-      generateText: async ({ prompt }) => {
-        capturedPrompt = prompt
-        return {
-          model: 'mock-llm',
-          text: '# 系统概述\n修仙长生GDD\n# 功能点设计\n- 青莲剑阵\n# UI 布局设计\n- 9-slice\n# 数据与配置\n- ATK' // cjk-ok
-        }
-      }
-    })
-
-    // Both in-economy formulas AND cumulative Ch.1..3 + structured World Bible/State Ledger from ch-3 are fused!
-    expect(capturedPrompt).toContain('【上游经济系统（game.economy）➔ 游戏系统策划案') // cjk-ok
-    expect(capturedPrompt).toContain('核心乘区结算公式') // cjk-ok
-    expect(capturedPrompt).toContain('【上游小说 IP（asset.novel）➔ 游戏系统策划案') // cjk-ok
-    expect(capturedPrompt).toContain('修仙长生') // cjk-ok
-    expect(capturedPrompt).toContain('唯持太古剑印者可破天门') // cjk-ok
-    expect(capturedPrompt).toContain('当前境界：筑基圆满，已解锁底牌：青莲剑阵') // cjk-ok
-    expect(capturedPrompt).toContain('林玄于寒潭觉醒太古剑印') // cjk-ok
-    expect(capturedPrompt).toContain('林玄祭出青莲剑阵正面击溃内门首席') // cjk-ok
-  })
-
-  it('executes full real-world 7-node pipeline (game.economy -> novel.outline + Ch.1 -> Ch.2 -> Ch.3 -> asset.gameSystem -> ui.split -> ui.gen) in both full-graph and step-by-step onlyTargetNode modes with disk persistence', async () => {
+  it('persists a mechanics, outline and chapter pipeline in full and single-target modes', async () => {
     const buildPipelineGraph = () => {
       const econ = createNodeFromType('game.economy', { x: 80, y: 200 })
       econ.id = 'node-econ'
@@ -1517,28 +1331,14 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
       ch3.params.novelCurrentChapter = 3
       ch3.params.novelTotalChapters = 800
 
-      const gdd = createNodeFromType('asset.gameSystem', { x: 260, y: 620 })
-      gdd.id = 'node-gdd'
-      gdd.title = '策划案生成' // cjk-ok
-
-      const uiSplit = createNodeFromType('ui.split', { x: 640, y: 760 })
-      uiSplit.id = 'node-ui-split'
-      uiSplit.title = 'UI 界面拆分' // cjk-ok
-
-      const uiGen = createNodeFromType('ui.gen', { x: 1020, y: 760 })
-      uiGen.id = 'node-ui-gen'
-      uiGen.title = 'UI 界面生成' // cjk-ok
-
       // Verify newly created nodes do NOT leak placeholder '…' as real card preview text
       expect(resolveNodeTextContent(outline)?.text).toBe('')
       expect(resolveNodeTextContent(ch1)?.text).toBe('')
-      expect(resolveNodeTextContent(gdd)?.text).toBe('')
 
       return normalizeGraph({
         version: 2 as const,
-        nodes: [econ, outline, ch1, ch2, ch3, gdd, uiSplit, uiGen],
+        nodes: [econ, outline, ch1, ch2, ch3],
         edges: [
-          // 经济系统 -> 小说大纲 & 第1~3章 & 策划案生成
           {
             id: 'e-eco-out',
             source: 'node-econ',
@@ -1565,13 +1365,6 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
             source: 'node-econ',
             sourcePort: 'out-text',
             target: 'node-ch3',
-            targetPort: 'in-economy'
-          },
-          {
-            id: 'e-eco-gdd',
-            source: 'node-econ',
-            sourcePort: 'out-text',
-            target: 'node-gdd',
             targetPort: 'in-economy'
           },
           // 小说大纲 -> 第1~3章
@@ -1610,29 +1403,6 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
             sourcePort: 'out',
             target: 'node-ch3',
             targetPort: 'in'
-          },
-          // 第3章（全部章节汇总 out-all）-> 策划案生成（文本 in）
-          {
-            id: 'e-c3-gdd',
-            source: 'node-ch3',
-            sourcePort: 'out-all',
-            target: 'node-gdd',
-            targetPort: 'in'
-          },
-          // 策划案生成（文本 out）-> UI 界面拆分（in）-> UI 界面生成（in）
-          {
-            id: 'e-gdd-split',
-            source: 'node-gdd',
-            sourcePort: 'out',
-            target: 'node-ui-split',
-            targetPort: 'in'
-          },
-          {
-            id: 'e-split-gen',
-            source: 'node-ui-split',
-            sourcePort: 'out',
-            target: 'node-ui-gen',
-            targetPort: 'in'
           }
         ]
       })
@@ -1642,7 +1412,7 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     const diskFilesA = new Map<string, string>()
     const graphA = buildPipelineGraph()
     const fullRunRes = await runGraph(graphA, {
-      targetNodeId: 'node-ui-gen',
+      targetNodeId: 'node-ch3',
       saveRunText: async ({ content, key }) => {
         const rel = `Assets/Texts/${key}_${diskFilesA.size + 1}.txt`
         diskFilesA.set(rel, content)
@@ -1666,43 +1436,10 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     expect(ch3NodeA.params.generatedTexts?.length).toBe(3)
     expect(ch3NodeA.params.novelGenre).toBe('xianxia_cultivation')
 
-    const gddNodeA = graphA.nodes.find((n) => n.id === 'node-gdd')!
-    expect(gddNodeA.params.text).toBe('')
-    expect(gddNodeA.params.previewRelativePath).toBeTruthy()
-    const gddTextA = diskFilesA.get(gddNodeA.params.previewRelativePath!) ?? ''
-    expect(gddTextA).toContain('# 系统概述') // cjk-ok
-    expect(gddTextA).toContain('# UI 布局设计') // cjk-ok
-    expect(gddTextA).toContain('【上游经济系统（game.economy）➔ 游戏系统策划案') // cjk-ok
-    expect(gddTextA).toContain('【上游小说 IP（asset.novel）➔ 游戏系统策划案') // cjk-ok
-    expect(auditGameSystemDocument(gddTextA).overallScore).toBeGreaterThanOrEqual(85)
-
-    const splitNodeA = graphA.nodes.find((n) => n.id === 'node-ui-split')!
-    const splitScreensA = splitNodeA.params.uiScreens ?? []
-    expect(splitScreensA.length).toBeGreaterThanOrEqual(3)
-    // Must extract real UI screens under # UI 布局设计, NOT bullet lines from # 系统概述
-    expect(splitScreensA.some((s) => s.title.includes('系统名称与品类定位'))).toBe(false) // cjk-ok
-    expect(splitScreensA[0]?.cleanPrompt).toBeTruthy()
-    expect(splitScreensA[0]?.screenKind).toBeTruthy()
-    expect(splitScreensA[0]?.aspectRatio).toBeTruthy()
-    expect(splitScreensA[0]?.layerPrompt).toContain('图层') // cjk-ok
-
-    const genNodeA = graphA.nodes.find((n) => n.id === 'node-ui-gen')!
-    expect(genNodeA.params.uiScreens?.length).toBe(splitScreensA.length)
-    expect(genNodeA.params.uiSelectedLayerPrompt).toContain('图层') // cjk-ok
-
     // ─── Mode B: Step-by-Step Single-Node Execution (onlyTargetNode: true) ───
     const diskFilesB = new Map<string, string>()
     const graphB = buildPipelineGraph()
-    const stepOrder = [
-      'node-econ',
-      'node-outline',
-      'node-ch1',
-      'node-ch2',
-      'node-ch3',
-      'node-gdd',
-      'node-ui-split',
-      'node-ui-gen'
-    ]
+    const stepOrder = ['node-econ', 'node-outline', 'node-ch1', 'node-ch2', 'node-ch3']
     for (const targetNodeId of stepOrder) {
       const stepRes = await runGraph(graphB, {
         targetNodeId,
@@ -1723,68 +1460,7 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
       expect(stepRes.ok).toBe(true)
       expect(stepRes.states[targetNodeId]?.status).toBe('done')
     }
-
-    const gddNodeB = graphB.nodes.find((n) => n.id === 'node-gdd')!
-    // Even without priorNodeStates passed between steps, softSnapshotOutputs + resolveGalleryOutputsFromNodeParams
-    // must preserve game.economy's out-text AND hydrate ch3's out-all relativePaths from disk!
-    expect(gddNodeB.params.text).toBe('')
-    expect(gddNodeB.params.previewRelativePath).toBeTruthy()
-    const gddTextB = diskFilesB.get(gddNodeB.params.previewRelativePath!) ?? ''
-    expect(gddTextB).toContain('【上游经济系统（game.economy）➔ 游戏系统策划案') // cjk-ok
-    expect(gddTextB).toContain('【上游小说 IP（asset.novel）➔ 游戏系统策划案') // cjk-ok
-    expect(gddTextB).toContain('第1/800章') // cjk-ok
-    expect(gddTextB).toContain('第2/800章') // cjk-ok
-    expect(gddTextB).toContain('第3/800章') // cjk-ok
-
-    const splitNodeB = graphB.nodes.find((n) => n.id === 'node-ui-split')!
-    expect(splitNodeB.params.uiScreens?.length).toBeGreaterThanOrEqual(3)
-    expect(splitNodeB.params.uiScreens?.[0]?.cleanPrompt).toBeTruthy()
-    expect(splitNodeB.params.uiScreens?.[0]?.layerPrompt).toContain('图层') // cjk-ok
-
-    const genNodeB = graphB.nodes.find((n) => n.id === 'node-ui-gen')!
-    expect(genNodeB.params.uiScreens?.length).toBe(splitNodeB.params.uiScreens?.length)
-    expect(genNodeB.params.uiScreens?.[0]?.cleanPrompt).toBeTruthy()
-    expect(genNodeB.params.uiSelectedLayerPrompt).toContain('图层') // cjk-ok
-
-    // ─── Mode C: Online LLM Mode on asset.gameSystem (verifies archetype inference & prompt cleanliness) ───
-    let gddOnlinePrompt = ''
-    const onlineStepRes = await runGraph(graphB, {
-      targetNodeId: 'node-gdd',
-      onlyTargetNode: true,
-      readRunText: async (rel) => diskFilesB.get(rel) ?? '',
-      generateText: async ({ prompt }) => {
-        gddOnlinePrompt = prompt
-        return {
-          model: 'mock-online-gdd',
-          text: [
-            '# 系统概述',
-            '- 系统定位：都市神豪突破养成系统。',
-            '# 详细规则',
-            '- 消耗黑金提升声望等级。',
-            '# 数值与公式',
-            '$$Cost(L) = 100 \\times 1.18^{L-1}$$',
-            '# UI 布局设计',
-            '- 角色属性养成主界面：左侧境界突破立绘，右侧四维属性雷达与突破按钮。',
-            '- 境界突破与底牌解锁弹窗：中央境界晋升徽章动效，底部底牌解锁卡片。',
-            '- 背包与战利品清点弹窗：网格展示战利品图标、稀有度角标与一键分解按钮。',
-            '# 跨系统耦合与边界异常防護',
-            '- 服务端幂等锁校验。',
-            '# 验收标准与埋点指标',
-            '- 埋点上报 `gdd_level_up`。'
-          ].join('\n') // cjk-ok
-        }
-      },
-      onNodePatch: (nodeId, patch) => {
-        const n = graphB.nodes.find((item) => item.id === nodeId)
-        if (n && patch.params) {
-          n.params = { ...n.params, ...patch.params }
-        }
-      }
-    })
-    expect(onlineStepRes.ok).toBe(true)
-    expect(gddOnlinePrompt).toContain('rpg_progression')
-    expect(gddOnlinePrompt).toContain('必备 UI 界面清单（供下游 ui.split 拆分）') // cjk-ok
-    expect(gddOnlinePrompt).toContain('【上游经济系统（game.economy）➔ 游戏系统策划案') // cjk-ok
+    expect(graphB.nodes.find((n) => n.id === 'node-ch3')?.params.generatedTexts).toHaveLength(3)
   })
 
   it('splits game.economy (Economy System) and game.numerical (Numerical System) into independent nodes and streams through in-economy / in-numerical ports', async () => {
@@ -1796,7 +1472,11 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
 
     const numNode = createNodeFromType('game.numerical', { x: 260, y: 100 }, { id: 'node-num' })
     numNode.title = '九境战力与乘区配表' // cjk-ok
-    numNode.params.gameNumericalPreset = 'short_drama_progression'
+    numNode.params.gameNumericalJson = JSON.stringify({
+      ...blankNumerical(numNode.title),
+      inputs: [{ id: 'axis', name: 'Axis', value: 12 }],
+      formulas: [{ id: 'level', name: 'Level', formula: 'axis * 4' }]
+    })
 
     const outlineNode = createNodeFromType(
       'novel.outline',
@@ -1811,9 +1491,6 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     ch1Node.params.novelCurrentChapter = 1
     ch1Node.params.novelTotalChapters = 600
     ch1Node.params.novelGenre = 'xianxia_cultivation'
-
-    const gddNode = createNodeFromType('asset.gameSystem', { x: 780, y: 240 }, { id: 'node-gdd' })
-    gddNode.params.gameSystemArchetype = 'rpg_progression'
 
     // Verify port definitions on game.numerical and downstream nodes
     const numPorts = getNodePorts(numNode)
@@ -1842,17 +1519,10 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
       'in-numerical'
     ])
 
-    const gddPorts = getNodePorts(gddNode)
-    expect(gddPorts.filter((p) => p.direction === 'in').map((p) => p.id)).toEqual([
-      'in',
-      'in-economy',
-      'in-numerical'
-    ])
-
     // Verify automatic port routing via normalizeGraph
     const rawGraph: GraphDocument = {
       version: 2,
-      nodes: [econNode, numNode, outlineNode, ch1Node, gddNode],
+      nodes: [econNode, numNode, outlineNode, ch1Node],
       edges: [
         // game.economy -> game.numerical (should route out-text -> in-economy)
         { id: 'e-econ-num', source: econNode.id, target: numNode.id },
@@ -1861,19 +1531,7 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
         // novel.outline -> ch1 (should route out -> in-outline)
         { id: 'e-out-ch1', source: outlineNode.id, target: ch1Node.id },
         // game.numerical -> ch1 (should route out-text -> in-numerical)
-        { id: 'e-num-ch1', source: numNode.id, target: ch1Node.id },
-        // game.economy -> gdd (should route out-text -> in-economy)
-        { id: 'e-econ-gdd', source: econNode.id, target: gddNode.id },
-        // game.numerical -> gdd (should route out-text -> in-numerical)
-        { id: 'e-num-gdd', source: numNode.id, target: gddNode.id },
-        // ch1 -> gdd (should route out-all -> in)
-        {
-          id: 'e-ch1-gdd',
-          source: ch1Node.id,
-          target: gddNode.id,
-          sourcePort: 'out-all',
-          targetPort: 'in'
-        }
+        { id: 'e-num-ch1', source: numNode.id, target: ch1Node.id }
       ],
       viewport: { x: 0, y: 0, zoom: 1 }
     }
@@ -1891,18 +1549,10 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
       sourcePort: 'out-text',
       targetPort: 'in-numerical'
     })
-    expect(graph.edges.find((e) => e.id === 'e-econ-gdd')).toMatchObject({
-      sourcePort: 'out-text',
-      targetPort: 'in-economy'
-    })
-    expect(graph.edges.find((e) => e.id === 'e-num-gdd')).toMatchObject({
-      sourcePort: 'out-text',
-      targetPort: 'in-numerical'
-    })
 
     // Run the full pipeline end-to-end
     const runRes = await runGraph(graph, {
-      targetNodeId: 'node-gdd',
+      targetNodeId: 'node-ch1',
       onNodePatch: (nodeId, patch) => {
         const n = graph.nodes.find((item) => item.id === nodeId)
         if (n && patch.params) {
@@ -1913,16 +1563,15 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     expect(runRes.ok).toBe(true)
 
     const numAfter = graph.nodes.find((n) => n.id === 'node-num')!
-    expect(numAfter.params.gameNumericalReport).toContain('short_drama_progression')
-    expect(numAfter.params.text).toContain('"subKind": "numerical_workbench_bundle"')
+    expect(numAfter.params.gameNumericalReport).toContain(numNode.title)
+    expect(JSON.parse(numAfter.params.text!)).toMatchObject({
+      kind: 'numerical_bundle',
+      document: { schema: 'numerical@1' },
+      sample: { values: { level: 48 } }
+    })
 
     const ch1After = graph.nodes.find((n) => n.id === 'node-ch1')!
     expect(ch1After.params.text).toContain('第1章') // cjk-ok
-
-    const gddAfter = graph.nodes.find((n) => n.id === 'node-gdd')!
-    expect(gddAfter.params.text).toContain('# 系统概述') // cjk-ok
-    expect(gddAfter.params.text).toContain('# UI 布局设计') // cjk-ok
-    expect(gddAfter.params.text).toContain('【上游经济系统（game.economy）➔ 游戏系统策划案') // cjk-ok
   })
 
   it('covers 100% of totalChapters across Outline, Economy Resource Flow, and Custom Narrative Trumps', () => {
@@ -2126,122 +1775,7 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     expect(upgraded.workbench?.activePresetId).toBe('short_drama_progression')
   })
 
-  it('recognizes numbered Chinese GDD headings and auto-completes all 6 engineering dimensions to 100/100', () => {
-    const numberedGdd = [
-      '# 一、系统概述',
-      '- 中医药沉浸式虚拟交互教学空间。',
-      '# 二、系统目标',
-      '- 首版不少于 30 个穴位、100 道题库，计分规则全量可测。',
-      '# 三、功能点设计',
-      '## F01 中医馆数字孪生场景｜P0',
-      '- **边界与异常**：300ms 防抖、断线保留草稿、资源不足前拦截。',
-      '# 四、界面清单与 UI 布局设计',
-      '## 4.1 全局布局、状态与拆分规范',
-      '- 面板底框采用九宫格，每屏 PSD 组名含 Frame_9Slice。',
-      '## UI-01 沉浸式主场景 HUD',
-      '- **形态/比例**：`hud / 16:9`',
-      '```text',
-      '┌──────────────────────────────┐',
-      '│ 顶部状态栏           账号信息│',
-      '│       3D 主场景与数字人      │',
-      '└──────────────────────────────┘',
-      '```',
-      '- **拆分**：场景独立渲染；顶部/底部 HUD 九宫格。',
-      '## UI-06 题库答题',
-      '- **形态/比例**：`fullscreen / 16:9`',
-      '```text',
-      '┌──────────────────────────────┐',
-      '│ 题干区 74%        │ 答题卡26%│',
-      '│ 选项与交卷按钮    │ 计时器   │',
-      '└──────────────────────────────┘',
-      '```',
-      '- **拆分**：题干底框、选项七态、答题卡格子分别成组。',
-      '# 五、交互与反馈规范',
-      '- 最小热区 48×48px，点击反馈 ≤50ms。',
-      '# 六、数据与配置',
-      '| 字段名 | 类型 | 说明 |',
-      '| --- | --- | --- |',
-      '| score | number | 计分规则分值 |'
-    ].join('\n')
-
-    const auditNumbered = auditGameSystemDocument(numberedGdd)
-    expect(auditNumbered.sectionChecks).toEqual({
-      overview: true,
-      goals: true,
-      features: true,
-      uiLayout: true,
-      uiRequirements: true,
-      dataConfig: true
-    })
-    expect(auditNumbered.uiScreens.length).toBe(2)
-    expect(auditNumbered.overallScore).toBe(100)
-    expect(auditNumbered.warningsZh).toEqual([])
-
-    // Partial GDD missing overview/goals/features and having bare UI screens without wireframes
-    const partialGdd = [
-      '# UI 布局设计',
-      '## 主界面',
-      '- 展示角色与按钮',
-      '# 数据与配置',
-      '- 待补充'
-    ].join('\n')
-    const beforeAudit = auditGameSystemDocument(partialGdd)
-    expect(beforeAudit.overallScore).toBeLessThan(100)
-
-    const fixed = autoCompleteGameSystemDocument(partialGdd, {
-      archetypeId: 'rpg_progression',
-      targetAspect: '16:9'
-    })
-    expect(fixed.changed).toBe(true)
-    const afterAudit = auditGameSystemDocument(fixed.text)
-    expect(afterAudit.overallScore).toBe(100)
-    expect(Object.values(afterAudit.sectionChecks).every(Boolean)).toBe(true)
-    expect(afterAudit.uiScreens.length).toBeGreaterThanOrEqual(2)
-    expect(afterAudit.uiScreens.every((s) => s.hasWireframe && s.hasPsdSpec)).toBe(true)
-    expect(afterAudit.warningsZh).toEqual([])
-
-    // Non-combat teaching/simulation GDD never injects combat/RPG/short-drama stats
-    expect(inferGameSystemArchetypeFromContext({ prompt: '中医药沉浸式虚拟交互教学空间' })).toBe(
-      'universal_full_ui'
-    )
-    const teachingFixed = autoCompleteGameSystemDocument('', {
-      customInstruction: '中医药沉浸式虚拟交互教学空间：经络穴位、药材辨识与实训考核',
-      targetAspect: '16:9'
-    })
-    expect(teachingFixed.text).not.toContain('sd_endure')
-    expect(teachingFixed.text).not.toContain('至尊黑卡')
-    expect(teachingFixed.text).not.toContain('角色境界突破')
-    expect(teachingFixed.text).not.toContain('寻访卡池')
-    expect(auditGameSystemDocument(teachingFixed.text).overallScore).toBe(100)
-
-    // Polluted legacy RPG/short-drama duplicate tail is detected and stripped cleanly
-    const pollutedGdd = [
-      numberedGdd,
-      '',
-      '# UI 布局设计',
-      '',
-      '## 4.1 角色境界突破与属性总览主界面（`ui_rpg_realm_main`）',
-      '- **界面规格**：界面形态 `screenKind: fullscreen` · 建议画幅比例 `aspectRatio: 16:9`',
-      '# 数据与配置',
-      '## 6.1 标准角色与宿敌属性配置表（源自经济系统工作台）',
-      '| 实体ID | 名称 | 稀有度 | 费用/阶位 | 核心属性明细 |',
-      '| :--- | :--- | :--- | :--- | :--- |',
-      '| `sd_endure` | 隐忍蛰伏·暗中布局 (铺垫) | common | 1 | dmg:0 / block:8 |'
-    ].join('\n')
-    const pollutedAudit = auditGameSystemDocument(pollutedGdd)
-    expect(pollutedAudit.overallScore).toBeLessThan(100)
-    expect(pollutedAudit.warningsZh.some((w) => w.includes('误追加'))).toBe(true)
-
-    const cleaned = autoCompleteGameSystemDocument(pollutedGdd, {
-      customInstruction: '中医药沉浸式虚拟交互教学空间'
-    })
-    expect(cleaned.changed).toBe(true)
-    expect(cleaned.text).not.toContain('sd_endure')
-    expect(cleaned.text).not.toContain('ui_rpg_realm_main')
-    expect(auditGameSystemDocument(cleaned.text).overallScore).toBe(100)
-  })
-
-  it('isolates TCM / non-combat game.numerical nodes from unrelated novel & economy nodes on the same canvas and outputs pure GDD domain tables', async () => {
+  it('isolates TCM / non-combat game.numerical nodes from unrelated novel & economy nodes on the same canvas and emits custom tables', async () => {
     const econNode = createNodeFromType('game.economy', 0, 0)
     econNode.id = 'novel-econ'
     econNode.title = '经济系统'
@@ -2252,14 +1786,8 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     outlineNode.title = '山海借命录·小说大纲'
     outlineNode.params.novelTotalChapters = 200
 
-    const gddNode = createNodeFromType('asset.gameSystem', 0, 500)
-    gddNode.id = 'tcm-gdd'
-    gddNode.title = '中医药沉浸式虚拟教学系统·策划案'
-    gddNode.params.text =
-      '# 一、概述\n中医药沉浸式虚拟交互教学空间，含十二正经穴位实训与中药饮片鉴别。'
-
     const initialGraph = normalizeGraph({
-      nodes: [econNode, outlineNode, gddNode],
+      nodes: [econNode, outlineNode],
       edges: [
         {
           id: 'e-novel-1',
@@ -2274,6 +1802,20 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     })
 
     // Adding a TCM numerical node and connecting it ONLY to tcm-gdd must NOT auto-wire novel-econ or novel-outline!
+    const custom = blankNumerical('Teaching')
+    custom.tables = [
+      ['tcm_runtime_params', 'Runtime'],
+      ['tcm_acupoint_rules', '十二正经核心腧穴三维定位与取穴实训容差配表'], // cjk-ok
+      ['tcm_herb_catalog', '中药饮片三维鉴别、剂量区间与配伍禁忌权重表'], // cjk-ok
+      ['tcm_exam_quota', 'Quota'],
+      ['tcm_data_schema', 'Schema']
+    ].map(([id, name]) => ({
+      id: id!,
+      name: name!,
+      columns: [{ id: 'n', name: 'Index' }],
+      rows: [{ n: 1 }]
+    }))
+    custom.notes = 'LU7 · 十八反' // cjk-ok
     const editRes = applyGraphEditOps(initialGraph, [
       {
         op: 'node_add',
@@ -2281,23 +1823,16 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
         typeId: 'game.numerical',
         title: '中医药沉浸式教学系统·数值系统',
         params: {
+          gameNumericalJson: JSON.stringify(custom),
           prompt: '生成中医十二正经取穴容差表、中药饮片剂量配伍表与端云交互性能阈值表'
         }
-      },
-      {
-        op: 'edge_connect',
-        fromNodeId: 'tcm-num',
-        fromPort: 'out-text',
-        toNodeId: 'tcm-gdd',
-        toPort: 'in-numerical'
       }
     ])
 
     const edgesTouchingTcmNum = editRes.graph.edges.filter(
       (e) => e.source === 'tcm-num' || e.target === 'tcm-num'
     )
-    expect(edgesTouchingTcmNum).toHaveLength(1)
-    expect(edgesTouchingTcmNum[0]?.target).toBe('tcm-gdd')
+    expect(edgesTouchingTcmNum).toHaveLength(0)
     expect(
       editRes.graph.edges.some((e) => e.source === 'novel-econ' && e.target === 'tcm-num')
     ).toBe(false)
@@ -2313,28 +1848,11 @@ describe('Universal Game Numerical & Roguelike Workbench', () => {
     expect(outText?.kind).toBe('text')
     const rawBundle = outText && outText.kind === 'text' ? outText.text : ''
     const parsedBundle = JSON.parse(rawBundle)
-    expect(parsedBundle.subKind).toBe('domain_numerical_tables_bundle')
-    expect(parsedBundle.domainTables?.enabled).toBe(true)
-    expect(parsedBundle.domainTables?.domainId).toBe('tcm_virtual_teaching')
-    expect(parsedBundle.domainTables?.tables.length).toBeGreaterThanOrEqual(5)
-    expect(parsedBundle.domainTables?.tables.map((t: { id: string }) => t.id)).toEqual(
-      expect.arrayContaining([
-        'tcm_runtime_params',
-        'tcm_acupoint_rules',
-        'tcm_herb_catalog',
-        'tcm_exam_quota',
-        'tcm_data_schema'
-      ])
-    )
-
-    const unwrappedMd = unwrapEconomyBundleForGameSystem(rawBundle)
-    expect(unwrappedMd).toContain('十二正经核心腧穴三维定位与取穴实训容差配表')
-    expect(unwrappedMd).toContain('中药饮片三维鉴别、剂量区间与配伍禁忌权重表')
-    expect(unwrappedMd).toContain('LU7')
-    expect(unwrappedMd).toContain('十八反')
-    expect(unwrappedMd).not.toContain('sd_endure')
-    expect(unwrappedMd).not.toContain('标准角色与宿敌属性配置表')
-    expect(unwrappedMd).not.toContain('200 章')
+    expect(parsedBundle.kind).toBe('numerical_bundle')
+    expect(parsedBundle.document).toEqual(custom)
+    expect(parsedBundle.document.tables).toHaveLength(5)
+    expect(parsedBundle).not.toHaveProperty('domainTables')
+    expect(parsedBundle.document).not.toHaveProperty('workbench')
   })
 
   it('enforces diegetic ("藏数于戏") numerical & economy translation in prompts, offline synthesis, and post-generation sanitizer', async () => {

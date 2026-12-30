@@ -326,7 +326,6 @@ describe('theme CSS contract (main.css)', () => {
       'components/AssetMediaPreview.vue',
       'components/dive/EditorDiveMediaPreview.vue',
       'components/PortraitEditorDialog.vue',
-      'components/LayerSplitEditorDialog.vue',
       'components/CropEditorDialog.vue'
     ]
     for (const rel of previewSurfaces) {

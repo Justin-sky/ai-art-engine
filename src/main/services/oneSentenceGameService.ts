@@ -9,8 +9,6 @@
  */
 import {
   buildGameGraphPlanFromSpec,
-  buildUiSuiteGraphPlanFromPrompt,
-  isOneSentenceUiSuitePrompt,
   normalizeGameSpec,
   ONE_SENTENCE_GAME_NODE_KEYS,
   type GameSpec,
@@ -67,17 +65,6 @@ export function planOneSentenceGame(
   audio: OneSentenceGameAudioAvailability
 ): { spec: GameSpec; plan: GraphPlan } {
   const spec = normalizeGameSpec(specInput, prompt)
-  const rawObj = (specInput ?? {}) as Record<string, unknown>
-  if (rawObj.uiSuiteOnly === true || isOneSentenceUiSuitePrompt(prompt)) {
-    const uiBuilt = buildUiSuiteGraphPlanFromPrompt(prompt, {
-      title: typeof rawObj.title === 'string' ? rawObj.title : undefined,
-      stylePreset: typeof rawObj.stylePreset === 'string' ? rawObj.stylePreset : undefined,
-      artStyle: typeof rawObj.artStyle === 'string' ? rawObj.artStyle : undefined,
-      uiMode: 'ai_generate'
-    })
-    spec.title = uiBuilt.title
-    return { spec, plan: uiBuilt.plan }
-  }
   const plan = buildGameGraphPlanFromSpec(spec, {
     aiSfx: audio.aiSfx,
     aiMusic: audio.aiMusic

@@ -954,6 +954,11 @@ describe('Left window perception and 3D Director Stage MCP live editing', () => 
       workspace.resetSession()
       const ctxNone = buildActiveWorkspaceContext()
       expect(ctxNone).toContain('Left Window Active Editor: None')
+      for (const context of [ctxOpenSaved, ctxOpenDraft, ctxNone]) {
+        expect(context).toContain('`game.economyModel` with `gameEconomyModelJson` (economy@1)')
+        expect(context).toContain('`game.economy` with `gameEconomyDiagramJson` (mx@2)')
+        expect(context).not.toContain('create a game mechanic or economy')
+      }
       syncActiveCanvasFromWorkspaceContext(ctxNone)
 
       // Read-only lookup when no canvas is open returns undefined instead of a closed canvas

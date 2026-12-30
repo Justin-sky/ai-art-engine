@@ -266,10 +266,6 @@ const WORKFLOW_CAPABILITY_RULES: ReadonlyArray<{
     match: ['asset.spatialWorld', 'spatialWorld.export']
   },
   {
-    key: 'marketplace.workflows.capability.layerSplit',
-    match: ['image.layerSplit', 'ui.layerSplit']
-  },
-  {
     key: 'marketplace.workflows.capability.adVariants',
     match: ['image.adVariants', 'prompt.adVariantMatrix']
   },

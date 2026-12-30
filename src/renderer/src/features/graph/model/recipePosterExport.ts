@@ -1,9 +1,5 @@
-import {
-  embedGraphInPngDataUrl,
-  isCanvasSafeImageSrc,
-  type GraphDocument,
-  type GraphNode
-} from '@shared/graph'
+import { isCanvasSafeImageSrc } from '@shared/imageSources'
+import { embedGraphInPngDataUrl, type GraphDocument, type GraphNode } from '@shared/graph'
 
 function isImageCanvasUntainted(img: HTMLImageElement): boolean {
   try {
@@ -126,7 +122,6 @@ function extractPrimaryPrompt(nodes: GraphNode[]): string {
   for (const node of nodes) {
     const p =
       node.params?.generateInstruction?.trim() ||
-      node.params?.imageLayerSplit?.prompt?.trim() ||
       node.params?.multiAnglePrompt?.trim() ||
       node.params?.lightingPrompt?.trim() ||
       node.params?.notes?.trim()

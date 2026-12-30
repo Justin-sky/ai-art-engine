@@ -30,7 +30,6 @@ import type { ImageCropState } from './imageCrop'
 import type { ImageCutoutState } from './imageCutout'
 import type { ImageComposeState } from './imageCompose'
 import type { ImageGridSplitState } from './imageGridSplit'
-import type { ImageLayerSplitState } from './imageLayerSplit'
 import type { AdVariantMatrix } from './adVariantMatrix'
 
 /** 按输出类型的规范单例 id */
@@ -248,7 +247,6 @@ export type GraphNodeTypeId =
   | 'image.crop'
   | 'image.transform'
   | 'image.gridSplit'
-  | 'image.layerSplit'
   | 'image.toPrompt'
   | 'decisions.judge'
   | 'svg.gen'
@@ -262,13 +260,11 @@ export type GraphNodeTypeId =
   | 'model.convert'
   | 'model.texture'
   | 'model.animation'
-  | 'game.pbrTile'
-  | 'game.spriteProp'
-  | 'game.vfxAlpha'
   | 'game.audioDsp'
-  | 'game.levelMap'
   | 'game.economy'
+  | 'game.economyModel'
   | 'game.numerical'
+  | 'game.build'
   | 'novel.outline'
   | 'graph.input.slot'
   | (string & {})
@@ -378,11 +374,6 @@ export interface GraphNodeParams {
    */
   transcribeModel?: string
   transcribeProviderInstanceId?: string
-  /**
-   * UI 图层分离节点的**单图层重绘修复**模型覆盖（与拆图用的 Seedream Pro `generateModel` 独立保存）。
-   */
-  repairModel?: string
-  repairProviderInstanceId?: string
   /**
    * 加工节点备选模型链：首选模型调用失败（限流/不可用/超时）时依次自动切换。
    * 每项为 modelKey（providerInstanceId::model），按数组顺序尝试。
@@ -882,8 +873,6 @@ export interface GraphNodeParams {
     dataUrl: string
     createdAt?: string
     relativePath?: string
-    /** UI 生成节点：该界面对应的图层分离拆层指令（供下游 image.layerSplit 自动继承） */
-    layerPrompt?: string
   }>
   /**
    * SVG 生成节点：历次生成累计的矢量源码（含落盘 .svg 路径）。
@@ -952,14 +941,6 @@ export interface GraphNodeParams {
     text: string
     createdAt?: string
     relativePath?: string
-    /** UI 界面拆分：该条目的空字底图轨提示词（随 texts 载荷透传，避免 dive 重建时丢失） */
-    cleanPrompt?: string
-    /** UI 界面拆分：界面形态分类（fullscreen / hud / popup / panel / component） */
-    screenKind?: 'fullscreen' | 'hud' | 'popup' | 'panel' | 'component'
-    /** UI 界面拆分：界面画幅比例（9:16 / 16:9 / 1:1 / 4:3 / 3:4） */
-    aspectRatio?: '9:16' | '16:9' | '1:1' | '4:3' | '3:4'
-    /** UI 界面拆分：供下游 UI 图层分离（image.layerSplit → PSD）使用的拆层提示词 */
-    layerPrompt?: string
   }>
   /**
    * 声音生成节点：历次生成累计的音频（重新执行追加，可在 Inspector 删除）。
@@ -1010,28 +991,6 @@ export interface GraphNodeParams {
    * 生成节点每次运行成功后强制切到最新一条。
    */
   selectedTextId?: string
-  /** UI 界面拆分：拆分出的界面提示词数组（每条对应 dive 内图一条输出链，可含空字底图轨 cleanPrompt、画幅、形态与拆层提示词） */
-  uiScreens?: Array<{
-    id: string
-    title: string
-    prompt: string
-    cleanPrompt?: string
-    screenKind?: 'fullscreen' | 'hud' | 'popup' | 'panel' | 'component'
-    aspectRatio?: '9:16' | '16:9' | '1:1' | '4:3' | '3:4'
-    layerPrompt?: string
-    /** 单屏是否启用生成（缺省 true；false 时在批量生成中跳过该屏） */
-    enabled?: boolean
-  }>
-  /** UI 界面生成：出图轨道模式（'dual' = 带字预览 + 无字底图双轨，'clean-only' = 仅无字底图直通拆层，'preview-only' = 仅带字预览） */
-  uiGenTrackMode?: 'dual' | 'clean-only' | 'preview-only'
-  /** UI 界面生成：游戏 UI 视觉材质基底预设 */
-  uiGenStylePreset?: string
-  /** UI 界面生成：当前选中界面对应的专属拆层提示词（供下游 UI 图层分离自动继承） */
-  uiSelectedLayerPrompt?: string
-  /** UI 界面拆分：dive 内图对应的子图资产 id（懒创建） */
-  uiSplitAssetId?: string
-  /** UI 界面拆分：dive 内图结构版本（结构变化时递增，旧资产强制重建） */
-  uiSplitGraphVersion?: number
   /**
    * 当前选中的声音 id：生成节点 `out` 默认输出口。
    * 每次运行成功后强制切到最新一条。
@@ -1223,10 +1182,6 @@ export interface GraphNodeParams {
   iconPackManifestRelativePath?: string
   /** 图标包单枚回炉覆盖（逐枚精修）：cellKey → 精修后单图 dataURL，再跑打包即顶替对应格位 */
   iconPackCellRefines?: import('./iconPack').IconPackCellRefines
-  /** 图层分离（Seedream layer_decomposition） */
-  imageLayerSplit?: Partial<ImageLayerSplitState>
-  /** 图层分离：最近一次运行自动导出的分层 PSD 工程相对路径（out-psd） */
-  layerSplitPsdRelativePath?: string
   /** 剧集 Agent 流水线：分镜师/动画师生成步骤（breakdown/beatboard/sequence/motion） */
   episodeStep?: 'breakdown' | 'beatboard' | 'sequence' | 'motion'
   /** 剧集 Agent 流水线：导演审核目标步骤（与 episodeStep 互斥） */
@@ -1400,127 +1355,6 @@ export interface GraphNodeParams {
   scriptLastError?: string
   /** 脚本节点（script.run）：最近一次执行时间戳（ISO 字符串） */
   scriptLastRunAt?: string
-  /** 游戏节点（game.pbrTile）：生产资产模式（pbr_tile / autotile_wang16 / scene_prop / ui_kit / vfx_demult / composite_frame / sprite_stroke_mip） */
-  gamePbrAssetMode?:
-    | 'pbr_tile'
-    | 'autotile_wang16'
-    | 'scene_prop'
-    | 'ui_kit'
-    | 'vfx_demult'
-    | 'composite_frame'
-    | 'sprite_stroke_mip'
-    | 'hud_bar_kit'
-    | 'radial_hud_kit'
-    | 'dialogue_kit'
-    | 'ui_controls_kit'
-    | 'ui_full_suite'
-    | 'raw_nine_slice'
-  /** 游戏节点（game.pbrTile）：通用分层容器框体形态（rect_card / square_slot / octagonal_medallion / banner_plaque） */
-  gameFrameShape?: 'rect_card' | 'square_slot' | 'octagonal_medallion' | 'banner_plaque'
-  /** 游戏节点：UI 材质美学风格预设 */
-  gameUiStylePreset?:
-    | 'dark_iron_parchment'
-    | 'royal_gold_enamel'
-    | 'arcane_crystal'
-    | 'cyber_holo_grid'
-    | 'ink_paper_cel'
-    | 'celestial_star_gold'
-    | 'persona_rebel_red'
-    | 'minimal_ark_tech'
-  /** 游戏节点：九宫格边缘与中心延展模式（stretch 拉伸 / tile 整数平铺） */
-  gameNineSliceStretchMode?: 'stretch' | 'tile'
-  /** 游戏节点：传说级闪卡镭射流光强度（0..1.5，默认 0.65） */
-  gameUiFoilStrength?: number
-  /** 游戏节点：HUD 战斗状态条色彩与纹理预设 */
-  gameHudBarPreset?: 'hp_crimson' | 'shield_cyan' | 'mana_violet' | 'xp_gold' | 'boss_inferno'
-  /** 游戏节点（game.pbrTile）：通用精灵外描边像素宽度（1..10，默认 3） */
-  gameStrokeWidthPx?: number
-  /** 游戏节点（game.pbrTile）：通用精灵外描边色彩预设（gold / white / black / cyan / crimson） */
-  gameStrokeColorPreset?: 'gold' | 'white' | 'black' | 'cyan' | 'crimson'
-  /** 游戏节点（game.pbrTile）：场景物件模式下的接地环境光阴影不透明度（0..0.95，默认 0.42） */
-  gamePropShadowOpacity?: number
-  /** 游戏节点（game.pbrTile）：场景物件模式下的底部占地阻挡高度比例（0.1..0.55，默认 0.25） */
-  gamePropFootprintRatio?: number
-  /** 游戏节点（game.pbrTile）：UI 工坊模式下是否强制左右/上下九宫格边距对称锁 */
-  gameUiSymmetricLock?: boolean
-  /** 游戏节点（game.pbrTile）：UI 工坊模式下的道具图标稀有度边框档位 */
-  gameIconRarityTier?: 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary'
-  /** 游戏节点（game.vfxAlpha）：专业 2D 特效加工模式 */
-  gameVfxMode?: 'vfx_flipbook' | 'vfx_demult' | 'vfx_trail_ribbon' | 'vfx_channel_pack'
-  /** 游戏节点（game.vfxAlpha）：内置程序化 2D 特效形态种子预设（无上游图片时生效） */
-  gameVfxArchetype?:
-    | 'slash_arc'
-    | 'fire_explosion'
-    | 'arcane_vortex'
-    | 'lightning_burst'
-    | 'heal_aura'
-    | 'poison_nova'
-  /** 游戏节点（game.vfxAlpha）：特效元素热力学渐变映射调色板 */
-  gameVfxPalette?:
-    | 'original'
-    | 'solar_fire'
-    | 'arcane_cyan'
-    | 'void_purple'
-    | 'fel_emerald'
-    | 'holy_gold'
-    | 'blood_crimson'
-  /** 游戏节点（game.vfxAlpha）：Flipbook 序列帧总帧数（4 / 8 / 16，默认 8） */
-  gameVfxFrameCount?: number
-  /** 游戏节点（game.vfxAlpha）：Flipbook 序列帧播放帧率（6..30，默认 14） */
-  gameVfxFps?: number
-  /** 游戏节点（game.vfxAlpha）：HDR 辉光扩散强度（0..1.5，默认 0.45） */
-  gameVfxBloomStrength?: number
-  /** 游戏节点（game.vfxAlpha）：消散噪波侵蚀强度（0..1.0，默认 0.35） */
-  gameVfxDissolveErosion?: number
-  /** 游戏节点（game.vfxAlpha）：安全边界柔化防裁边宽度（0..0.35，默认 0.12） */
-  gameVfxEdgeFeather?: number
-  /** 游戏节点（game.vfxAlpha）：2D 旋度流场平流与湍流剪切强度（0..1.5，默认 0.65） */
-  gameVfxTurbulence?: number
-  /** 游戏节点（game.vfxAlpha）：次级物理飞溅火星发射器粒子数（0..80，默认 36） */
-  gameVfxSparkCount?: number
-  /** 游戏节点（game.vfxAlpha）：屏幕空间冲击波空气折射扭曲强度（0..1.5，默认 0.55） */
-  gameVfxDistortionStrength?: number
-  /** 游戏节点（game.pbrTile）：VFX 黑底转透明模式下的暗部裁剪阈值（0..0.4，默认 0.04） */
-  gameVfxBlackClip?: number
-  /** 游戏节点（game.pbrTile）：VFX 黑底转透明模式下的高光完全不透明点（0.4..1.0，默认 0.88） */
-  gameVfxWhitePoint?: number
-  /** 游戏节点（game.pbrTile）：VFX 黑底转透明模式下的 Alpha 伽马曲线（0.3..2.5，默认 0.85） */
-  gameVfxGamma?: number
-  /** 游戏节点（game.pbrTile）：VFX 黑底转透明模式下的半透明边缘色彩补偿（1.0..2.0，默认 1.15） */
-  gameVfxColorBoost?: number
-  /** 游戏节点（game.pbrTile）：是否对输入贴图做环面无缝瓦片融合 */
-  gameTileSeamless?: boolean
-  /** 游戏节点（game.pbrTile）：无缝融合过渡带宽比例（0.05..0.45） */
-  gameTileBlendRatio?: number
-  /** 游戏节点（game.pbrTile）：内置材质表面预设（无上游贴图时提供程序化基底并配置 PBR 参数） */
-  gamePbrMaterialPreset?:
-    'stone_dungeon' | 'brushed_metal' | 'wet_mud' | 'stylized_wood' | 'gold_ornament'
-  /** 游戏节点（game.pbrTile）：Sobel 法线贴图凹凸强度（0.5..8） */
-  gamePbrNormalStrength?: number
-  /** 游戏节点（game.pbrTile）：法线绿通道朝向规范（opengl +Y / directx -Y） */
-  gamePbrNormalFormat?: 'opengl' | 'directx'
-  /** 游戏节点（game.pbrTile）：粗糙度对比度（0.2..3.0） */
-  gamePbrRoughnessContrast?: number
-  /** 游戏节点（game.pbrTile）：AO 环境光腔体遮蔽强度（0..2.0） */
-  gamePbrAoStrength?: number
-  /** 游戏节点（game.pbrTile）：金属度缩放系数（0..2.0） */
-  gamePbrMetallicScale?: number
-  /** 游戏节点（game.pbrTile）：是否反转粗糙度贴图（光滑度 ↔ 粗糙度） */
-  gamePbrInvertRoughness?: boolean
-  /** 游戏节点（game.pbrTile）：2D 物理碰撞凸包最大顶点数预算（4..16，默认 8） */
-  gamePbrMaxHullVertices?: number
-  /** 游戏节点（game.pbrTile）：物理碰撞坐标原点锚定模式（bottom_center / center / top_left） */
-  gamePbrPivotMode?: 'bottom_center' | 'center' | 'top_left'
-  /** 游戏节点（game.pbrTile）：手动微调 UI 九宫格左边距（px，未设则使用自动检测值） */
-  gameNineSliceLeft?: number
-  /** 游戏节点（game.pbrTile）：手动微调 UI 九宫格右边距（px，未设则使用自动检测值） */
-  gameNineSliceRight?: number
-  /** 游戏节点（game.pbrTile）：手动微调 UI 九宫格上边距（px，未设则使用自动检测值） */
-  gameNineSliceTop?: number
-  /** 游戏节点（game.pbrTile）：手动微调 UI 九宫格下边距（px，未设则使用自动检测值） */
-  gameNineSliceBottom?: number
-  /** 游戏节点（game.pbrTile）：最近一次输出的 9-Slice + 碰撞凸包 + PBR 摘要 JSON */
-  gamePbrReport?: string
   /** 游戏节点（game.audioDsp）：DSP 模式（loop_bgm 无缝循环 / bgm_intro_loop 前奏+无缝循环切分 / sfx_variants 4× 变体） */
   gameAudioDspMode?: 'loop_bgm' | 'bgm_intro_loop' | 'sfx_variants'
   /** 游戏节点（game.audioDsp）：BGM 前奏切分点（秒，默认 2.0，用于 bgm_intro_loop 模式） */
@@ -1562,25 +1396,6 @@ export interface GraphNodeParams {
   gameAudioReleaseTighten?: number
   /** 游戏节点（game.audioDsp）：最近一次音频 DSP 处理摘要 */
   gameAudioReport?: string
-  /** 游戏节点（game.levelMap）：程序化关卡生成算法 */
-  gameLevelAlgorithm?:
-    | 'bsp_dungeon'
-    | 'cellular_cave'
-    | 'arena_waves'
-    | 'platformer_course'
-    | 'tower_defense'
-    | 'labyrinth_maze'
-    | 'node_graph_map'
-  /** 游戏节点（game.levelMap）：关卡网格宽度（12..64） */
-  gameLevelWidth?: number
-  /** 游戏节点（game.levelMap）：关卡网格高度（10..48） */
-  gameLevelHeight?: number
-  /** 游戏节点（game.levelMap）：确定性随机种子 */
-  gameLevelSeed?: number
-  /** 游戏节点（game.levelMap）：手动交互画笔编辑覆写 JSON */
-  gameLevelCustomEdits?: string
-  /** 游戏节点（game.levelMap）：最近一次关卡统计摘要 */
-  gameLevelReport?: string
   /** 游戏节点（game.economy）：Machinations 经济系统模板（MxTemplateId） */
   gameEconomyPreset?:
     | 'hearthstone_mana_pack'
@@ -1606,14 +1421,11 @@ export interface GraphNodeParams {
   gameEconomySeed?: number
   /** 游戏节点（game.economy）：自定义编辑的 Machinations 节点与边拓扑图 JSON */
   gameEconomyDiagramJson?: string
+  /** Serialized standalone economy@1 plan. Stored only on game.economyModel. */
+  gameEconomyModelJson?: string
+  gameEconomyModelReport?: string
   /** 游戏节点（game.economy）：最近一次经济系统蒙特卡洛诊断摘要 */
   gameEconomyReport?: string
-  /** 游戏节点：UI 画板 JSON 载荷 */
-  gameUiArtboardJson?: string
-  /** 游戏节点：UI 画板预览图 DataURL */
-  gameUiArtboardPreviewDataUrl?: string
-  /** 游戏节点：UI 屏幕蓝图预设 */
-  gameUiScreenBlueprint?: string
   /** 小说生成节点（asset.novel）：节点执行角色模式（'auto' 自动识别 | 'outline' 世界观与分卷/分章总纲 | 'chapter' 单章/连载正文） */
   novelNodeMode?: 'auto' | 'outline' | 'chapter'
   /** 小说生成节点（asset.novel）：全书动态总章节数（支持随时动态调整，如 60 / 80 / 800 / 2000，默认 800） */
@@ -1646,16 +1458,12 @@ export interface GraphNodeParams {
   novelCustomAxisAntagonist?: string
   /** 小说生成节点（asset.novel）：用户自定义阶段解锁物名称（如“关键物证”、“本命法宝”、“情感信物”） */ // cjk-ok
   novelCustomUnlockTerm?: string
-  /** 策划案生成节点（asset.gameSystem）：系统策划品类模板 ID（rpg_progression / card_dbg_combat / gacha_equipment_loot / avg_mystery_branch / roguelike_survivor / rule_horror_sanity / slg_faction_intrigue / universal_full_ui） */ // cjk-ok
-  gameSystemArchetype?: string
-  /** 策划案生成节点（asset.gameSystem）：默认 UI 画幅比例（9:16 / 16:9 / 1:1） */ // cjk-ok
-  gameSystemTargetAspect?: string
-  /** 数值系统节点（game.numerical）：数值配表与战力仿真预设模板 ID */ // cjk-ok
-  gameNumericalPreset?: string
-  /** 数值系统节点（game.numerical）：独立数值工作台 JSON 载荷（MxNumericalWorkbench） */ // cjk-ok
-  gameNumericalWorkbenchJson?: string
+  /** User-defined numerical@1 document. */
+  gameNumericalJson?: string
   /** 数值系统节点（game.numerical）：数值仿真与平衡审计摘要报告 */ // cjk-ok
   gameNumericalReport?: string
+  gameBuildJson?: string
+  gameBuildReport?: string
 }
 
 export interface GraphPortDef {

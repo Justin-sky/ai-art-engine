@@ -78,11 +78,7 @@ import { composeAnim2dGif } from '../features/graph/model/composeAnim2dGif'
 import { tryUnpackSourceGif } from '../features/graph/model/unpackAnim2dGif'
 import { renderSvgFrames } from '../features/graph/model/renderSvgFrames'
 import { composeImageIconPackSheet } from '../features/graph/model/composeImageIconPackSheet'
-import {
-  composeImageLayerStack,
-  decomposeImageUiLayers,
-  uiRgbaCodec
-} from '../features/graph/model/composeImageLayerStack'
+import { uiRgbaCodec } from '../features/graph/model/rgbaCodec'
 import { composeComicPageImage } from '../features/comic/composeComicPageImage'
 import {
   composePortraitIdentityLock,
@@ -1972,8 +1968,6 @@ export const useGraphTaskStore = defineStore('graphTasks', () => {
           unpackGifFrames: tryUnpackSourceGif,
           renderSvgFrames,
           composeImageIconPackSheet,
-          composeImageLayerStack,
-          decomposeImageUiLayers,
           uiRgbaCodec,
           composeComicPageImage,
           composePortraitIdPhoto,

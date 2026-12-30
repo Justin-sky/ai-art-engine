@@ -28,7 +28,7 @@ import {
 } from '@shared/modelProviders/volcengineArk/imageSize'
 import { rewriteAtMentionsForVolcengineArkImagePrompt } from '@shared/modelProviders/volcengineArk/imagePromptMentions'
 import { parseVolcengineArkImageLayers } from '@shared/modelProviders/volcengineArk/layerDecomposition'
-import { isNativeLayerDecompositionModel } from '@shared/graph/imageLayerSplit'
+import { isNativeLayerDecompositionModel } from '@shared/imageSources'
 import { rewriteAtMentionsForVolcengineArkVideoPrompt } from '@shared/modelProviders/volcengineArk/videoPromptMentions'
 import { fail, defErr } from '@shared/errors/appError'
 import { PROVIDER_ERRORS } from '../catalog'

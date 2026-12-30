@@ -2,7 +2,6 @@ import { canConnectNodes, getNodePorts } from './ports'
 import { createNodeFromType } from './create'
 import {
   applyMxDiagnosticQuickFixInPlace,
-  isNonCombatDomainContext,
   lintMxDocumentTopology,
   parseMxDocumentJson
 } from '../gameAssets'
@@ -11,7 +10,11 @@ import {
   isOutlineNovelNodeTitle,
   resolveNovelNodeExecutionMode
 } from './execute/generateText'
-import { autoLayoutNodes, optimizeNovelChapterPassthroughEdges } from './layout'
+import {
+  autoLayoutNodes,
+  linkedEconomySource,
+  optimizeNovelChapterPassthroughEdges
+} from './layout'
 import { REFERENCE_PARAM_KEYS, sanitizeReferenceParams } from './referenceParams'
 import { listAddableNodeTypes, listNodeTypes } from './registry'
 import {
@@ -171,8 +174,17 @@ const TYPE_ID_ALIASES: Record<string, GraphNodeTypeId> = {
   'model3d.segment': 'model.segment',
   'spatialWorld.generate': 'asset.spatialWorld',
   economy: 'game.economy',
+  'game.mechanics': 'game.economy',
+  mechanics: 'game.economy',
+  economyModel: 'game.economyModel',
+  economymodel: 'game.economyModel',
+  'game.economymodel': 'game.economyModel',
+  economy_model: 'game.economyModel',
   'game.machinations': 'game.economy',
   machinations: 'game.economy',
+  build: 'game.build',
+  'game.build': 'game.build',
+  构筑系统: 'game.build', // cjk-ok
   numerical: 'game.numerical',
   'game.numerical': 'game.numerical',
   数值系统: 'game.numerical', // cjk-ok
@@ -184,10 +196,6 @@ const TYPE_ID_ALIASES: Record<string, GraphNodeTypeId> = {
   小说总纲: 'novel.outline', // cjk-ok
   novel: 'asset.novel',
   'game.novel': 'asset.novel',
-  'game.system': 'asset.gameSystem',
-  gameSystem: 'asset.gameSystem',
-  gdd: 'asset.gameSystem',
-  'asset.gdd': 'asset.gameSystem',
   text: 'note.text',
   note: 'note.text'
 }
@@ -313,26 +321,41 @@ function resolveEdgePorts(
     }
   }
   if (
-    (source.typeId === 'game.economy' || source.typeId === 'game.numerical') &&
     (!fromPort || fromPort === 'out' || fromPort === 'out-text') &&
-    (target.typeId === 'asset.novel' ||
+    ((source.typeId === 'game.build' && target.typeId === 'game.economyModel') ||
+      (source.typeId === 'game.numerical' && target.typeId === 'game.build'))
+  ) {
+    const expected = source.typeId === 'game.build' ? 'in-build' : 'in-numerical'
+    const targetPort = !toPort || toPort === 'in' ? expected : toPort
+    if (canConnectNodes(source, target, { sourcePort: 'out-text', targetPort })) {
+      return { sourcePort: 'out-text', targetPort }
+    }
+  }
+  if (
+    (source.typeId === 'game.economyModel' ||
+      source.typeId === 'game.economy' ||
+      source.typeId === 'game.numerical') &&
+    (!fromPort || fromPort === 'out' || fromPort === 'out-text') &&
+    (target.typeId === 'game.economyModel' ||
+      target.typeId === 'asset.novel' ||
       target.typeId === 'novel.outline' ||
-      target.typeId === 'asset.gameSystem' ||
       target.typeId === 'game.numerical' ||
-      target.typeId === 'asset.screenplay' ||
-      target.typeId === 'ui.split')
+      target.typeId === 'asset.screenplay')
   ) {
     const defaultTargetPort =
       target.typeId === 'game.numerical'
         ? 'in-economy'
-        : target.typeId === 'asset.novel' ||
-            target.typeId === 'novel.outline' ||
-            target.typeId === 'asset.gameSystem'
+        : target.typeId === 'asset.novel' || target.typeId === 'novel.outline'
           ? source.typeId === 'game.numerical'
             ? 'in-numerical'
             : 'in-economy'
           : 'in'
-    const targetPort = toPort || defaultTargetPort
+    const targetPort =
+      target.typeId === 'game.economyModel' &&
+      source.typeId === 'game.numerical' &&
+      (!toPort || toPort === 'in')
+        ? 'in-numerical'
+        : toPort || defaultTargetPort
     if (canConnectNodes(source, target, { sourcePort: 'out-text', targetPort })) {
       return { sourcePort: 'out-text', targetPort }
     }
@@ -1032,6 +1055,16 @@ function applyOp(
               )
             : undefined
       const combinedParams = extractInlineNodeParams(opRecord)
+      if (
+        existing &&
+        existing.typeId !== canonicalTypeId &&
+        (existing.typeId === 'game.economyModel' || canonicalTypeId === 'game.economyModel')
+      ) {
+        warnings.push(
+          'Economy Model requires a distinct node ID. Existing node left unchanged: ' + existing.id
+        )
+        return null
+      }
       if (existing) {
         if (resolvedTitle) existing.title = resolvedTitle
         applyNodeGeometryAndLock(existing, op)
@@ -1425,7 +1458,7 @@ export function applyGraphEditOps(
     }
   }
   // 兜底防断连与三路马尔可夫链自动布线（小说大纲 + 经济系统 + 独立章节链）：
-  // 1) 当 Agent 新建或更新了 novel.outline / asset.novel / asset.gameSystem / asset.screenplay 但漏写 edge_connect，
+  // 1) 当 Agent 新建或更新了 novel.outline / asset.novel / asset.screenplay 但漏写 edge_connect，
   //    自动将同画布无出边的上游创意/数值/大纲/章节节点串联；
   // 2) 当存在 novel.outline 或多章 asset.novel 串联链时，自动为每个独立章节节点 C_t 补齐三路输入：
   //    - C_{t-1} (out) -> C_t (in)（马尔可夫状态传递）
@@ -1467,8 +1500,7 @@ export function applyGraphEditOps(
     const narrativeStagePriority: Record<string, number> = {
       'novel.outline': 1,
       'asset.novel': 2,
-      'asset.screenplay': 3,
-      'asset.gameSystem': 3
+      'asset.screenplay': 3
     }
     const touchedNarrativeSinks = next.nodes.filter(
       (n) =>
@@ -1603,26 +1635,34 @@ export function applyGraphEditOps(
       })
     const broadcastEconomyNode =
       novelPipelineActive && (dedicatedOutlineNode || allChapterNodes.length >= 2)
-        ? next.nodes.find(
+        ? (linkedEconomySource(
+            next.nodes,
+            next.edges,
+            allChapterNodes[0]?.id,
+            broadcastOutlineNode?.id
+          ) ??
+          next.nodes.find(
             (n) =>
               n.typeId === 'game.economy' &&
-              !isNonCombatDomainContext(n.title ?? '') &&
               (uniqueTouchedIds.includes(n.id) || isLinkedToNovelFlow(n.id))
-          )
+          ))
         : undefined
     const broadcastNumericalNode =
       novelPipelineActive && (dedicatedOutlineNode || allChapterNodes.length >= 2)
         ? next.nodes.find(
             (n) =>
               n.typeId === 'game.numerical' &&
-              !isNonCombatDomainContext(n.title ?? '') &&
               (uniqueTouchedIds.includes(n.id) || isLinkedToNovelFlow(n.id))
           )
         : undefined
-    if (broadcastEconomyNode && broadcastNumericalNode) {
+    if (broadcastEconomyNode?.typeId === 'game.economy' && broadcastNumericalNode) {
       connectOnce(broadcastEconomyNode, broadcastNumericalNode)
     }
-    if (broadcastOutlineNode && broadcastEconomyNode) {
+    if (
+      broadcastOutlineNode &&
+      broadcastEconomyNode?.typeId === 'game.economy' &&
+      !linkedEconomySource(next.nodes, next.edges, broadcastOutlineNode.id)
+    ) {
       connectOnce(broadcastEconomyNode, broadcastOutlineNode)
     }
     if (broadcastOutlineNode && broadcastNumericalNode) {
