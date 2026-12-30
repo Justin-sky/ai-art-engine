@@ -113,10 +113,9 @@ workflows/<id>/skill/
 
 - **影视漫剧与叙事**：`film.*`（如 `film.workbench`、`film.breakdown`、`film.review`、`film.cast`、`film.shot`、`film.render`）、`novel.*`（`novel.outline`）、`comic.*`（`comic.page`）
 - **游戏工业与数值沙盘**：`game.*`（`game.economy`、`game.numerical`、`game.pbrTile`、`game.spriteProp`、`game.vfxAlpha`、`game.audioDsp`、`game.levelMap`）、`gameplay.*` / `play.*`
-- **游戏 UI 拆层与图集拼装**：`ui.*`（`ui.split`、`ui.gen`、`ui.componentLib`、`ui.atlasCompose`）
 - **视频取证复刻与可执行脚本**：`semantic.*`（`semantic.analyze`、`semantic.rebuild`、`semantic.compile`）、`script.*`（`script.run`）
 - **2D 骨骼舞台、3D 导演台、模型加工与空间世界**：`stage.*`（`stage.2d`）、`director.*`（`director.stage`）、`model.*` / `model3d.*`（`model.rigSkin`、`model.pose`、`model.animation`、`model.retarget`、`model.segment`、`model.meshComplete`、`model.retopology`、`model.rigCheck`、`model.texture`、`model.convert`）、`spatialWorld.*`（`spatialWorld.export`）、`world.*`
-- **多模态资产、图像精修、动效与成片输出**：`asset.*`、`image.*`（含 `image.layerSplit`、`image.portrait`、`image.lighting`、`image.multiAngle`、`image.emotion`、`image.process`、`image.iconPack` 等）、`video.*`、`voice.*`、`text.*`、`note.*`、`anim.*`、`svg.*`、`frame.*`、`media.*`、`graph.*`、`prompt.*`、`decisions.*`、`output.*`（`output.timeline`、`output.director` 等）
+- **多模态资产、图像精修、动效与成片输出**：`asset.*`、`image.*`（含 `image.portrait`、`image.lighting`、`image.multiAngle`、`image.emotion`、`image.process`、`image.iconPack` 等）、`video.*`、`voice.*`、`text.*`、`note.*`、`anim.*`、`svg.*`、`frame.*`、`media.*`、`graph.*`、`prompt.*`、`decisions.*`、`output.*`（`output.timeline`、`output.director` 等）
 
 > **防呆价值**：已下线的历史前缀（如 `beat.*`、`episode.*`、`world.*` 旧节点）仍保留在校验器的拦截集合内——一旦技能文档残留旧版或拼错的 `typeId`（例如编造出 `asset.pic`），Agent 照着调 `graph_edit` 会失败或建出残图，因此必须在校验阶段机械拦截。书写节点参数名时请单独包裹（如 `` `generateAspectRatio` ``），切勿写成 `` `image.generateAspectRatio` ``。
 

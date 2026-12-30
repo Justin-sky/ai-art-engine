@@ -151,7 +151,7 @@ export default {
       },
       ecomAdDeep: {
         title: '电商带货',
-        desc: '商品主图锚点 → 场景/微距锁外观 + A/B 变体矩阵 + PSD分层 + 主图短视频',
+        desc: '商品主图锚点 → 场景/微距锁外观 + A/B 变体矩阵 + 主图短视频',
         prompt:
           '创建一个专业电商带货视觉全案工作流：文本节点提炼转化策略，先生成商品棚拍主图作为外观锚点，通过 in-image 锁定痛点种草场景图与微距工艺卖点图；主图同时接入广告变体矩阵批量裂变 A/B 测款图；场景图再接视频节点直出 3:4 动态主图短视频。'
       },
@@ -4743,6 +4743,8 @@ export default {
       cycleTitle: '连线样式：{style}（点击切换）'
     },
     fitView: '适配视图',
+    focusEmptyHint: '在 AI 对话中描述你的想法，或载入一张游戏界面示例图。查看示例无需 API Key。',
+    focusLoadDemo: '载入游戏界面示例图',
     episodePipeline: {
       open: '剧集流水线',
       openTitle: '打开剧集流水线总览（当前画布全局控制）'

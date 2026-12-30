@@ -112,7 +112,7 @@
 | **内嵌工作区文件编辑器与 Git 感知**  | `src/renderer/src/components/WorkspaceFileEditor.vue` · `src/main/services/gitService.ts`                                                                 | 在对话侧栏直接查看与编辑 `.aiartengine/memory.md`、剧本、数值 CSV/JSON 与代码文件，配合 `project_git_status` / `project_git_diff` 审阅改动                                                                |
 | **24h（`00:00–23:59`）定时自动化**   | `src/renderer/src/components/ChatPanel.vue` · `src/main/agent/piHarnessService.ts`                                                                        | 内置覆盖全天 `00:00–23:59`（48 个半点档位 + `23:59`）的周期调度器与会话内 `schedule_manage` / `schedule_list` / `schedule_delete`，支持定时巡检、批量跑图与自动汇报                                       |
 | **盘中实时转向与画布事件自动闭环**   | `steerHarnessTurn` · `notifyHarnessCanvasEvent`（`piHarnessService.ts`）                                                                                  | Agent 执行途中可随时发送补充指令实时修正方向（`agent.steer`）；画布工作流完成或节点报错时可自动唤醒 Agent 审片交付或定位修图                                                                              |
-| **零 Key 即刻体验与精选灵感卡**      | `src/shared/chatShowcaseStarters.ts`                                                                                                                      | 未配置任何云端 API Key 时，一键触发 `buildZeroKeyLiveDemoGraph()` 铺开 6 图层仙侠装备 UI + 原生 `TySh` PSD 拆层可交互样板间；内置 `CHAT_SHOWCASE_STARTERS` 覆盖漫剧、导演台、数值沙盘等高频起手式         |
+| **零 Key 即刻体验与精选灵感卡**      | `src/shared/chatShowcaseStarters.ts`                                                                                                                      | 未配置任何云端 API Key 时，一键触发 `buildZeroKeyLiveDemoGraph()` 载入仙侠装备界面示例图；内置 `CHAT_SHOWCASE_STARTERS` 覆盖漫剧、导演台、数值沙盘等高频起手式                                            |
 | **多仙子许愿神龛与 10 种程序化天气** | `src/renderer/src/components/ChatWishShrine.vue` · `src/shared/chatWishShrine.ts` · `src/renderer/src/graph/vfx/canvasWeatherEngine.ts`                   | 长耗时视频/3D 生成等待期间提供多仙子情境祈愿陪伴、金色暴击彩蛋、远景风光（`CanvasGenshinVista.vue`），以及樱吹雪、流星雨、极光、霓虹雨等 **10 种程序化画布动态天气与环境音效**（`canvasWeatherAudio.ts`） |
 
 ---
@@ -138,7 +138,7 @@
 
 - **AI 漫剧与爆款视频取证复刻**：「按古风仙侠流派把 `@第一集剧本` 拆成五阶段漫剧工作台并锁死女主定妆图」「拆解 `@参考短片.mp4` 的四轴视听节拍，换成赛博朋克主角重拍成 15 秒竖屏成片」（自动编排 `film.workbench` 或 `semantic.analyze → semantic.rebuild` 并调用 `task_run`）。
 - **3D 导演台与 Blender 实时联动**：「让 3D 导演台里的林小满切成奔跑姿态、主光调成暖橙色并切 85mm 特写抓拍」「在 Blender 里搭一座低多边形浮空岛，截视口图自检后导成 GLB 入库」（首轮自动预热 `director_3d_blender`）。
-- **Machinations v2 数值实验室与游戏 UI 管线**：「建一个抽卡软保底经济图跑仿真并反推第 60 步出金率」「把 `@背包界面.png` 拆成 16 类游戏控件并导出可双击改字的 `TySh` PSD 与 Unity UGUI」（首轮自动预热 `game_production`）。
+- **Machinations v2 数值实验室**：「建一个抽卡软保底经济图跑仿真并反推第 60 步出金率」（首轮自动预热 `game_production`）。
 - **技术文章一键转科普成片**：「把这篇公众号文章 `https://...` 做成带配音字幕和架构动图的 1 分钟科普短视频」（主进程前置调用无头浏览器 `web_extract_article` 抓取 Markdown 与配图入 `Cache/imports/`，再编排 `asset.voice` + `svg.gen → svg.anim` + `output.timeline` 合成成片）。
 
 ### 4.2 内置斜杠指令速查

@@ -4,7 +4,6 @@ Zero-dependency **Model Context Protocol (MCP)** stdio bridge for [**AI Art Engi
 
 Instead of returning flat, uneditable PNGs, `ai-art-engine-mcp` gives **Claude Code**, **Cursor**, **Codex**, **Windsurf**, **Cline**, and **Roo Code** direct local control to compile pipeline-ready engineering artifacts:
 
-- **Game UI Layer Split & Atlas Compose** → Native Photoshop **editable `TySh` `.psd`** + **Unity UXML/UGUI (C#)** + **Godot 4 `.tscn`** + HTML5
 - **Machinations Game Economy Sandbox** → 59 verified system-dynamics blocks, Monte Carlo P10/P50/P90 simulation, **120fps curve-drag goal-seek solver**, and **Unity C# / Godot GDScript** export
 - **2D Spine Rigging & Wavelet Portrait Lab** → Auto bone alignment, part segmentation, **Spine 2D (`skeleton.json` + `.atlas`)**, and 4-band wavelet retouching
 - **AI Short-Drama 5-Stage Workbench & Video Reverse-Engineering** → Character identity lock (`@1`–`@4`), multi-track timeline, and **CapCut / Jianying editable draft** export

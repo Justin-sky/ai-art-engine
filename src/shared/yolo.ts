@@ -157,7 +157,7 @@ export interface YoloModelInfo {
 }
 
 /**
- * SAM 2.1 点 / 框提示分割入参（交互式实例分割，供 UI 精准拆层等使用）。
+ * SAM 2.1 点 / 框提示分割入参（交互式实例分割）。
  * 坐标均为输入图像的像素坐标。
  */
 export interface YoloSam2PromptInput {

@@ -227,7 +227,7 @@
     }
 
     var terms = q.split(/\s+/).filter(Boolean)
-    // 若用户输入连续中文与英文混合（如“游戏UI拆层”或“漫剧五阶段”）且无空格，自动拆分为中英文词块 / 双字切分兜底
+    // 若用户输入连续中文与英文混合（如“AI图片生成”或“漫剧五阶段”）且无空格，自动拆分为中英文词块 / 双字切分兜底
     if (terms.length === 1 && /[\u4e00-\u9fff]/.test(q) && q.length >= 4) {
       var mixed = q.match(/[a-z0-9_.-]+|[\u4e00-\u9fff]+/g)
       if (mixed && mixed.length > 1) terms = mixed

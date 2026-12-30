@@ -351,7 +351,7 @@ describe('looplingAdapter', () => {
     expect(new Set(submittedKeys('/images/generations')).size).toBe(1)
   })
 
-  it('leaves layer separation to a provider that offers it', async () => {
+  it('keeps the selected Loopling instance when Ark also offers Seedream Pro', async () => {
     const image = (model: string) => ({
       ...createEmptyModalityMap(),
       image: { selectedModelIds: [model], defaultModelId: model }
@@ -361,23 +361,25 @@ describe('looplingAdapter', () => {
       providerKind: 'volcengine-ark',
       modalities: image('doubao-seedream-5-0-pro')
     })
+    const model = 'seedream-5.0-pro'
+    const loopling = provider({ modalities: image(model) })
     vi.spyOn(settingsService, 'get').mockReturnValue({
-      models: { providers: [provider({ modalities: image('seedream-5.0-pro') }), ark] }
+      models: { providers: [ark, loopling] }
     } as ReturnType<typeof settingsService.get>)
-    const generateImage = vi.fn(async () => ({ images: [IMAGE_URL], model: '' }))
+    const generateImage = vi.fn(async () => ({ images: [IMAGE_URL], model }))
     vi.spyOn(registry, 'getProviderAdapter').mockReturnValue({ ...looplingAdapter, generateImage })
-    const split = (providerInstanceId?: string) =>
-      modelProviderFacade.generateImage({
-        prompt: '',
-        layerDecomposition: true,
-        providerInstanceId
-      })
-
-    await split()
-    await expect(split('loopling-1')).rejects.toThrow('Seedream Pro')
+    const result = await modelProviderFacade.generateImage({
+      prompt: 'a paper boat',
+      providerInstanceId: loopling.id
+    })
 
     expect(generateImage).toHaveBeenCalledOnce()
-    expect(generateImage).toHaveBeenCalledWith(ark, 'doubao-seedream-5-0-pro', expect.anything())
+    expect(generateImage).toHaveBeenCalledWith(
+      loopling,
+      model,
+      expect.objectContaining({ prompt: 'a paper boat' })
+    )
+    expect(result.images).toEqual([IMAGE_URL])
   })
 
   it('submits text to video', async () => {

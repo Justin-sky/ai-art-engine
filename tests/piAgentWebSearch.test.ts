@@ -23,9 +23,9 @@ describe('Pi Agent 原生联网搜索（web_search）与网页读取（web_fetch
     const sampleRss = `<?xml version="1.0" encoding="utf-8"?>
       <rss version="2.0"><channel>
         <item>
-          <title>Seedream 5.5 &amp; Layer Decomposition 官方指南</title>
+          <title>Seedream 5.5 &amp; Image Generation 官方指南</title>
           <link>https://seed.bytedance.com/zh/seedream5_5?from=rss&amp;v=1</link>
-          <description>&lt;b&gt;Seedream 5.5&lt;/b&gt; 支持最高 100 层原生透明图层分离。</description>
+          <description>&lt;b&gt;Seedream 5.5&lt;/b&gt; 支持多张参考图生成。</description>
           <pubDate>Mon, 23 Nov 2026 20:41:00 GMT</pubDate>
         </item>
         <item>
@@ -38,10 +38,10 @@ describe('Pi Agent 原生联网搜索（web_search）与网页读取（web_fetch
     const rssHits = parseBingRssHits(sampleRss, 5)
     expect(rssHits).toHaveLength(1)
     expect(rssHits[0]).toMatchObject({
-      title: 'Seedream 5.5 & Layer Decomposition 官方指南',
+      title: 'Seedream 5.5 & Image Generation 官方指南',
       url: 'https://seed.bytedance.com/zh/seedream5_5?from=rss&v=1',
       source: 'seed.bytedance.com',
-      snippet: 'Seedream 5.5 支持最高 100 层原生透明图层分离。'
+      snippet: 'Seedream 5.5 支持多张参考图生成。'
     })
     expect(rssHits[0]?.publishedAt).toBe('2026-11-23T20:41:00.000Z')
 

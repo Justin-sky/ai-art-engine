@@ -41,7 +41,7 @@
       content="AI Art Engine v10.0.2 工作区指南。用 Pi 和 Codex 分工检查代码、补测试和验收，把收藏的工作流应用到新项目。了解会话工作树、Bot 远程协作、定时任务、技能市场和资产库。"
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
-    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -50,7 +50,7 @@
       name="twitter:description"
       content="AI Art Engine v10.0.2 工作区指南。用 Pi 和 Codex 分工检查代码、补测试和验收，把收藏的工作流应用到新项目。了解会话工作树、Bot 远程协作、定时任务、技能市场和资产库。"
     />
-    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
     <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html" />
     <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
@@ -74,7 +74,7 @@
             "inLanguage": "zh-CN",
             "url": "https://justin-sky.github.io/ai-art-engine/manual-workspace.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-workspace.html",
-            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp",
             "dateModified": "2026-12-29",
             "author": {
               "@type": "Organization",
@@ -217,8 +217,8 @@
           <p>打开工作区（<code>workspace.json</code> / <code>project.json</code>）后进入主创作界面，采用可自由拖拽停靠的多面板布局。</p>
           <figure class="shot">
             <img
-              src="assets/imgs/ui-layers.webp"
-              alt="工作区四栏面板：左栏大纲与工具、中栏节点图、右栏检视器与 AI 对话、底栏资产库"
+              src="assets/imgs/image-editor.webp"
+              alt="工作区中的图像处理工作台和图像编辑工具"
               width="1600"
               height="860"
               loading="lazy"
@@ -313,9 +313,6 @@
           </p>
           <ul>
             <li>
-              <strong>⚡ 零 Key 极速体验（新手免配置入口）</strong>：在尚未填写任何 API Key 时，直接点击 <code>◈ AI 对话</code> 欢迎区的 <strong>「⚡ 零 Key 极速体验」</strong>，系统即刻在本地自动运行一套<strong>仙侠 RPG 装备界面拆解 + 3D 爆炸视图分层预览 → 导出原生可编辑 <code>TySh</code> 文本图层 <code>.psd</code> / Unity UGUI / Godot 4</strong> 的完整演示流水线。
-            </li>
-            <li>
               <strong>多工程侧边栏、最多 6 路并发会话与无锁跨模型切换</strong>：点击 <code>◈ AI 对话</code> 顶部的侧栏展开按钮，即可在同一工作区（<code>workspace.json</code>）下新建或秒切不同子工程（<code>project.json</code>）、跨工程同时并行运行<strong>最多 6 路对话会话</strong>（每路会话显示实时运行状态圆点），并在<strong>内置工作区文件编辑器</strong>中直接查阅与修改剧本、JSON 配置、Markdown 技能或脚本文件。所有会话采用无锁原子 JSON 文件持久化于 <code>&lt;userData&gt;/dsh-harness/pi-sessions/</code>（工程记忆保存在 <code>&lt;userData&gt;/dsh-harness/memory/</code>），支持在<strong>同一会话中途跨提供商无缝切换模型</strong>而绝不会出现写锁报错。
             </li>
             <li>
@@ -331,7 +328,7 @@
             </li>
           </ul>
           <div class="tip">
-            <strong>开箱即用：</strong>Pi 智能体（Pi Agent）直接内嵌于主进程运行（安装包同时内置 Node.js 供本地桥接与脚本使用），无需配置外部子进程或开发环境。「⚡ 零 Key 极速体验」免密钥即可运行；常规 AI 对话需至少启用一个文本模型。
+            <strong>开箱即用：</strong>Pi 智能体（Pi Agent）直接内嵌于主进程运行（安装包同时内置 Node.js 供本地桥接与脚本使用），无需配置外部子进程或开发环境。常规 AI 对话需至少启用一个文本模型。
           </div>
 
           <h3 id="agent-workflows">5.5.1 多 Agent 工作流与跨项目收藏</h3>
@@ -356,11 +353,11 @@
 
           <h3 id="skills">5.6 技能（Skills）</h3>
           <p>
-            AI 对话的 Agent 携带一套<strong>创作技能</strong>（来自应用内置的分镜 / 游戏 UI / 数值 / 导演台专业规范，对话时自动注入）；
+            AI 对话的 Agent 携带一套<strong>创作技能</strong>（来自应用内置的分镜 / 数值 / 导演台专业规范，对话时自动注入）；
             你也可以在<a href="#marketplace">技能市场</a>的<strong>「技能」页签</strong>里安装社区技能包或放入自定义技能。
           </p>
           <ul>
-            <li><strong>内置技能</strong>：涵盖 21 题材影视分镜拆解、11 项导演连贯性审核、游戏 UI 拆层与图集组装、Machinations 经济建模、爆款视频四轴取证，以及图生提示词、多角度机位、打光、美颜精修、扩图重绘等系统创作规范（程序自动维护，请勿手动改动）。</li>
+            <li><strong>内置技能</strong>：涵盖 21 题材影视分镜拆解、11 项导演连贯性审核、Machinations 经济建模、爆款视频四轴取证，以及图生提示词、多角度机位、打光、美颜精修、扩图重绘等系统创作规范（程序自动维护，请勿手动改动）。</li>
             <li><strong>自定义技能</strong>：在<strong>技能市场 → 技能</strong>页签点击「打开目录」（对应本机 <code>&lt;userData&gt;/dsh-harness/skills/</code>），放入符合 <code>SKILL.md</code> 规范（frontmatter <code>name</code> / <code>description</code> + Markdown 正文，文件名小写连字符如 <code>my-skill.md</code>）的文档，下次对话自动生效；可点「生成示例模板」快速起步。</li>
             <li><strong>技能与 MCP 工具协同</strong>：技能清单通过 <code>&lt;available_skills&gt;</code> 按需注入上下文——技能定义领域 SOP（怎么做），而 <code>graph_edit</code>、<code>workflow_use_installed</code>、<code>task_run</code> 等 MCP 工具负责实际落盘与执行。</li>
             <li>

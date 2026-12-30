@@ -40,7 +40,7 @@
       content="Use Pi and Codex to inspect code, write tests and review changes in AI Art Engine v10.0.2. Reuse workflows across projects and learn about Git worktrees, bots, scheduled tasks, skills and assets."
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html" />
-    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -49,7 +49,7 @@
       name="twitter:description"
       content="Use Pi and Codex to inspect code, write tests and review changes in AI Art Engine v10.0.2. Reuse workflows across projects and learn about Git worktrees, bots, scheduled tasks, skills and assets."
     />
-    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
     <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html" />
     <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/manual-workspace.html" />
@@ -73,7 +73,7 @@
             "inLanguage": "en",
             "url": "https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html",
-            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp",
             "dateModified": "2026-12-29",
             "author": {
               "@type": "Organization",
@@ -218,8 +218,8 @@
           </p>
           <figure class="shot">
             <img
-              src="assets/imgs/ui-layers.webp"
-              alt="Workspace dockable layout: left tools, center node graph or Dive workbench, right inspector and AI Chat, bottom asset library"
+              src="assets/imgs/image-editor.webp"
+              alt="Image Processing Workbench and editing tools in the workspace"
               width="1600"
               height="860"
               loading="lazy"
@@ -328,9 +328,6 @@
           </p>
           <ul>
             <li>
-              <strong>⚡ Zero-Key Instant Demo (starter experience)</strong>: Even with zero API keys configured, click <strong>“⚡ Zero-Key Instant Demo”</strong> inside <code>◈ AI Chat</code> to run a live local <strong>Xianxia RPG Equipment UI decomposition + 3D Exploded Layer Split → native editable <code>TySh</code> text-layer <code>.psd</code> / Unity UGUI / Godot 4</strong> pipeline.
-            </li>
-            <li>
               <strong>Multi-project sidebar, up to 6 parallel sessions &amp; lock-free model switching</strong>: Toggle the left sidebar inside <code>◈ AI Chat</code> to create or switch between multiple projects (<code>project.json</code>) within the active workspace (<code>workspace.json</code>), run <strong>up to 6 parallel chat sessions across projects</strong> with live status dots, and inspect or edit scripts, JSON configs, and Markdown skills in the <strong>embedded workspace file editor</strong>. Sessions persist as lock-free atomic JSON files in <code>&lt;userData&gt;/dsh-harness/pi-sessions/</code> (with project memory in <code>&lt;userData&gt;/dsh-harness/memory/</code>), allowing seamless <strong>mid-session model switching across providers</strong> without write-lock errors.
             </li>
             <li>
@@ -344,7 +341,7 @@
             <li><strong>Live sandbox toggle &amp; interactive approval cards</strong>: Toggle between <strong><code>🛡️ Restricted Mode</code> (<code>workspace-write</code>) ↔ <code>🔓 Full Access</code> (<code>danger-full-access</code>)</strong> right from the chat toolbar (idle or mid-turn), paired with interactive permission approval cards offering <strong>Allow Once / Always Allow / Reject</strong> (“Always Allow” persists per project, while unanswered non-interactive paths fail closed).</li>
           </ul>
           <div class="tip">
-            <strong>Ready out of the box:</strong> The Pi Agent runtime executes directly inside the main process (with Node.js also bundled for local bridges and scripts) — no external subprocess or developer toolchain required. The Zero-Key Instant Demo requires no keys; cloud chat turns require at least one enabled text model.
+            <strong>Ready out of the box:</strong> The Pi Agent runtime executes directly inside the main process (with Node.js also bundled for local bridges and scripts) — no external subprocess or developer toolchain required. Cloud chat turns require at least one enabled text model.
           </div>
 
           <h3 id="agent-workflows">5.5.1 Multi-agent workflows and cross-project favorites</h3>
@@ -369,11 +366,11 @@
 
           <h3 id="skills">5.6 Skills</h3>
           <p>
-            The chat agent carries a rich catalog of <strong>creation skills</strong> (covering film storyboarding, Game UI splitting, Machinations economy design, and 3D directing), and you can install community skill bundles or drop in custom skills via the <strong>Skills</strong> tab of the
+            The chat agent carries a rich catalog of <strong>creation skills</strong> (covering film storyboarding, Machinations economy design, and 3D directing), and you can install community skill bundles or drop in custom skills via the <strong>Skills</strong> tab of the
             <a href="#marketplace">Skill Marketplace</a>.
           </p>
           <ul>
-            <li><strong>Built-in skills</strong>: 21-genre storyboard breakdown, 11-point continuity &amp; Vision QC audit, Game UI layer decomposition &amp; atlas composition, Machinations v2 balancing, 4-axis video forensics, plus prompt engineering, lighting, multi-angle camera, portrait retouching, and inpainting (managed automatically — do not edit manually).</li>
+            <li><strong>Built-in skills</strong>: 21-genre storyboard breakdown, 11-point continuity &amp; Vision QC audit, Machinations v2 balancing, 4-axis video forensics, plus prompt engineering, lighting, multi-angle camera, portrait retouching, and inpainting (managed automatically — do not edit manually).</li>
             <li><strong>Custom skills</strong>: Open <strong>Skill Marketplace → Skills → Open folder</strong> (located at <code>&lt;userData&gt;/dsh-harness/skills/</code>) and drop in a kebab-case <code>.md</code> file in <code>SKILL.md</code> format (frontmatter <code>name</code> / <code>description</code> + Markdown instructions, e.g. <code>my-skill.md</code>), or click “Create sample template”.</li>
             <li><strong>Skills + MCP tools</strong>: Skills are injected via <code>&lt;available_skills&gt;</code> to teach domain SOPs (<em>how</em> to structure work), while live MCP tools (<code>graph_edit</code>, <code>workflow_use_installed</code>, <code>task_run</code>) execute the actual mutations and renders.</li>
             <li><strong>Bundled workflow skills</strong>: Workflows installed from the <a href="#marketplace">Skill Marketplace</a> may bundle companion skills (badged <strong>skill bundle</strong>) whose lifecycle follows the parent workflow.</li>

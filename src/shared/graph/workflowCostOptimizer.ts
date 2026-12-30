@@ -124,7 +124,7 @@ function estimateSingleNodeProfile(node: GraphNode): {
     }
   }
 
-  // 高清放大 / 图层分离
+  // 高清放大
   if (tid === 'image.upscale') {
     return {
       apiCalls: 1,

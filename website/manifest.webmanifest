@@ -1,7 +1,7 @@
 {
   "name": "AI Art Engine — Multi-agent workflows for games and film",
   "short_name": "AIArtEngine",
-  "description": "Open-source game and film studio. Build multi-agent workflows, review changes and reuse favorites across projects on the same device. Export editable PSDs, game UI and video drafts.",
+  "description": "Open-source game and film studio. Build multi-agent workflows, review changes and reuse favorites across projects on the same device. Generate images, retouch portraits and export video drafts.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

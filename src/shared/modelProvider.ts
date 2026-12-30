@@ -1236,31 +1236,12 @@ export interface GenerateImageInput {
   inputReferenceMeta?: GraphImageReferenceMeta[]
   /** 透明背景：勾选后若模型原生支持透明通道则请求生成透明图，不支持则按常规生成不透明图（生图后不做去背景后处理） */
   transparentBackground?: boolean
-  /** Seedream Pro：图层分离（layer_decomposition） */
-  layerDecomposition?: boolean
-  /** 图层分离最大输出张数上限（含底图，对应 `layer_decomposition_options.max_images`；缺省由渠道默认） */
-  layerDecompositionMaxImages?: number
-}
-
-export interface GenerateImageLayer {
-  url: string
-  zIndex: number
-  size?: string
-  outputFormat?: string
-  boundingBox?: {
-    absolute?: [number, number, number, number]
-    normalized?: [number, number, number, number]
-  }
-  name?: string
-  description?: string
 }
 
 export interface GenerateImageResult {
   /** data:image/...;base64,... 或远程 URL */
   images: string[]
   model: string
-  /** layer_decomposition 时与 images 对齐的图层元数据 */
-  layers?: GenerateImageLayer[]
   /**
    * 调用前对参考图做过的处理说明（如超出上游单图上限时的自动压缩）。
    * 只进运行日志与结果提示，不参与出图逻辑。
@@ -2298,7 +2279,7 @@ export function supportsVisionTextModel(provider: ModelProviderInstance, modelId
 
 /**
  * 列出所有已启用、有密钥的提供商下的视觉定位候选模型（按定位得分降序排列）。
- * 供精准 UI 拆层与视频多模态拆解在首选模型配额耗尽（429）或不可用时自动跨模型/跨提供商降级。
+ * 供视觉任务在首选模型配额耗尽（429）或不可用时自动跨模型/跨提供商降级。
  */
 export function listVisionGroundingCandidates(
   providers: ModelProviderInstance[]

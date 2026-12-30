@@ -46,7 +46,7 @@ Graph 编辑宿主端口收敛于 `src/renderer/src/features/graph/model/graphEd
   - 节点类型与端口：`src/shared/graph/registry.ts` · `src/shared/graph/builtins.ts` · `src/shared/graph/ports.ts`（严格同 `dataType` 连线，单复数不互通）
   - 节点原生能力：`src/shared/graph/nodeCapabilities.ts`
   - 画布作用域与策略：`src/shared/graph/scopes.ts` · `src/shared/graph/policy/`
-  - 多模态拓扑执行引擎：`src/shared/graph/execute/`（`engine.ts`、`topo.ts`、`lanes.ts`、`film.ts`、`gameNodes.ts`、`uiAtlasCompose.ts`、`layerSplitPrecise.ts`、`portrait.ts`、`semanticTimeline.ts`、`stageLocal.ts`、`scriptSandboxQuickjs.ts` 等）
+  - 多模态拓扑执行引擎：`src/shared/graph/execute/`（`engine.ts`、`topo.ts`、`lanes.ts`、`film.ts`、`gameNodes.ts`、`portrait.ts`、`semanticTimeline.ts`、`stageLocal.ts`、`scriptSandboxQuickjs.ts` 等）
   - 画布卡片与检查器：`src/renderer/src/graph/cards/registry.ts` · `src/renderer/src/inspector/registry.ts`
 
 节点图扩展开发规范详见 [GRAPH_PLUGINS.md](./GRAPH_PLUGINS.md)。
@@ -60,7 +60,7 @@ Graph 编辑宿主端口收敛于 `src/renderer/src/features/graph/model/graphEd
 - **进程内多协议运行时与 6 槽并发（`src/main/agent/piHarnessService.ts` · `piModelResolver.ts`）**：取代旧版外部 `@deepseek-ai/dsh` 子进程，基于 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai`（`^1.5.2`）直接运行在 Electron 主进程内；原生支持跨 30+ 云端服务商与本地 Ollama/vLLM/LM Studio 的多协议流式调度（`openai-completions` / `anthropic-messages` / `google-generative-ai`）、长参数畸形工具 JSON 状态机自愈（`repairMalformedToolJsonString`）与 `<｜DSML｜function_calls>` 恢复，并提供最高 **6 个跨工程并发会话槽位**（`MAX_PARALLEL_SESSIONS = 6`）与 4 大专业领域子代理（`spawn_subagent`，详见 [PI_AGENT.md](./PI_AGENT.md)）。
 - **按需懒加载 MCP 工具集引擎（`src/main/agent/mcpLazyToolsets.ts`）**：每轮默认仅常驻 `24` 个核心工具（`12` 个进程内工作区与协调工具 + `12` 个 `studio_core` 高频 MCP 工具），其余 80+ Studio 工具、9 个 Blender 工具与 `ext:<serverId>` 外部 MCP 服务按 `6` 大语义工具包通过 `load_toolset` 或首轮意图预热（`prewarmForPrompt`）按需挂载；外部大型服务按相关性筛选最多挂载 `32` 个工具，全局严格封顶 `MAX_ACTIVE_TOOLS = 96 < 128` 并支持 LRU 淘汰，从根源杜绝网关 `128` 工具超限报错。
 - **原生双层权限治理与无锁原子会话（`src/main/agent/piGovernance.ts` · `piSessionStore.ts`）**：通过 `agent.state.tools` 暴露面过滤与 `beforeToolCall` 双层硬门禁执行 `Craft / Plan / Ask` 权限隔离，支持内存态 `ask_user` 同轮解锁、失败即关闭单次审批卡、盘中实时热切换 `🛡️ 受限模式 / 🔓 完全访问`，以及针对 `.canvas.asset.json` 与 `$DSH_HOME/skills` 的不可逾越结构护栏；会话以无锁原子 JSON（`*.tmp` → `rename`）落盘至 `<userData>/dsh-harness/pi-sessions/`，随时切换任意服务商/模型零文件锁冲突。
-- **向左扩展多工程侧栏、24h 定时任务与零 Key 样板间（`ChatPanel.vue` · `chatShowcaseStarters.ts`）**：对话侧栏展开时向左侧画布平滑拓宽（不挤压对话流），内置覆盖全天 `00:00–23:59` 的周期自动化任务与 `schedule_manage` 调度；`buildZeroKeyLiveDemoGraph()` 提供免配置 API Key 的 6 图层仙侠装备 UI + 原生 `TySh` PSD 拆层即时体验样板间。
+- **向左扩展多工程侧栏、24h 定时任务与零 Key 样板间（`ChatPanel.vue` · `chatShowcaseStarters.ts`）**：对话侧栏展开时向左侧画布平滑拓宽（不挤压对话流），内置覆盖全天 `00:00–23:59` 的周期自动化任务与 `schedule_manage` 调度；`buildZeroKeyLiveDemoGraph()` 提供免配置 API Key 的 仙侠装备界面示例图。
 - **102 工具双向 MCP 服务、零依赖 CLI 与技能市场**：内置 Pi Agent 通过 `callInProcessMcpTool` 内存态零回环直调；对外完整提供 `127.0.0.1:43110`（`/mcp` 93 工具 + `/mcp/blender` 9 工具）与零依赖 `npx -y ai-art-engine-mcp` stdio CLI（`packages/ai-art-engine-mcp`）及 `resources/mcp-bridge.mjs`，并由 `skillMarketService.ts`、`githubSkillInstaller.ts`、`marketPipeline.ts` 与 `claudeSkillRuntime.ts` 统一治理官方技能市场与 GitHub `SKILL.md` 生态（详见 [MCP.md](./MCP.md) 与 [MARKETPLACE.md](./MARKETPLACE.md)）。
 
 ### 3.2 四支柱全工作区 AI 直控架构（4-Pillar Universal Workspace Control）
@@ -94,11 +94,9 @@ Graph 编辑宿主端口收敛于 `src/renderer/src/features/graph/model/graphEd
 - **四轴逆向取证**：`src/main/services/semanticTimeline/SemanticTimelineService.ts`、`forensics/probeProvenance.ts`（GB 45438-2025 / C2PA 溯源）、`forensics/visualForensics.ts`、`forensics/audioForensics.ts` 与 `entityDetectVlm.ts` 对参考视频做切镜、运镜、花字冻结框、干声分离与角色实体抽取。
 - **DP 最优合批与高还原/换品复刻**：`src/main/services/semanticTimeline/rebuildService.ts`、`segmentRebuild.ts` 与 `localRemakeRenderer.ts` 自动净化首帧烧录花字生成干净底板（`clean-plate`），经动态规划编排连续生成单元（`G1..Gk`）与零成本本地推拉运镜（`K1..Kk`），支持对口型、ASS 动态花字还原及并排对比片 `compare.mp4` 直出。
 
-### 4.4 游戏 UI 16 类拆层（`image.layerSplit`）与确定性图集拼装（`ui.atlasCompose`）
+### 4.4 PSD 资产导入与预览
 
-- **16 类标准控件识别与精准分层净化**：`src/shared/graph/uiControlSpec.ts` 与 `src/shared/graph/uiPreciseSplit/pipeline.ts` 结合本地离线 OCR（`src/main/services/localOcrService.ts`）、SAM 2.1 与多模态版面解析，自动剥离 16 类控件、估算九宫格切线、采样字芯与描边色彩并修补无字干净底板。
-- **零幻觉图集拼装 UI**：`src/shared/graph/execute/uiAtlasCompose.ts` 与 `src/shared/graph/uiComponentLibrary.ts`（`ui.componentLib` → `ui.atlasCompose`）直接用工程内切图 100% 保真原始像素拼装完整游戏界面。
-- **原生 `TySh` 可改字 PSD 与多引擎代码导出**：`src/renderer/src/features/graph/model/layerSplitPsd.ts`、`src/renderer/src/features/graph/model/composeImageLayerStack.ts`（及主进程 PSD 合成解码 `src/main/services/psdCompositeService.ts`）导出带二级嵌套分组与原生 Photoshop `TySh` 可双击改字文本层的 `.psd`；`src/shared/graph/uiEngineExport.ts` 同步导出 Unity UI Toolkit（`.uxml/.uss`）、Unity UGUI（C#）、Godot 4（`.tscn`）与响应式 HTML5。
+资产库保留原始 PSD 文件。主进程的 `src/main/services/psdCompositeService.ts` 解码合成图像，生成供界面预览使用的 PNG。
 
 ### 4.5 剪映级 6 栏成片时间线与草稿导出（`output.timeline`）
 
@@ -127,6 +125,6 @@ Graph 编辑宿主端口收敛于 `src/renderer/src/features/graph/model/graphEd
 
 - 全工作区节点零配置自省、深层点路径/JSON 透明补丁与焦点上下文注入：`tests/universalWorkspaceControl.test.ts`
 - 左窗全态感知与 3D 导演台全量场景/骨骼/灯光/镜头 MCP 操控：`tests/leftWindowPerceptionAndDirectorMcp.test.ts`
-- 游戏 UI 16 类拆层、图集确定性拼装、离线 OCR 聚类匹配、原生 `TySh` PSD 导出、PNG 隐写与剪映草稿导出：`tests/imageLayerSplit.test.ts` · `tests/uiAtlasCompose.test.ts` · `tests/blockbusterFeatures.test.ts`
+- PSD 资产导入与预览：`tests/psdAssetImport.test.ts` · `tests/psdPreview.test.ts`
 
 运行全量单测：`npm test`

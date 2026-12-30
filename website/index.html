@@ -22,11 +22,11 @@
     <title>AI Art Engine 10.0 — 多 Agent 工作流与跨项目收藏 | 开源游戏与影视创作工作台</title>
     <meta
       name="description"
-      content="AI Art Engine (AIArtEngine) v10.0.2 — 在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、分层 PSD、Unity 与 Godot 界面和剪映草稿。"
+      content="AI Art Engine (AIArtEngine) v10.0.2 — 在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、图片生成、人像精修和剪映草稿导出。"
     />
     <meta
       name="keywords"
-      content="AI Art Engine, AIArtEngine, 多 Agent 工作流, 跨项目收藏, Git 工作树, AI漫剧制作工具, AI短剧工作流, 游戏UI自动拆层, AI生成可编辑PSD, TySh文本层, AI导出Unity界面, Godot UI生成, Spine 2D骨骼绑定AI, Machinations替代工具, 游戏数值平衡仿真, 爆款视频拆解复刻, 剪映草稿导出, 可玩HTML5游戏生成, Claude Code MCP, Cursor MCP, ComfyUI桌面端, 开源AIGC工作台"
+      content="AI Art Engine, AIArtEngine, 多 Agent 工作流, 跨项目收藏, Git 工作树, AI漫剧制作工具, AI短剧工作流, 图片生成, 图片编辑, Spine 2D骨骼绑定AI, Machinations替代工具, 游戏数值平衡仿真, 爆款视频拆解复刻, 剪映草稿导出, 可玩HTML5游戏生成, Claude Code MCP, Cursor MCP, ComfyUI桌面端, 开源AIGC工作台"
     />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="https://justin-sky.github.io/ai-art-engine/" />
@@ -39,7 +39,7 @@
     <meta property="og:title" content="AI Art Engine 10.0 — 多 Agent 工作流与跨项目收藏 | 开源游戏与影视创作工作台" />
     <meta
       property="og:description"
-      content="在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、分层 PSD、Unity 与 Godot 界面和剪映草稿。"
+      content="在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、图片生成、人像精修和剪映草稿导出。"
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/" />
     <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
@@ -50,7 +50,7 @@
     <meta name="twitter:title" content="AI Art Engine 10.0 — 多 Agent 工作流与跨项目收藏 | 开源游戏与影视创作工作台" />
     <meta
       name="twitter:description"
-      content="在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、分层 PSD、Unity 与 Godot 界面和剪映草稿。"
+      content="在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、图片生成、人像精修和剪映草稿导出。"
     />
     <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
     <meta name="theme-color" content="#05070d" />
@@ -84,7 +84,7 @@
             "downloadUrl": "https://github.com/Justin-sky/ai-art-engine/releases",
             "codeRepository": "https://github.com/Justin-sky/ai-art-engine",
             "screenshot": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp",
-            "description": "在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、分层 PSD、Unity 与 Godot 界面和剪映草稿。",
+            "description": "在 AI Art Engine 中让 Pi、Codex、Claude Code 等 Agent 分步协作，检查改动并逐步验收。收藏工作流，在同一设备的其他项目中复用。支持独立 Git 工作树、Bot 远程协作、图片生成、人像精修和剪映草稿导出。",
             "offers": {
               "@type": "Offer",
               "price": "0",
@@ -93,7 +93,7 @@
             "featureList": [
               "多 Agent 工作流支持按节点选择执行者、并行检查和逐步验收。收藏模板后可在同一设备的其他项目中复用。",
               "Git 会话工作树隔离与合并，支持通过飞书、企业微信、QQ、Telegram 和 Discord 接收通知和管理任务。",
-              "游戏 UI 16 类控件智能拆层，导出原生 TySh 可编辑文本层 PSD 与 Unity UGUI/UXML、Godot 4 .tscn、HTML5 代码及图集拼装 UI",
+              "图片生成与图像处理工作台，支持本地裁剪、抠图、局部重绘、扩图与高清放大",
               "Machinations v2 游戏经济与系统动力学仿真沙盘：59 个已验证积木、120fps 贝塞尔斜率曲线拖拽反推公式、蒙特卡洛与二维灵敏度热力图、导出 C#/GDScript",
               "AI 漫剧 / 短剧五阶段影视工作台：内置 21 类题材蓝图、11 项导演连续性与对白审计、跨集角色服装锚点与 TTS 音色绑定、视觉质检重拍",
               "双节点 rea-video 爆款视频四轴取证拆解与 1:1 复刻（WhisperX + PySceneDetect + Librosa + Demucs + VLM）",
@@ -114,8 +114,8 @@
           {
             "@type": "VideoObject",
             "name": "AI Art Engine 全模态 AI 工业资产引擎实机演示",
-            "description": "演示 AI Art Engine 的游戏 UI 3D 爆炸拆层导出 PSD/Unity、AI 漫剧五阶段短剧流水线、Spine 2D 骨骼绑定、3D 导演台与全工作区 Agent 操控。",
-            "thumbnailUrl": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "description": "演示 AI Art Engine 的AI 漫剧五阶段短剧流水线、Spine 2D 骨骼绑定、3D 导演台与全工作区 Agent 操控。",
+            "thumbnailUrl": "https://justin-sky.github.io/ai-art-engine/assets/imgs/image-editor.webp",
             "contentUrl": "https://justin-sky.github.io/ai-art-engine/assets/show.mp4",
             "uploadDate": "2026-10-24T00:00:00+08:00"
           },
@@ -143,7 +143,7 @@
                 "name": "没有配置任何 API Key 可以直接体验吗？",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "可以。安装启动后进入任意工作区，展开右侧「◈ AI 对话」面板，点击「⚡ 零 Key 极速体验」，即可在不填任何密钥的情况下实机运行仙侠 RPG 游戏 UI 拆解、3D 爆炸图层预览与 PSD / Unity / Godot 导出流程。"
+                  "text": "在焦点创作舞台载入仙侠装备界面示例图，无需配置 API Key。"
                 }
               },
               {
@@ -151,15 +151,15 @@
                 "name": "AI Art Engine 与传统网页端 AIGC 或原生 ComfyUI 有什么本质区别？",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "网页端 AIGC 通常只产出扁平单图或孤立短视频；原生 ComfyUI 侧重底层扩散采样连线。AI Art Engine 可将 ComfyUI 作为后端之一接入，同时提供 10+ 面向游戏与影视工业交付的专属工作台，直接输出原生 TySh 可编辑文本层 PSD、Unity UXML / Godot .tscn、Spine 2D 骨骼包、Machinations 数值仿真 C#/GDScript、剪映/CapCut 多轨草稿与可玩 HTML5 游戏。"
+                  "text": "网页端 AIGC 通常只产出扁平单图或孤立短视频；原生 ComfyUI 侧重底层扩散采样连线。AI Art Engine 可将 ComfyUI 作为后端之一接入，同时提供 10+ 面向游戏与影视工业交付的专属工作台，直接输出Spine 2D 骨骼包、Machinations 数值仿真 C#/GDScript、剪映/CapCut 多轨草稿与可玩 HTML5 游戏。"
                 }
               },
               {
                 "@type": "Question",
-                "name": "游戏 UI 拆层导出的 PSD 在 Photoshop 里文字真的可以直接双击修改吗？",
+                "name": "可以预览已有的 PSD 文件吗？",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "是的。image.layerSplit 节点通过跨平台离线/在线 OCR 提取字号、填充色与描边参数，自动抹除底板文字补全九宫格底图，并在写出的 .psd 中生成标准 Photoshop 原生 TySh 文本图层，在 Photoshop 或 Photopea 中双击即可改字换字体。"
+                  "text": "可以。资产库显示 PSD 的合成预览图。需要编辑图层时，可用 Photoshop 打开原始 PSD 文件。"
                 }
               },
               {
@@ -428,7 +428,7 @@
           <div class="stat reveal" style="--d: 0.03s"><strong>102</strong><span>MCP 与工作台操控工具</span></div>
           <div class="stat reveal" style="--d: 0.06s"><strong>59 个</strong><span>Machinations 验证数值积木</span></div>
           <div class="stat reveal" style="--d: 0.09s"><strong>21 类</strong><span>AI 漫剧 / 短剧题材蓝图</span></div>
-          <div class="stat reveal" style="--d: 0.12s"><strong>16 类</strong><span>游戏 UI 拆层与引擎代码导出</span></div>
+          <div class="stat reveal" style="--d: 0.12s"><strong>10 项</strong><span>图像处理工具</span></div>
           <div class="stat reveal" style="--d: 0.15s"><strong>100%</strong><span>本地工程与离线视觉推理</span></div>
         </div>
       </section>
@@ -447,14 +447,14 @@
             <p class="section-label reveal">Creative Tools</p>
             <h2 class="section-title reveal" id="features-title">从创作工作台到<span class="grad">可编辑的工程文件</span></h2>
             <p class="section-lede reveal" style="--d: 0.06s">
-              让 Agent 调用画布和工作台工具，从素材生成到图层拆分、界面拼装与视频剪辑，把结果带回熟悉的制作工具继续编辑。
+              让 Agent 调用画布和工作台工具，从素材生成到图片精修与视频剪辑，把结果带回熟悉的制作工具继续编辑。
             </p>
           </div>
           <figure class="hero-video reveal reveal-stage" style="--d: 0.22s">
             <video
               data-hero-video
               src="assets/show.mp4?v=20261024a"
-              poster="assets/imgs/ui-layers.webp"
+              poster="assets/imgs/image-editor.webp"
               width="960"
               height="598"
               autoplay
@@ -524,8 +524,8 @@
             </div>
           </figure>
           <div class="deliverable-strip reveal" style="--d: 0.18s" aria-label="核心工业交付物格式">
-            <a class="deliv-chip" href="manual-workflow.html#layer-split"><b>.psd</b> 原生 TySh 可编辑文本层</a>
-            <a class="deliv-chip" href="manual-workflow.html#layer-split"><b>.uxml / .tscn</b> Unity &amp; Godot UI</a>
+            <a class="deliv-chip" href="manual-workflow.html#image-processing"><b>PNG</b> 图像处理</a>
+            <a class="deliv-chip" href="manual-production.html#portrait"><b>证件照</b> 冲印排版</a>
             <a class="deliv-chip" href="manual-workflow.html#game-economy"><b>.cs / .gd</b> Machinations 数值仿真</a>
             <a class="deliv-chip" href="manual-production.html#frame2d"><b>Spine 2D</b> skeleton.json + .atlas</a>
             <a class="deliv-chip" href="guide-short-video.html"><b>AI 漫剧</b> 21 题材五阶段成片</a>
@@ -548,12 +548,12 @@
               </p>
               <div class="chat-mock" aria-hidden="true">
                 <div class="chat-row is-user">
-                  <div class="chat-bubble">把 <span class="mention">@仙侠背包界面</span> 拆成带可编辑文字层的 PSD，并用 <span class="mention">@UI图集</span> 拼装商店页导出 Unity UXML</div>
+                  <div class="chat-bubble">把 <span class="mention">@森林场景</span> 扩成 16:9 横图，再放大到 4K。</div>
                 </div>
                 <div class="chat-row">
                   <div class="chat-bubble">
-                    已通过离线 OCR 提取 16 类控件字色与描边，抹字补全九宫格底板并完成图集零幻觉拼装，正在写出原生 <code>TySh</code> PSD 与 Unity 代码。
-                    <div><span class="tool-chip">vision_local_ocr</span><span class="tool-chip">image.layerSplit</span><span class="tool-chip">ui.atlasCompose</span></div>
+                    已连接两个图像处理节点，第一个节点扩展画布，第二个节点将结果放大到 4K。
+                    <div><span class="tool-chip">graph_node_types</span><span class="tool-chip">graph_edit</span><span class="tool-chip">task_run</span></div>
                   </div>
                 </div>
               </div>
@@ -572,12 +572,12 @@
 
             <article class="bento-card reveal">
               <span class="bento-icon"><svg aria-hidden="true"><use href="#i-package" /></svg></span>
-              <span class="bento-tag">PSD TySh · 图集拼装</span>
-              <h3>游戏 UI 拆层与引擎代码直出</h3>
+              <span class="bento-tag">asset.image · image.process</span>
+              <h3>图片生成与编辑</h3>
               <p>
-                识别 16 类标准 UI 控件，离线/在线 OCR 提取字色描边并抹字补全九宫格底板，3D 爆炸视图检视层级；新增 <code>ui.atlasCompose</code> 上传真实图集零幻觉拼装界面，导出原生 <code>TySh</code> 可编辑 <strong>.psd</strong> 与 <strong>Unity / Godot 4 / HTML5</strong>。
+                从图片节点中选中一张生成结果，连接 <code>image.process</code> 节点后双击进入工作台。可以在本地裁剪，也可以涂抹选区重绘或向外扩展画面。
               </p>
-              <a class="bento-link" href="manual-workflow.html#layer-split">UI 拆层与图集拼装</a>
+              <a class="bento-link" href="manual-workflow.html#image-processing">图像处理指南</a>
             </article>
 
             <article class="bento-card reveal" style="--d: 0.05s">
@@ -683,8 +683,8 @@
 
           <div class="studio-tour reveal" data-studio-tour>
             <div class="studio-tabs" role="tablist" aria-label="核心工作台实机预览">
-              <button class="studio-tab" type="button" role="tab" id="st-tab-ui" aria-controls="st-panel-ui" aria-selected="true">
-                <span class="studio-tab-num">01</span>游戏 UI 3D 拆层 &amp; PSD
+              <button class="studio-tab" type="button" role="tab" id="st-tab-image" aria-controls="st-panel-image" aria-selected="true">
+                <span class="studio-tab-num">01</span>图像处理工作台
               </button>
               <button class="studio-tab" type="button" role="tab" id="st-tab-film" aria-controls="st-panel-film" aria-selected="false" tabindex="-1">
                 <span class="studio-tab-num">02</span>AI 漫剧五阶段工作台
@@ -703,23 +703,23 @@
               </button>
             </div>
 
-            <div class="studio-panel" role="tabpanel" id="st-panel-ui" aria-labelledby="st-tab-ui">
+            <div class="studio-panel" role="tabpanel" id="st-panel-image" aria-labelledby="st-tab-image">
               <figure class="studio-shot">
-                <img src="assets/imgs/ui-layers.webp" alt="AI Art Engine 游戏 UI 3D 爆炸视图拆层并导出原生可编辑 PSD 与 Unity/Godot 代码" width="1600" height="860" loading="lazy" />
+                <img src="assets/imgs/image-editor.webp" alt="AI Art Engine 图像处理工作台" width="1600" height="860" loading="lazy" />
               </figure>
               <div class="studio-info">
-                <span class="bento-tag">image.layerSplit · ui.atlasCompose</span>
-                <h3>游戏 UI 3D 爆炸拆层 · 原生可编辑 PSD 与引擎代码</h3>
-                <p>将整张游戏界面设计稿一键还原为干净九宫格底板、独立图标切片与可双击改字的文本层，或直接上传现有 UI 图集拼装新界面。</p>
+                <span class="bento-tag">image.process</span>
+                <h3>一个工作台，十种图像处理工具</h3>
+                <p>双击图像处理节点，编辑导入的图片或画布上生成的图片。</p>
                 <ul class="studio-bullets">
-                  <li>自动识别按钮、弹窗底板、背包格、进度条、货币栏等 16 类游戏 UI 控件</li>
-                  <li>离线/在线 OCR 提取字号、字色与描边，自动抹除底图残留文字</li>
-                  <li>Three.js 3D 爆炸视图直观检视 Z 轴层级遮挡，手动微调切框与命名</li>
+                  <li>在本地裁剪、旋转、镜像或智能构图。</li>
+                  <li>按行列切分宫格图，或用本地模型去掉背景。</li>
+                  <li>调用图片模型擦除杂物、局部重绘、扩图或高清放大。</li>
                 </ul>
                 <div class="studio-deliverables">
-                  <span>.psd (原生 TySh 文本层)</span><span>Unity UGUI / .uxml</span><span>Godot 4 .tscn</span><span>HTML5 + PNG 切片</span>
+                  <span>裁剪</span><span>抠图</span><span>重绘</span><span>2K / 4K</span>
                 </div>
-                <a class="bento-link" href="manual-workflow.html#layer-split">查看游戏 UI 工程化指南</a>
+                <a class="bento-link" href="manual-workflow.html#image-processing">查看图像处理指南</a>
               </div>
             </div>
 
@@ -813,7 +813,7 @@
                 <p>高频抠图、检测、姿态提取与 OCR 全部在本地零成本完成；生成模型按节点自由混搭国内外云端 API 或本地 ComfyUI / Ollama。</p>
                 <ul class="studio-bullets">
                   <li>一键下载管理 YOLOv8（检测/分割/姿态）、468 点人脸网格、SAM 2.1 与 Rembg 离线模型</li>
-                  <li>Windows / macOS / Linux 原生系统级离线 OCR，精准服务 UI 拆层与视频取证</li>
+                  <li>Windows / macOS / Linux 原生系统级离线 OCR，用于文字识别与视频分析</li>
                   <li>自带 NewAPI / OpenRouter / 火山方舟 / 可灵 / 通义 / ComfyUI 连通性测速与对象存储配置</li>
                 </ul>
                 <div class="studio-deliverables">
@@ -851,13 +851,7 @@
                   <th scope="row">最终交付物</th>
                   <td>扁平单张 PNG / JPG 或孤立 5 秒短视频，文字与图层焊死</td>
                   <td>主要输出位图与视频序列，缺乏工程格式封装</td>
-                  <td class="is-hi">直接交付原生 <code>TySh</code> 可编辑 <strong>.psd</strong>、<strong>Unity/Godot UI</strong>、<strong>Spine 2D</strong>、<strong>C#/GDScript</strong>、<strong>剪映草稿</strong>与 <strong>single.html</strong></td>
-                </tr>
-                <tr>
-                  <th scope="row">游戏 UI 生产</th>
-                  <td>概念图好看但无法进引擎，美术需全部重切重排字</td>
-                  <td>缺乏 UI 语义识别、九宫格补底与引擎布局导出</td>
-                  <td class="is-hi">16 类控件识别 + 离线 OCR 提字抹底 + 3D 爆炸检视 + <code>ui.atlasCompose</code> 真实图集零幻觉拼装</td>
+                  <td class="is-hi"><strong>Spine 2D</strong>、<strong>C#/GDScript</strong>、<strong>剪映草稿</strong>与 <strong>single.html</strong></td>
                 </tr>
                 <tr>
                   <th scope="row">游戏数值与机制仿真</th>
@@ -958,9 +952,9 @@
           <div class="maiden-banner reveal" style="--d: 0.12s">
             <img src="assets/wish-maiden.png" alt="AI Art Engine 画布祈愿巫女与零 Key 极速体验" width="76" height="82" loading="lazy" />
             <div>
-              <h3>⚡ 还没配 API Key？进工作区直接点「零 Key 极速体验」</h3>
+              <h3>免密钥预览示例图</h3>
               <p>
-                打开任意工作区的右侧 <code>◈ AI 对话</code> 面板，一键触发内置零密钥仙侠 RPG 游戏界面拆层与 3D 爆炸视图实机演示；长任务等待期间还可召唤画布<strong>祈愿巫女</strong>，切换晴空、樱吹雪、极光与流星雨程序化天气为出片祈福。
+                在焦点创作舞台载入仙侠装备界面示例图，无需配置 API Key。长任务等待期间还可召唤画布<strong>祈愿巫女</strong>，切换晴空、樱吹雪、极光与流星雨程序化天气为出片祈福。
               </p>
             </div>
             <a class="btn btn-line" href="quickstart.html">查看 3 分钟上手 →</a>
@@ -1031,9 +1025,9 @@
             </li>
             <li class="is-wide">
               <span class="n">04</span>
-              <h3>游戏 UI 拆层、图集拼装与 Machinations 数值沙盘</h3>
+              <h3>Machinations 数值沙盘</h3>
               <p>
-                <code>image.layerSplit</code> 拆解 16 类控件直出原生 <code>TySh</code> PSD 与 Unity/Godot 代码；<code>ui.atlasCompose</code> 用自有图集零幻觉拼装界面；<code>game.economy</code> 120fps 拖拽曲线反推数值公式并导出 C# / GDScript。
+                <code>game.economy</code> 120fps 拖拽曲线反推数值公式并导出 C# / GDScript。
               </p>
             </li>
             <li>
@@ -1067,7 +1061,7 @@
             <a class="path-card" href="quickstart.html">
               <span class="path-tag">新手推荐 · 零门槛</span>
               <strong>3 分钟零 Key 极速体验</strong>
-              <span class="path-desc">安装启动 → 打开 AI 对话体验零 Key 游戏 UI 拆层演示 → 接入自有模型跑通第一条管线。</span>
+              <span class="path-desc">安装启动 → 免密钥预览示例图 → 接入自有模型跑通第一条管线。</span>
             </a>
             <a class="path-card" href="guide-short-video.html">
               <span class="path-tag">AI 漫剧 / 动态漫 / 短剧</span>
@@ -1077,7 +1071,7 @@
             <a class="path-card" href="manual.html">
               <span class="path-tag">游戏研发 / 外部 Agent</span>
               <strong>完整手册与 102 工具 MCP</strong>
-              <span class="path-desc">查阅游戏 UI PSD/Unity 导出、Machinations 数值沙盘、Spine 2D、视频复刻与 Claude Code 接入细节。</span>
+              <span class="path-desc">查阅图像处理、Machinations 数值沙盘、Spine 2D、视频复刻与 Claude Code 接入细节。</span>
             </a>
           </div>
         </div>
@@ -1088,7 +1082,7 @@
           <div class="section-head">
             <p class="section-label reveal">FAQ</p>
             <h2 class="section-title reveal" id="faq-title">常见问题解答</h2>
-            <p class="section-lede reveal" style="--d: 0.06s">关于开源协议、零 Key 体验、PSD/引擎导出、AI 漫剧一致性与 MCP 接入的高频问题。</p>
+            <p class="section-lede reveal" style="--d: 0.06s">关于开源协议、零 Key 体验、PSD 预览、AI 漫剧一致性与 MCP 接入的高频问题。</p>
           </div>
           <div class="faq-list">
             <details class="faq-item reveal">
@@ -1106,19 +1100,19 @@
             <details class="faq-item reveal" open>
               <summary>还没有配置任何 API Key，可以先体验核心功能吗？</summary>
               <div class="faq-ans">
-                <p>可以！打开软件新建或进入任意工作区，展开右侧 <code>◈ AI 对话</code> 面板，点击 <strong>「⚡ 零 Key 极速体验」</strong>，无需填写任何密钥即可实机观看仙侠 RPG 游戏 UI 拆层、3D 爆炸视图预览与 PSD / Unity / Godot 导出全过程。</p>
+                <p>在焦点创作舞台载入仙侠装备界面示例图，无需配置 API Key。</p>
               </div>
             </details>
             <details class="faq-item reveal">
               <summary>它和传统网页端 AIGC 工具或原生 ComfyUI 有什么区别？</summary>
               <div class="faq-ans">
-                <p>网页端工具通常只能下载扁平图片或单段视频；原生 ComfyUI 擅长底层扩散采样连线。AI Art Engine 既能把 ComfyUI 作为后端接入，又内置了 10+ 面向游戏与影视工业交付的专属工作台，直接产出 <code>.psd</code>（原生 <code>TySh</code> 文本层）、Unity <code>.uxml</code> / Godot <code>.tscn</code>、Spine 2D 骨骼包、Machinations C#/GDScript、剪映多轨草稿与可玩 HTML5 游戏。</p>
+                <p>网页端工具通常只能下载扁平图片或单段视频；原生 ComfyUI 擅长底层扩散采样连线。AI Art Engine 既能把 ComfyUI 作为后端接入，又内置了 10+ 面向游戏与影视工业交付的专属工作台，直接产出Spine 2D 骨骼包、Machinations C#/GDScript、剪映多轨草稿与可玩 HTML5 游戏。</p>
               </div>
             </details>
             <details class="faq-item reveal">
-              <summary>游戏 UI 拆层导出的 PSD 在 Photoshop 里文字真的能直接改吗？</summary>
+              <summary>可以预览已有的 PSD 文件吗？</summary>
               <div class="faq-ans">
-                <p>是的。<code>image.layerSplit</code> 节点通过离线/在线 OCR 提取字号、字色与描边参数，自动抹除底板文字补全干净九宫格底图，并在写出的 <code>.psd</code> 中构造标准 Photoshop 原生 <code>TySh</code> 文本层，在 Photoshop 或 Photopea 中双击即可改字换字体。详见 <a href="manual-workflow.html#layer-split">使用手册 §8.3</a>。</p>
+                <p>可以。资产库显示 PSD 的合成预览图。需要编辑图层时，可用 Photoshop 打开原始 PSD 文件。</p>
               </div>
             </details>
             <details class="faq-item reveal">

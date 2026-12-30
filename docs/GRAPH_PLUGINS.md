@@ -27,19 +27,18 @@
 
 扩展或编排节点时，建议对齐现有领域前缀（第三方或实验扩展统一使用 `plugin.*` 前缀）：
 
-| 命名空间前缀              | 代表内置节点 `typeId`                                                                                        | 领域职责                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| `asset.*`                 | `asset.image`、`asset.video`、`asset.voice`、`asset.model`、`asset.spatialWorld`                             | 多模态生成节点与工程资产引用节点（通过 `params.assetRef === true` 区分）     |
-| `film.*`                  | `film.workbench`、`film.breakdown`、`film.cast`、`film.shot`、`film.render`、`film.review`                   | 21 流派 5 阶 AI 漫剧与影视制片流水线                                         |
-| `semantic.*`              | `semantic.analyze`、`semantic.rebuild`                                                                       | 取证级爆款视频拆解与跨主体复刻双节点（`rea-video`）                          |
-| `image.*`                 | `image.portrait`、`image.layerSplit`、`image.lighting`、`image.multiAngle`、`image.emotion`、`image.process` | 4 频段小波人像精修、16 类游戏 UI/通用拆层、打光/多机位/10 合 1 图像加工      |
-| `ui.*`                    | `ui.atlasCompose`                                                                                            | 多控件散图打包 Sprite 纹理图集、九宫格导出与 PSD `TySh` / Unity / Godot 组装 |
-| `game.*`                  | `game.economy`                                                                                               | Machinations v2 游戏经济系统建模、Monte Carlo 仿真与反推求解工作台           |
-| `stage.*` / `director.*`  | `stage.2d`、`director.stage`                                                                                 | 2D Spine 立绘拆件绑骨舞台、3D 导演台 56 骨站位/灯光/运镜预演                 |
-| `novel.*` / `script.*`    | `novel.outline`、`script.run`                                                                                | 长篇网文/剧本结构拆解、QuickJS 沙箱脚本计算节点                              |
-| `decisions.*` / `media.*` | `decisions.judge`、`media.review`、`media.rework`                                                            | 结构化概率判定、多维媒体质检与自动返工闭环                                   |
-| `output.*`                | `output.timeline`、`output.image`、`output.video`、`output.director`                                         | 6 轨非线性剪辑成片时间线（含剪映草稿导出）与各画布宿主输出槽                 |
-| `plugin.*`                | `plugin.custom`                                                                                              | 内部实验或外部 Cordis 插件自定义节点命名空间                                 |
+| 命名空间前缀              | 代表内置节点 `typeId`                                                                      | 领域职责                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `asset.*`                 | `asset.image`、`asset.video`、`asset.voice`、`asset.model`、`asset.spatialWorld`           | 多模态生成节点与工程资产引用节点（通过 `params.assetRef === true` 区分） |
+| `film.*`                  | `film.workbench`、`film.breakdown`、`film.cast`、`film.shot`、`film.render`、`film.review` | 21 流派 5 阶 AI 漫剧与影视制片流水线                                     |
+| `semantic.*`              | `semantic.analyze`、`semantic.rebuild`                                                     | 取证级爆款视频拆解与跨主体复刻双节点（`rea-video`）                      |
+| `image.*`                 | `image.portrait`、`image.lighting`、`image.multiAngle`、`image.emotion`、`image.process`   | 4 频段小波人像精修、打光/多机位/10 合 1 图像加工                         |
+| `game.*`                  | `game.economy`                                                                             | Machinations v2 游戏经济系统建模、Monte Carlo 仿真与反推求解工作台       |
+| `stage.*` / `director.*`  | `stage.2d`、`director.stage`                                                               | 2D Spine 立绘拆件绑骨舞台、3D 导演台 56 骨站位/灯光/运镜预演             |
+| `novel.*` / `script.*`    | `novel.outline`、`script.run`                                                              | 长篇网文/剧本结构拆解、QuickJS 沙箱脚本计算节点                          |
+| `decisions.*` / `media.*` | `decisions.judge`、`media.review`、`media.rework`                                          | 结构化概率判定、多维媒体质检与自动返工闭环                               |
+| `output.*`                | `output.timeline`、`output.image`、`output.video`、`output.director`                       | 6 轨非线性剪辑成片时间线（含剪映草稿导出）与各画布宿主输出槽             |
+| `plugin.*`                | `plugin.custom`                                                                            | 内部实验或外部 Cordis 插件自定义节点命名空间                             |
 
 ### 2.2 节点角色（资产引用 vs 加工生成）
 
@@ -54,11 +53,11 @@
 
 而 `card` 决定画布渲染哪套卡片外壳及双击行为，切勿把 `category: 'note'` 机械抄成 `card: 'note'`：
 
-| 节点场景                         | `category` | `card`        | 画布表现与参考节点                                                                                                   |
-| -------------------------------- | ---------- | ------------- | -------------------------------------------------------------------------------------------------------------------- |
-| 纯文本记事本 / 剧本便签          | `'note'`   | `'note'`      | `GraphNoteCard`，双击打开文本编辑（如 `note.text`）                                                                  |
-| 图像/视频/UI/语义/数值等工具节点 | `'note'`   | **`'media'`** | 标准媒体/工具壳，支持预览缩略图、运行态角标与 Dive 下钻（如 `image.layerSplit`、`semantic.analyze`、`game.economy`） |
-| 多模态生成与资产引用节点         | `'asset'`  | `'media'`     | `asset.image`、`asset.video`、`asset.model` 等                                                                       |
+| 节点场景                      | `category` | `card`        | 画布表现与参考节点                                                                                                 |
+| ----------------------------- | ---------- | ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 纯文本记事本 / 剧本便签       | `'note'`   | `'note'`      | `GraphNoteCard`，双击打开文本编辑（如 `note.text`）                                                                |
+| 图像/视频/语义/数值等工具节点 | `'note'`   | **`'media'`** | 标准媒体/工具壳，支持预览缩略图、运行态角标与 Dive 下钻（如 `image.portrait`、`semantic.analyze`、`game.economy`） |
+| 多模态生成与资产引用节点      | `'asset'`  | `'media'`     | `asset.image`、`asset.video`、`asset.model` 等                                                                     |
 
 新增内置可添加节点后，还需同步完成三步：
 
@@ -103,7 +102,7 @@
 | **执行器覆盖栈** | 插件按 `typeId` 替换或增强执行逻辑，卸载自动回退         | `ctx.editor.executor(typeId, fn)`（`src/shared/graph/execute/registry.ts`）                    |
 | **原生能力目录** | 节点系统提示词、指令预设与输入绑定说明                   | `NodeCapabilityDef`（`src/shared/graph/nodeCapabilities.ts`），由 MCP `graph_node_types` 暴露  |
 
-> **结构化结果落参惯例**：像 `decisions.judge`（完整各档概率写入 `node.params.decisionVerdicts`）、`image.layerSplit`（图层清单与控件树写入节点参数）与 `media.review`（质检状态写入 `mediaReviewStatus`）一样，供 Inspector 与 Dive 工作台消费的结构化元数据应保存在节点 `params` 中，端口保持干净的标准媒体/文本流。
+> **结构化结果落参惯例**：像 `decisions.judge`（完整各档概率写入 `node.params.decisionVerdicts`）与 `media.review`（质检状态写入 `mediaReviewStatus`）一样，供 Inspector 与 Dive 工作台消费的结构化元数据应保存在节点 `params` 中，端口保持干净的标准媒体/文本流。
 
 ---
 

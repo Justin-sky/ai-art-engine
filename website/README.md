@@ -18,7 +18,7 @@ npm run site
 | `manual.html` / `manual.en.html` | 使用手册总览页（§1–2 概述与核心概念 + 五卷章节卡片；历史 `manual(.en).html#锚点` 自动重定向到对应子页） |
 | `manual-setup.html` / `manual-setup.en.html` | 手册第 1 卷（§3–4）：多项目工作区（`workspace.json` + `project.json`）、云端/本地模型、对象存储、离线视觉、102 工具 MCP 与联网搜索 |
 | `manual-workspace.html` / `manual-workspace.en.html` | 手册第 2 卷（§5–6）：工作区、[多 Agent 工作流与跨项目收藏](./manual-workspace.html#agent-workflows)、进程内 Pi Agent 对话面板（`load_toolset` 按需懒加载工具集、实时沙箱切换、6 路无锁多工程并行会话与内嵌编辑器）、技能市场、24h 定时任务、祈愿巫女与程序化天气、资产库 |
-| `manual-workflow.html` / `manual-workflow.en.html` | 手册第 3 卷（§7–8）：一键工作流与 `aiae:graph` PNG 即工作流、UI 拆层（原生 `TySh` PSD）与 `ui.atlasCompose`、Machinations v2（120fps Goal-Seek）、`rea-video` 爆款视频复刻与 `script.run` |
+| `manual-workflow.html` / `manual-workflow.en.html` | 手册第 3 卷（§7–8）：一键工作流与 `aiae:graph` PNG 即工作流、图像处理工作台（`image.process`）、Machinations v2（120fps Goal-Seek）、`rea-video` 爆款视频复刻与 `script.run` |
 | `manual-production.html` / `manual-production.en.html` | 手册第 4 卷（§9–12）：21 类题材五阶段影视工作台、6 页签剪映级 NLE 时间线（剪映草稿导出）、2D 舞台（YOLOv8-Pose + Spine 导出）、4 频段小波人像精修与 56 骨 3D 导演台 |
 | `manual-reference.html` / `manual-reference.en.html` | 手册第 5 卷（§13–16）：工作区目录结构、`.aipackage` 资产包、完整快捷键表、高频故障排查与版本更新 |
 | `guide-short-video.html` / `guide-short-video.en.html` | 短剧 / AI 漫剧教程：21 种题材五阶段影视工作台全流程实战 |
@@ -79,7 +79,7 @@ npm run site
 | `assets/imgs/workflow-10-{zh,en}.webp` | 中英文首页的多 Agent 工作流示例与分享预览图，来自 `docs/assets/` 同名截图 |
 | `assets/imgs/film-workbench.webp` | 五阶段 21 类型 AI 漫剧/短剧影视工作台（`film.workbench`） |
 | `assets/imgs/script-camera.webp` | 3D 分镜白模预演与剧本 Cinemachine 运镜轨 |
-| `assets/imgs/ui-layers.webp` | 游戏 UI 图层拆分工作台（3D 爆炸视图、二级分组树与原生 `TySh` PSD 导出） |
+| `assets/imgs/ui-layers.webp` | 旧版工作台截图（存档） |
 | `assets/imgs/video-timeline.webp` | 6 页签剪映级 NLE 成片时间线（120+ 特效、DOTween 关键帧与剪映草稿导出） |
 | `assets/imgs/2d-director.webp` | 2D 舞台导演台（YOLOv8-Pose AI 骨骼对齐、IK 牵引与 Spine 2D 导出） |
 | `assets/imgs/3d-director.webp` | 3D 导演台（56 骨人形骨架、Cinemachine 切镜轨与离屏 `.webm` 轨迹录制） |

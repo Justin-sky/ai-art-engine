@@ -335,7 +335,6 @@ function withGoogleOpenAiBase(provider: ModelProviderInstance): ModelProviderIns
 
 /**
  * 记录因单模型配额耗尽（429 Quota exceeded）或模型下线（404）暂时不可用的 Google 模型冷却截止时间戳。
- * 同一轮精准拆层会连续发起多次 VLM 请求（全图版面 + 容器放大复检），缓存冷却态可避免每次请求都先撞一次 429。
  */
 const googleTextModelCooldownUntil = new Map<string, number>()
 const GOOGLE_TEXT_MODEL_COOLDOWN_MS = 10 * 60_000

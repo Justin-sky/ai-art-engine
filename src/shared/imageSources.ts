@@ -10,28 +10,3 @@ export function isCanvasSafeImageSrc(url: string | undefined | null): boolean {
     src.startsWith('asset:')
   )
 }
-
-export function isNativeLayerDecompositionModel(
-  model?: string,
-  displayName?: string,
-  providerKind?: string
-): boolean {
-  // loopling 的 Seedream 只返回整张图片。
-  if (providerKind === 'loopling') return false
-  const m = model?.trim().toLowerCase() ?? ''
-  if (!m) return true
-  const combined = `${m} ${displayName?.trim().toLowerCase() ?? ''}`.trim()
-  if (/(?:^|[-_.\s/])(?:lite|flash)(?:\b|[-_.\s]|$)/i.test(combined)) {
-    return false
-  }
-  if (/^(?:ep[-_]|.*\/ep[-_])[a-z0-9]/i.test(m)) {
-    return true
-  }
-  if (
-    /seedream.*(?:^|[-_.\s])pro(?:\b|[-_.\s]|$)/i.test(combined) ||
-    /seedream[-_.\s]*v?(?:[5-9]|\d{2,})(?:\b|[-_.\s]|$)/i.test(combined)
-  ) {
-    return true
-  }
-  return false
-}

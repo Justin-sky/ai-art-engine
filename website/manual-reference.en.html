@@ -40,13 +40,13 @@
     <meta property="og:title" content="Workspace Structure, Shortcuts &amp; Troubleshooting · Manual (v9.0.0) — AI Art Engine" />
     <meta property="og:description" content="Workspace directory layout (workspace.json + project.json) &amp; Pi Agent session/skill directories, .aipackage asset packages, complete shortcut reference, 102-tool MCP diagnostics, and symptom-based troubleshooting." />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/manual-reference.en.html" />
-    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Workspace Structure, Shortcuts &amp; Troubleshooting · Manual (v9.0.0) — AI Art Engine" />
     <meta name="twitter:description" content="Workspace directory layout (workspace.json + project.json) &amp; Pi Agent session/skill directories, .aipackage asset packages, complete shortcut reference, 102-tool MCP diagnostics, and symptom-based troubleshooting." />
-    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/manual-reference.html" />
     <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/manual-reference.en.html" />
     <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/manual-reference.html" />
@@ -61,7 +61,7 @@
             "description": "Reference guide to AI Art Engine v9.0.0 workspace directory layout (workspace.json + project.json), Pi Agent lock-free sessions & skills directories, .aipackage asset packages, keyboard shortcuts, 102-tool MCP diagnostics, and symptom-based troubleshooting.",
             "inLanguage": "en-US",
             "url": "https://justin-sky.github.io/ai-art-engine/manual-reference.en.html",
-            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine"
@@ -379,7 +379,7 @@
             <summary>“Insufficient balance”, or everything fails as soon as it runs</summary>
             <div class="trouble-body">
               <p>
-                Cloud generation calls <strong>the model provider you configured yourself</strong> (to explore a live Game UI decomposition + 3D Exploded Layer Split → <code>.psd</code> / Unity / Godot pipeline with zero API keys first, click <strong>“⚡ Zero-Key Instant Demo”</strong> inside <code>◈ AI Chat</code>).
+                Cloud generation calls <strong>the model provider you configured yourself</strong>.
               </p>
               <p><strong>What to check, in order:</strong></p>
               <ol>
@@ -463,7 +463,7 @@
             <div class="trouble-body">
               <ol>
                 <li>For general artwork, append the 10-in-1 <strong>Image Processing (<code>image.process</code>)</strong> node set to <code>upscale</code> (2K / 4K).</li>
-                <li><strong>For Game UI screens</strong>, don't rely on raw full-screen diffusion text: assemble crisp screens from real sprite atlases via <strong><code>ui.componentLib</code> + <code>ui.atlasCompose</code></strong>, or run <strong><code>image.layerSplit</code></strong> with offline/cloud OCR + 9-slice clean plate inpainting to export a <strong><code>.psd</code> with native Photoshop <code>TySh</code> editable text layers</strong>.</li>
+                <li>When generating a <strong>game UI mockup</strong>, ask the model to leave space for labels. Add small text in your design tool.</li>
               </ol>
             </div>
           </details>

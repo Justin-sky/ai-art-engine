@@ -40,7 +40,7 @@
       content="一行 npx -y ai-art-engine-mcp 将 AI Art Engine 接入 Claude Code / Cursor / Codex / Windsurf：93 个 /mcp 核心工具 + 9 个 /mcp/blender 实时建模工具、Pi Agent 按需懒加载工具集引擎与 Craft/Plan/Ask 权限护栏完整指南。"
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/guide-mcp.html" />
-    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -49,7 +49,7 @@
       name="twitter:description"
       content="一行 npx -y ai-art-engine-mcp 将 AI Art Engine 接入 Claude Code / Cursor / Codex / Windsurf：93 个 /mcp 核心工具 + 9 个 /mcp/blender 实时建模工具、Pi Agent 按需懒加载工具集引擎与 Craft/Plan/Ask 权限护栏完整指南。"
     />
-    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/guide-mcp.html" />
     <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/guide-mcp.en.html" />
     <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/guide-mcp.html" />
@@ -73,7 +73,7 @@
             "inLanguage": "zh-CN",
             "url": "https://justin-sky.github.io/ai-art-engine/guide-mcp.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/guide-mcp.html",
-            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp",
             "dateModified": "2026-11-13",
             "author": {
               "@type": "Organization",
@@ -211,7 +211,7 @@
           <p class="eyebrow">Guide · MCP · v9.0.0</p>
           <h1>MCP 接入教程（102 工具全量参考）</h1>
           <p class="lede">
-            把 AI Art Engine 接入 <strong>Claude Code、Cursor、Codex、Windsurf</strong> 等外部 AI Agent：应用启动后在 <code>127.0.0.1:43110</code> 提供本地 Streamable HTTP MCP 工具服务（<strong>93 个 <code>/mcp</code> 主工具 + 9 个 <code>/mcp/blender</code> 实时桥工具，共 102 个</strong>），支持一行 <code>npx -y ai-art-engine-mcp</code> 零依赖桥接直连，直接<strong>编排类型化 DAG 节点图、检索与安装技能市场工作流、执行视频四轴取证与时间线精剪、生成游戏 UI / Machinations 数值沙盘 / 可玩 HTML5 游戏</strong>——完全本地化，无需云账号授权。
+            把 AI Art Engine 接入 <strong>Claude Code、Cursor、Codex、Windsurf</strong> 等外部 AI Agent：应用启动后在 <code>127.0.0.1:43110</code> 提供本地 Streamable HTTP MCP 工具服务（<strong>93 个 <code>/mcp</code> 主工具 + 9 个 <code>/mcp/blender</code> 实时桥工具，共 102 个</strong>），支持一行 <code>npx -y ai-art-engine-mcp</code> 零依赖桥接直连，直接<strong>编排类型化 DAG 节点图、检索与安装技能市场工作流、执行视频四轴取证与时间线精剪、生成Machinations 数值沙盘 / 可玩 HTML5 游戏</strong>——完全本地化，无需云账号授权。
             应用内置的 <strong>◈ AI 对话面板</strong>（v9.0 <strong>进程内 Pi Agent 运行时</strong>）则在主进程内零 HTTP 回环开销直接调用同一套工具面，并通过 <code>load_toolset</code> 按需懒加载引擎彻底根治 128 工具上限限制。
           </p>
         </header>
@@ -379,16 +379,16 @@ claude mcp add aiartengine -- node C:/path/to/ai-art-engine/scripts/mcp-bridge.m
                 <td>提取网页正文与拉取参考视频素材；驱动应用 UI 自动化定位与点击（<code>ui_bounds</code> / <code>ui_click</code>）、分步录屏打点，并通过 <code>tutorial_compose</code> 自动配音烧录字幕合成实操教学成片。</td>
               </tr>
               <tr>
-                <td><strong>6. 游戏工业资产、可玩 HTML5 与 Machinations 数值沙盘（15）</strong><br /><small>端点：<code>/mcp</code></small></td>
+                <td><strong>6. 游戏工业资产、可玩 HTML5 与 Machinations 数值沙盘（14）</strong><br /><small>端点：<code>/mcp</code></small></td>
                 <td>
                   <code>gameplay_prepare_project</code> · <code>gameplay_build</code> · <code>gameplay_job_status</code> ·
                   <code>game_tile_pbr_process</code> · <code>game_audio_variants</code> · <code>game_bundle_export</code> ·
                   <code>game_data_table_generate</code> · <code>game_level_map_generate</code> ·
                   <code>game_shader_particle_generate</code> · <code>game_systems_graph_generate</code> ·
-                  <code>game_one_sentence_create</code> · <code>game_ui_suite_create</code> · <code>game_playable_preview_compile</code> ·
+                  <code>game_one_sentence_create</code> · <code>game_playable_preview_compile</code> ·
                   <code>machinations_building_blocks</code> · <code>machinations_studio</code>
                 </td>
-                <td>纯代码程序化 2D/3D 可玩 HTML5 脚手架、esbuild 单文件打包与无头 Chromium 试玩门禁；无缝地块 PBR 贴图、音效变体、配置表、关卡地图、着色器粒子、一句话游戏资产图、整套游戏 UI（支持导出原生 TySh PSD / Unity / Godot）与可玩预览编译；Machinations v2 游戏经济 59 积木查询、蒙特卡洛/灵敏度仿真、曲线反推与 C#/GDScript 导出。</td>
+                <td>纯代码程序化 2D/3D 可玩 HTML5 脚手架、esbuild 单文件打包与无头 Chromium 试玩门禁；无缝地块 PBR 贴图、音效变体、配置表、关卡地图、着色器粒子、一句话游戏资产图与可玩预览编译；Machinations v2 游戏经济 59 积木查询、蒙特卡洛/灵敏度仿真、曲线反推与 C#/GDScript 导出。</td>
               </tr>
               <tr>
                 <td><strong>7. Blender 实时建模桥（9）</strong><br /><small>端点：<code>/mcp/blender</code></small></td>
@@ -414,7 +414,6 @@ claude mcp add aiartengine -- node C:/path/to/ai-art-engine/scripts/mcp-bridge.m
             <li>「对参考视频做四轴取证拆解，看看前 5 个镜头的景别与台词切点」→ <code>semantic_analyze_video</code> + <code>semantic_timeline_read</code></li>
             <li>「图标包第 3 枚的剑画糊了，只重画这一枚并重跑图集打包」→ <code>graph_icon_refine</code>（<code>cellKey</code> + <code>hint</code>，自动写回并重跑打包）</li>
             <li>「搭建一套二次元抽卡经济循环，跑 200 次蒙特卡洛看看第 30 天金币通胀，再导出 Unity C# 脚本」→ <code>machinations_building_blocks</code> + <code>machinations_studio</code></li>
-            <li>「生成一套暗黑奇幻风背包 + 商城 + 战斗 HUD 游戏 UI 工作流」→ <code>game_ui_suite_create</code> + <code>task_run</code></li>
             <li>
               「做个低多边形太空站捡能量块的 3D 小游戏，WASD 移动」→
               <code>gameplay_prepare_project</code>（<code>3d</code>）→ 写 <code>src/assets/**</code> 与

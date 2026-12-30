@@ -40,13 +40,13 @@
       content="Connect Claude Code, Cursor, Codex, and Windsurf in one command via npx -y ai-art-engine-mcp to AI Art Engine's 102 local MCP tools (93 on /mcp + 9 on /mcp/blender), plus Pi Agent's on-demand lazy MCP engine and Craft / Plan / Ask mode gating."
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/guide-mcp.en.html" />
-    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="MCP Setup Guide &amp; 102-Tool Reference — AI Art Engine v9.0.0" />
     <meta name="twitter:description" content="Connect Claude Code, Cursor, Codex, and Windsurf via npx -y ai-art-engine-mcp to AI Art Engine's 102 local MCP tools (93 on /mcp + 9 on /mcp/blender) with Craft / Plan / Ask mode gating." />
-    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/guide-mcp.html" />
     <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/guide-mcp.en.html" />
     <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/guide-mcp.html" />
@@ -70,7 +70,7 @@
             "inLanguage": "en",
             "url": "https://justin-sky.github.io/ai-art-engine/guide-mcp.en.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/guide-mcp.en.html",
-            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp",
             "dateModified": "2026-11-13",
             "author": {
               "@type": "Organization",
@@ -209,7 +209,7 @@
           <h1>MCP Setup Guide &amp; 102-Tool Reference</h1>
           <p class="lede">
             Connect AI Art Engine to <strong>Claude Code, Cursor, Codex, Windsurf</strong>, and other AI agents: the desktop app runs a local Streamable HTTP
-            MCP server on <code>127.0.0.1:43110</code> (<strong>93 tools on <code>/mcp</code> + 9 live Blender bridge tools on <code>/mcp/blender</code> = 102 tools total</strong>) plus a zero-dependency <code>npx -y ai-art-engine-mcp</code> stdio bridge. External agents can <strong>orchestrate typed DAG node graphs, search &amp; install Skill Marketplace workflows, run 4-axis video forensics and multi-track NLE edits, and ship Game UI / Machinations economy simulations / playable HTML5 games</strong> — 100% local with zero cloud account lock-in. Meanwhile, the built-in <strong>◈ AI Chat panel</strong> (powered by the v9.0 <strong>in-process Pi Agent runtime</strong>) invokes this exact tool surface directly in-process with zero HTTP loopback overhead and dynamically mounts toolsets via <code>load_toolset</code> to eliminate the 128-tool limit.
+            MCP server on <code>127.0.0.1:43110</code> (<strong>93 tools on <code>/mcp</code> + 9 live Blender bridge tools on <code>/mcp/blender</code> = 102 tools total</strong>) plus a zero-dependency <code>npx -y ai-art-engine-mcp</code> stdio bridge. External agents can <strong>orchestrate typed DAG node graphs, search &amp; install Skill Marketplace workflows, run 4-axis video forensics and multi-track NLE edits, and ship Machinations economy simulations / playable HTML5 games</strong> — 100% local with zero cloud account lock-in. Meanwhile, the built-in <strong>◈ AI Chat panel</strong> (powered by the v9.0 <strong>in-process Pi Agent runtime</strong>) invokes this exact tool surface directly in-process with zero HTTP loopback overhead and dynamically mounts toolsets via <code>load_toolset</code> to eliminate the 128-tool limit.
           </p>
         </header>
 
@@ -372,16 +372,16 @@ claude mcp add aiartengine -- node C:/path/to/ai-art-engine/scripts/mcp-bridge.m
                 <td>Extract clean article Markdown and fetch reference videos; locate live UI DOM bounds and click controls (<code>ui_bounds</code> / <code>ui_click</code>), record step-annotated screen sessions, and auto-dub + burn subtitles into finished video tutorials via <code>tutorial_compose</code>.</td>
               </tr>
               <tr>
-                <td><strong>6. Game Production, Playable HTML5 &amp; Machinations Studio (15)</strong><br /><small>Endpoint: <code>/mcp</code></small></td>
+                <td><strong>6. Game Production, Playable HTML5 &amp; Machinations Studio (14)</strong><br /><small>Endpoint: <code>/mcp</code></small></td>
                 <td>
                   <code>gameplay_prepare_project</code> · <code>gameplay_build</code> · <code>gameplay_job_status</code> ·
                   <code>game_tile_pbr_process</code> · <code>game_audio_variants</code> · <code>game_bundle_export</code> ·
                   <code>game_data_table_generate</code> · <code>game_level_map_generate</code> ·
                   <code>game_shader_particle_generate</code> · <code>game_systems_graph_generate</code> ·
-                  <code>game_one_sentence_create</code> · <code>game_ui_suite_create</code> · <code>game_playable_preview_compile</code> ·
+                  <code>game_one_sentence_create</code> · <code>game_playable_preview_compile</code> ·
                   <code>machinations_building_blocks</code> · <code>machinations_studio</code>
                 </td>
-                <td>Procedural 2D/3D Node+esbuild playable HTML5 scaffolding, single-file build &amp; headless Chromium smoke gate; seamless PBR tiles, SFX variants, data tables, level maps, shaders/particles, one-sentence game asset packs, full Game UI suites (exporting native TySh PSD / Unity / Godot), and playable preview compilation; Machinations v2 59-block catalog, Monte Carlo/sensitivity simulation, Goal-Seek curve solving, and C#/GDScript export.</td>
+                <td>Procedural 2D/3D Node+esbuild playable HTML5 scaffolding, single-file build &amp; headless Chromium smoke gate; seamless PBR tiles, SFX variants, data tables, level maps, shaders/particles, one-sentence game asset packs, and playable preview compilation; Machinations v2 59-block catalog, Monte Carlo/sensitivity simulation, Goal-Seek curve solving, and C#/GDScript export.</td>
               </tr>
               <tr>
                 <td><strong>7. Blender Live Bridge (9)</strong><br /><small>Endpoint: <code>/mcp/blender</code></small></td>
@@ -407,7 +407,6 @@ claude mcp add aiartengine -- node C:/path/to/ai-art-engine/scripts/mcp-bridge.m
             <li>"Run 4-axis video forensics on this reference clip and read the shot breakdown and transcript cuts" → <code>semantic_analyze_video</code> + <code>semantic_timeline_read</code></li>
             <li>"Icon #3 in the pack looks blurry — redraw just that cell and re-pack the atlas" → <code>graph_icon_refine</code> (<code>cellKey</code> + <code>hint</code>; writes back and re-runs packing)</li>
             <li>"Build a gacha economy loop, run 200 Monte Carlo trials to check Day-30 gold inflation, and export Unity C#" → <code>machinations_building_blocks</code> + <code>machinations_studio</code></li>
-            <li>"Create a dark-fantasy inventory + shop + combat HUD Game UI suite workflow" → <code>game_ui_suite_create</code> + <code>task_run</code></li>
             <li>"Build a low-poly 3D space-station energy collector game with WASD movement" → <code>gameplay_prepare_project</code> (<code>3d</code>) → write <code>src/assets/**</code> &amp; <code>src/game/**</code> → <code>gameplay_build</code> + <code>gameplay_job_status</code> (auto-verified by the headless Chromium smoke gate)</li>
           </ul>
         </section>

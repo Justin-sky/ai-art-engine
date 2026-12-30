@@ -146,7 +146,6 @@ import {
   setYoloModelDir
 } from './yolo/yoloModelManager'
 import { yoloService } from './yolo/yoloService'
-import { recognizeImageTextFromDataUrl } from './services/localOcrService'
 import type { YoloInferenceInput } from '@shared/yolo'
 import { commitAiWorkflow, planAiWorkflow } from './services/graphPlanService'
 import { uploadProjectMedia } from './services/objectStorageUploadService'
@@ -748,9 +747,6 @@ export function registerIpcHandlers(): void {
   handle(IpcChannels.YOLO_SEGMENT, (input: YoloInferenceInput) => yoloService.segment(input))
   handle(IpcChannels.YOLO_POSE, (input: YoloInferenceInput) => yoloService.pose(input))
   handle(IpcChannels.YOLO_FACE, (input: YoloInferenceInput) => yoloService.face(input))
-  handle(IpcChannels.YOLO_SAM2, (input: import('@shared/yolo').YoloSam2PromptInput) =>
-    yoloService.sam2(input)
-  )
   handle(IpcChannels.YOLO_OPEN_MODEL_DIR, () => yoloService.openModelDir())
   handle(IpcChannels.YOLO_MODEL_CATALOG, () => YOLO_CATALOG_ALL)
   // sourceUrl 可选：人脸两段式托管在本仓 Release，渲染层把最终地址传下来（主进程白名单校验）
@@ -763,9 +759,6 @@ export function registerIpcHandlers(): void {
   handle(IpcChannels.YOLO_MODEL_DELETE, (modelId: string) => deleteYoloModel(modelId))
   handle(IpcChannels.YOLO_MODEL_DIR_CHOOSE, () => chooseYoloModelDir())
   handle(IpcChannels.YOLO_MODEL_DIR_SET, (dir: string) => setYoloModelDir(dir))
-  handle(IpcChannels.VISION_OCR_RECOGNIZE, (input: { dataUrl: string }) =>
-    recognizeImageTextFromDataUrl(input)
-  )
 
   // Local speech-to-text (Whisper / whisper.cpp)
   handle(IpcChannels.WHISPER_STATUS, () => getWhisperRuntimeStatus())

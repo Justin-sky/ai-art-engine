@@ -11,7 +11,7 @@ AI Art Engine 桌面端内置基于 **Model Context Protocol (MCP)** 的本机�
 - **内外同源双轨架构**：外部编程 Agent（Claude Code、Cursor、Codex、Windsurf 等，通过 `npx -y ai-art-engine-mcp` 或 `127.0.0.1:43110` HTTP）与应用内 **◈ AI 对话面板**（进程内 Pi Agent 9.0 `src/main/agent/`，通过 `callInProcessMcpTool` 内存态零回环直调）调用的是**完全同一套 MCP 工具注册表与执行逻辑**（详见 [PI_AGENT.md](./PI_AGENT.md)）。
 - **按需懒加载根治 `128` 工具上限**：针对内置 Pi Agent，通过 `McpLazyToolsetManager`（`load_toolset`）维持每轮 `24` 个常驻工具（`12` 原生 + `12` `studio_core`）并按 `6` 大领域包与 `ext:<serverId>` 相关性打分动态挂载，严格封顶 `MAX_ACTIVE_TOOLS = 96 < 128`；针对外部 Agent，`/mcp` 与 `/mcp/blender` 双端点保持完整工具暴露。
 - **节点图为唯一生成底座**：所有图像、视频、语音、音乐、3D 模型与空间世界的生成及加工，统一通过 **强类型 DAG 节点图**（`graph_node_types` 自省 → `graph_edit` 编排或 `workflow_use_installed` 装载模板 → `task_run` 拓扑执行 → `task_status` 跟踪）完成，确保画布状态、资产血缘、缓存复用与 Undo/Redo 历史 100% 一致。`graph_*` 与 `director_stage_*` 均为一等公民核心工具。
-- **全工作区零配置直控**：配合运行时参数自省（`introspection.ts`）、深层点路径智能补丁（`smartPatch.ts`）与焦点上下文总线（`surfaceRegistry.ts`），任何画布节点、Dive 子工作台（UI 拆层、Machinations 数值沙盘、漫剧五阶段、2D 骨骼、3D 导演台、小波人像、6 栏时间线）均可由一句话精准操控。
+- **全工作区零配置直控**：配合运行时参数自省（`introspection.ts`）、深层点路径智能补丁（`smartPatch.ts`）与焦点上下文总线（`surfaceRegistry.ts`），任何画布节点、Dive 子工作台（Machinations 数值沙盘、漫剧五阶段、2D 骨骼、3D 导演台、小波人像、6 栏时间线）均可由一句话精准操控。
 
 ### 典型对话指令与工具映射示例
 
@@ -67,7 +67,7 @@ AI Art Engine 桌面端内置基于 **Model Context Protocol (MCP)** 的本机�
 | **Ask**（`ask`）             | 空列表（隐藏全部工具）                        | 拒绝一切工具调用，强制模型仅以纯文本解答问题。                                                                                                                 |
 | **外部客户端**（无模式头）   | 全部已启用工具                                | 不携带 `X-AIArt-Mode` 头时视为用户在外部宿主显式授权，不受面板模式开关影响。                                                                                   |
 
-> 工具副作用分为三级：`read`（只读查询、抽帧预览、离线 OCR/YOLO、状态检查）、`write`（修改工程/画布/时间线/资产/安装技能；未显式登记为 `read` 或 `generate` 的工具默认按 `write` 安全兜底）、`generate`（直接消耗云端模型/ASR/TTS 额度或执行不可逆重型构建，包括 `decide`、`transcribe_audio`、`gameplay_build`、`tutorial_compose`、`semantic_analyze_video`、`game_one_sentence_create`、`game_ui_suite_create`）。
+> 工具副作用分为三级：`read`（只读查询、抽帧预览、离线 OCR/YOLO、状态检查）、`write`（修改工程/画布/时间线/资产/安装技能；未显式登记为 `read` 或 `generate` 的工具默认按 `write` 安全兜底）、`generate`（直接消耗云端模型/ASR/TTS 额度或执行不可逆重型构建，包括 `decide`、`transcribe_audio`、`gameplay_build`、`tutorial_compose`、`semantic_analyze_video`、`game_one_sentence_create`）。
 
 ---
 
@@ -222,7 +222,7 @@ claude mcp add --transport http blender http://127.0.0.1:43110/mcp/blender \
 | `ui_click`             |  `write`   | 按 `data-tutorial-id` 在目标界面控件中心派发真实交互点击，驱动自动化功能演示录屏。                                                                                                | 界面在场                       |
 | `tutorial_compose`     | `generate` | 将录屏视频、`alignment` 步骤时间轴与每步 `narration` 口播文案（自动 TTS 合成且顺序不重叠排布）及可选演示音效 `sfxRelativePath` 一键合成为带字幕的教学成片 MP4（受并发闸门保护）。 | 已打开工程 + FFmpeg            |
 
-### 4.6 游戏工业化生产、可玩 HTML5 与 Machinations 数值沙盘（15 个）
+### 4.6 游戏工业化生产、可玩 HTML5 与 Machinations 数值沙盘（14 个）
 
 [构筑系统与公式图形编辑](./GAME_BUILD.md)记录了 `game.build` 的最小示例、四节点连线和 `build_validate`、`build_run`、`build_trace` 三个只读操作。
 
@@ -241,7 +241,6 @@ claude mcp add --transport http blender http://127.0.0.1:43110/mcp/blender \
 | `game_shader_particle_generate` |  `write`   | 一键导出 8 款跨引擎核心游戏 Shader（受击闪白、余烬溶解、像素外描边、2D 水波、CRT 扫描线、全息故障、植被风摆、稀有度扫光，同步生成 Godot `.gdshader` / Unity `.shader` / WebGL `.glsl`）与 8 款 GPU 粒子预设至 `Assets/GameShaders/`。                                                                                                                    | 已打开工程                     |
 | `game_systems_graph_generate`   |  `write`   | 构建带 DAG 无环校验的天赋技能树、合成配方、任务成就链、敌人/Boss AI 有限状态机（附 Mermaid 状态图）及 AngelCode BMFont `.fnt` 暴击跳字位图字体清单。                                                                                                                                                                                                     | 已打开工程                     |
 | `game_one_sentence_create`      | `generate` | 将一句话游戏需求转化为完整可运行画布工作流（主角/怪物/地砖生图自动去底 → 关卡地图 → AI/程序化 BGM+SFX → 60fps 五大品类 HTML5 可玩沙盒）。                                                                                                                                                                                                                | 已打开工程                     |
-| `game_ui_suite_create`          | `generate` | 将一句话全套游戏 UI 需求构建为 8 屏游戏界面画布工作流，支持 `ai_generate`（`asset.gameSystem → ui.split → ui.gen → image.layerSplit`）与 `atlas_compose`（`ui.componentLib → ui.atlasCompose` 图集确定性分层拼装）双模式及 8 大美术母题预设。                                                                                                            | 已打开工程                     |
 | `game_playable_preview_compile` |  `write`   | 自动发现工程内主角/怪物/地砖精灵并内联为零依赖单文件可玩 HTML5 微缩沙盒（支持 `survivor` 肉鸽割草与 `platformer` 横版跳跃切换），输出至 `Assets/GamePlayable/`。                                                                                                                                                                                         | 已打开工程                     |
 | `machinations_building_blocks`  |  `write`   | 检索、预览或向画布 `game.economy` 节点无冲突拼装 **59 款** Machinations 标准数值积木（`op: "list" \| "search" \| "insert" \| "create_doc"`，自动重映射重名变量、包裹分组框并执行拓扑健康自愈）。                                                                                                                                                         | 应用运行中（写画布需打开工程） |
 | `machinations_studio`           |  `write`   | 对 `game.economy` 节点运行 Machinations Studio 高阶算子：`quick_fix`（一键自动修复饥饿/死锁/爆仓/通胀）、`goal_seek`（单变量目标求解）、`curve_solve`（单/双锚点曲线拖拽逆向反推配平与动态公式合成）、`parameter_sweep`（一维敏感度扫描）、`matrix_2d`（二维正交参数热力矩阵）与 `export`（导出 Godot GDScript / Unity C# / Mermaid / 矢量 SVG / CSV）。 | 应用运行中（写盘需打开工程）   |

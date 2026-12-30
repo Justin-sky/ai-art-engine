@@ -41,13 +41,13 @@
     <meta property="og:title" content="工作区结构、快捷键与故障排查 · 使用手册（v9.0.0）— AI Art Engine" />
     <meta property="og:description" content="工作区目录结构（workspace.json + project.json）与 Pi 智能体本地会话/技能目录、.aipackage 资产包导入导出、完整快捷键表、102 工具 MCP 与高频故障排查指南。" />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/manual-reference.html" />
-    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
     <meta property="og:image:width" content="1600" />
     <meta property="og:image:height" content="860" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="工作区结构、快捷键与故障排查 · 使用手册（v9.0.0）— AI Art Engine" />
     <meta name="twitter:description" content="工作区目录结构（workspace.json + project.json）与 Pi 智能体本地会话/技能目录、.aipackage 资产包导入导出、完整快捷键表、102 工具 MCP 与高频故障排查指南。" />
-    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp" />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp" />
     <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/manual-reference.html" />
     <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/manual-reference.en.html" />
     <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/manual-reference.html" />
@@ -62,7 +62,7 @@
             "description": "查阅 AI Art Engine v9.0.0 工作区目录结构（workspace.json + project.json）、Pi 智能体无锁会话与技能目录、.aipackage 资产包导入导出、全局与各工作台快捷键表、102 工具 MCP 接入排查与版本更新说明。",
             "inLanguage": "zh-CN",
             "url": "https://justin-sky.github.io/ai-art-engine/manual-reference.html",
-            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine"
@@ -381,7 +381,7 @@
             <summary>提示「余额不足」，或一执行就失败</summary>
             <div class="trouble-body">
               <p>
-                生成调用的是<strong>你自己配置的模型提供商</strong>，费用由提供商侧结算。本软件不代收任何费用（若想零密钥先体验完整拆层管线，可在右侧 <code>◈ AI 对话</code> 面板点击<strong>「⚡ 零 Key 极速体验」</strong>）。
+                生成调用的是<strong>你自己配置的模型提供商</strong>，费用由提供商侧结算。本软件不代收任何费用。
               </p>
               <p><strong>排查顺序：</strong></p>
               <ol>
@@ -462,7 +462,7 @@
             <div class="trouble-body">
               <ol>
                 <li>普通图像可在末端接入 10 合 1 <strong>图像处理（<code>image.process</code>）</strong>节点并切换为「高清放大（<code>upscale</code> 2K/4K）」。</li>
-                <li><strong>游戏 UI 界面</strong>切勿只靠整图生图硬出小字：请使用 <strong><code>ui.componentLib</code> + <code>ui.atlasCompose</code> 真实图集拼装</strong>，或经 <strong><code>image.layerSplit</code></strong> 通过本地离线/云端 OCR 提取字色描边、补全九宫格干净底板并导出<strong>原生 Photoshop <code>TySh</code> 可编辑矢量文本层 <code>.psd</code></strong>。</li>
+                <li>生成<strong>游戏 UI 界面</strong>时，可以在提示词中要求预留空白文字区域，再用设计工具排版小字。</li>
               </ol>
             </div>
           </details>

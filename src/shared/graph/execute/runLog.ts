@@ -94,9 +94,6 @@ export interface GraphRunLogApiCall {
     firstFrameImageUrl?: string
     /** 视频生成：尾帧图（data URL 记摘要） */
     lastFrameImageUrl?: string
-    /** Seedream 图层分离 */
-    layerDecomposition?: boolean
-    layerDecompositionMaxImages?: number
     voice?: string
     name?: string
     /** 参考视频对象存储上传摘要（不落完整签名参数） */

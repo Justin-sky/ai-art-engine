@@ -1353,9 +1353,7 @@ export const useGraphTaskStore = defineStore('graphTasks', () => {
               inputReferenceCount: input.inputReferences?.length || undefined,
               inputReferences: input.inputReferenceMeta,
               inputReferenceUrls: summarizeReferenceListForLog(input.inputReferences),
-              transparentBackground: input.transparentBackground || undefined,
-              layerDecomposition: input.layerDecomposition || undefined,
-              layerDecompositionMaxImages: input.layerDecompositionMaxImages || undefined
+              transparentBackground: input.transparentBackground || undefined
             }
             logBridge.appendMessage(String(i18n.global.t('graph.logs.submitImage')))
             try {

@@ -74,16 +74,10 @@
       <div class="focus-empty-card">
         <div class="focus-empty-icon">✨</div>
         <h3>{{ isZh ? '焦点创作舞台 (Studio Focus Mode)' : 'Studio Focus Stage' }}</h3>
-        <p>
-          {{
-            isZh
-              ? '告别复杂的连线迷宫！在左侧对话区输入灵感，或直接体验免 Key 6 层全息仙侠 UI 演示工程。'
-              : 'Create without node clutter. Describe your idea in chat or launch the Zero-Key 6-Layer Game UI Live Demo.'
-          }}
-        </p>
+        <p>{{ t('graph.focusEmptyHint') }}</p>
         <div class="focus-empty-btns">
           <button type="button" class="hero-primary-btn" @click="$emit('load-demo')">
-            ⚡ {{ isZh ? '一键载入仙侠 UI 全息图层演示' : 'Load 6-Layer Game UI Demo' }}
+            ⚡ {{ t('graph.focusLoadDemo') }}
           </button>
           <button type="button" class="hero-ghost-btn" @click="$emit('switch-to-graph')">
             🕸️ {{ isZh ? '切换到节点连线模式' : 'Switch to Node Graph' }}
@@ -891,12 +885,6 @@ defineExpose({
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.35);
   color: #f8fafc;
-}
-
-.hero-badge.cyan {
-  background: rgba(14, 116, 144, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.6);
-  color: #e0f2fe;
 }
 
 .hero-text-frame,

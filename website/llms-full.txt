@@ -40,7 +40,7 @@ Most generative AI tools stop at flat raster images or isolated 5-second video c
 | Domain | Standard AIGC Output | AI Art Engine Deliverable |
 | :--- | :--- | :--- |
 | **Multi-agent collaboration** | Instructions copied between chats | A **Craft workflow** with per-step agents, review pauses and a reusable local template for other projects |
-| **Game UI** | Flat concept PNG with baked-in unreadable text | Layered `.psd` with **native Photoshop `TySh` editable text layers**, clean inpainted 9-slice plates, **Unity UGUI / UI Toolkit `.uxml`**, **Godot 4 `.tscn`**, **HTML5**, plus **UI Atlas Compose (`ui.atlasCompose`)** |
+| **Image editing** | Generated image | An editable graph connecting image generation (`asset.image`) with local and model-based editing tools (`image.process`) |
 | **Game Economy & Balance** | Static spreadsheets or prose design docs | **Machinations v2 (`game.economy`)** interactive system-dynamics graph (59 verified blocks), **120fps Bezier curve-drag Goal-Seek solver**, Monte Carlo P10/P50/P90 bands, 2D sensitivity heatmaps, playable HUD card prototype, **Unity C# & Godot GDScript** export |
 | **2D Character Animation** | Static character illustration | Segmented parts with dilated occluded-edge inpainting, AI bone alignment (Alpha morphology + YOLOv8-Pose), IK constraints, baked animations exported as **Spine 2D (`skeleton.json` + `.atlas` + `.png`)** |
 | **AI Comic Drama / Short Film** | Disjointed clips with drifting faces, outfits, and voices | **21-genre (`P01`–`P21`) 5-stage `film.workbench`**: dual-rhythm beat breakdown → 11-point continuity & ≥67% dialogue audit → `#variant` wardrobe/scene/prop/`STYLE01` anchors + cross-episode TTS voice binding → `@1`–`@4` locked batch shoot & Vision QC → finished `.mp4` + release pack |
@@ -54,12 +54,10 @@ Most generative AI tools stop at flat raster images or isolated 5-second video c
 
 ## 2. Core Studios & Node Types
 
-### 2.1 Game UI Production (`image.layerSplit`, `ui.atlasCompose`, `ui.componentLib`)
-- **16 Standard UI Control Classes**: Buttons, 9-slice panels, tabs, badges, item slots, progress bars, sliders, toggles, input fields, currency bars, avatars, icons, dividers, close buttons, scrollbars, decorative frames.
-- **Cross-Platform Offline & Cloud OCR**: Uses native OS OCR (Windows `Windows.Media.Ocr`, macOS `Vision VNRecognizeTextRequest`, Linux `tesseract`) or VLM OCR to extract text content, font size, fill hex color, stroke color/width, and alignment.
-- **Clean Plate Inpainting & 3D Exploded View**: Removes baked text to reconstruct clean 9-slice base plates; inspect Z-depth hierarchy in an interactive Three.js 3D exploded view.
-- **UI Atlas Compose (`ui.atlasCompose`)**: Upload an existing sprite sheet / UI texture atlas (`@1`), automatically slice sprites via connected-component alpha analysis + VLM semantic tagging, and assemble complete game UI screens strictly using your real atlas sprites (zero hallucinated textures).
-- **Exports**: Layered `.psd` (with real `TySh` editable text layers for Photoshop / Photopea), Unity UGUI prefab JSON + UI Toolkit `.uxml`/`.uss`, Godot 4 `.tscn`, HTML5/CSS, and sliced PNG sprite bundles.
+### 2.1 Image generation and editing (`asset.image`, `image.process`)
+- Generate an image or import an existing one and connect it to the image processing node. Double-click the node to open the editor.
+- Crop, transform, reframe, split a grid or remove the background locally.
+- Use your configured image model to refine a cutout, erase objects, redraw a masked region, expand the canvas or upscale the result.
 
 ### 2.2 Machinations v2 Game Economy & Systems Studio (`game.economy`)
 - **100% Machinations Semantic Alignment**: Pools, Sources, Drains, Converters, Gates (deterministic / probabilistic / skill / condition), Traders, Delays, Queue, Register (`STEP` formulas), End Conditions, Resource Connections, and State Connections (`+2`, `*1.15`, `>10`, `==0`, `*`).
@@ -110,8 +108,8 @@ Most generative AI tools stop at flat raster images or isolated 5-second video c
    `vision_local_ocr`, `vision_local_yolo`, `transcribe_audio`, `audio_separate`, `extract_video_frames`, `grab_video_frames`, `detect_video_keyframes`, `analyze_video_beats`, `semantic_analyze_video`, `semantic_timeline_read`, `timeline_read`, `timeline_rough_cut`, `timeline_export`, `timeline_edit`, `timeline_preview`
 5. **Web Extraction & Automated Screen-Recorded Tutorials (10 tools)**:
    `web_extract_article`, `web_fetch_video`, `screen_record_start`, `screen_record_step`, `screen_record_wait`, `screen_record_stop`, `screen_record_status`, `ui_bounds`, `ui_click`, `tutorial_compose`
-6. **Game Production, Playable HTML5 & Machinations Studio (15 tools)**:
-   `gameplay_prepare_project`, `gameplay_build`, `gameplay_job_status`, `game_tile_pbr_process`, `game_audio_variants`, `game_bundle_export`, `game_data_table_generate`, `game_level_map_generate`, `game_shader_particle_generate`, `game_systems_graph_generate`, `game_one_sentence_create`, `game_ui_suite_create`, `game_playable_preview_compile`, `machinations_building_blocks`, `machinations_studio`
+6. **Game Production, Playable HTML5 & Machinations Studio (14 tools)**:
+   `gameplay_prepare_project`, `gameplay_build`, `gameplay_job_status`, `game_tile_pbr_process`, `game_audio_variants`, `game_bundle_export`, `game_data_table_generate`, `game_level_map_generate`, `game_shader_particle_generate`, `game_systems_graph_generate`, `game_one_sentence_create`, `game_playable_preview_compile`, `machinations_building_blocks`, `machinations_studio`
 
 ### 3.2 Blender Live Bridge Endpoint (`/mcp/blender` — 9 Tools)
 `get_scene_info`, `get_world_state_snapshot`, `get_object_info`, `get_viewport_screenshot`, `execute_blender_code`, `export_scene`, `describe_node_type`, `bpy_api_lookup`, `get_addon_status`
@@ -132,6 +130,6 @@ Most generative AI tools stop at flat raster images or isolated 5-second video c
 ## 5. Frequently Asked Questions
 
 - **Is AI Art Engine free and open source?** Yes. Licensed under GPL-3.0, with zero subscription fees or platform markup. All project files live locally on your disk, and you connect your own API keys (BYOK) or local models (Ollama, LM Studio, ComfyUI, ONNX).
-- **Can I try it without any API key?** Yes. Open any workspace, expand `◈ AI Chat`, and click **⚡ Zero-Key Instant Demo (`零 Key 极速体验`)** to watch a live RPG Game UI + 3D Exploded Layer Split → PSD/Unity/Godot pipeline run locally.
-- **How does AI Art Engine differ from ComfyUI?** ComfyUI excels at low-level diffusion sampling graphs; AI Art Engine integrates ComfyUI as one backend while providing 10+ domain Dive studios (Film Workbench, Game UI Layer Split, Machinations v2 Economy, Spine 2D Stage, 3D Director, Multi-Track NLE Timeline) and direct industrial exports (`.psd`, `.uxml`, `.tscn`, Spine `.json`/`.atlas`, CapCut drafts, C#/GDScript, `single.html`).
+- **Can I try it without any API key?** Yes. Open a workspace and preview the sample Xianxia equipment screen in Studio Focus Stage.
+- **How does AI Art Engine differ from ComfyUI?** ComfyUI excels at low-level diffusion sampling graphs; AI Art Engine integrates ComfyUI as one backend while providing 10+ domain Dive studios (Film Workbench, Image Processing, Machinations v2 Economy, Spine 2D Stage, 3D Director, Multi-Track NLE Timeline) and direct industrial exports (Spine `.json`/`.atlas`, CapCut drafts, C#/GDScript, `single.html`).
 - **How does Claude Code, Cursor, Codex, or Windsurf control AI Art Engine?** Run `claude mcp add aiartengine -- npx -y ai-art-engine-mcp` (or `node ./resources/mcp-bridge.mjs`, or connect directly via Streamable HTTP `http://127.0.0.1:43110/mcp` with the Bearer token from `%APPDATA%/aiartengine/mcp.json` / Settings → MCP Server).

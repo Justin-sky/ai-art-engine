@@ -136,7 +136,7 @@ const OFFLINE_FALLBACK_TOOLS = [
   {
     name: 'studio_status',
     description:
-      'Inspect local AI Art Engine workspace status, active DAG canvas, 30+ model providers, offline ONNX vision & 102 production tools (Editable TySh PSD, Unity/Godot UI, Spine 2D, Machinations Economy, Short-Drama CapCut, Blender 3D, Playable HTML5).',
+      'Inspect local AI Art Engine workspace status, active DAG canvas, 30+ model providers, offline ONNX vision & production tools (Image Generation, Game Assets, Spine 2D, Machinations Economy, Short-Drama CapCut, Blender 3D, Playable HTML5).',
     inputSchema: { type: 'object', properties: {} }
   }
 ]

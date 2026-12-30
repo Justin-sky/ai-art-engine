@@ -27,8 +27,7 @@ import {
   resolveSeedreamImageSize
 } from '@shared/modelProviders/volcengineArk/imageSize'
 import { rewriteAtMentionsForVolcengineArkImagePrompt } from '@shared/modelProviders/volcengineArk/imagePromptMentions'
-import { parseVolcengineArkImageLayers } from '@shared/modelProviders/volcengineArk/layerDecomposition'
-import { isNativeLayerDecompositionModel } from '@shared/imageSources'
+import { b64JsonToImageDataUrl } from '@shared/media/imageMimeSniff'
 import { rewriteAtMentionsForVolcengineArkVideoPrompt } from '@shared/modelProviders/volcengineArk/videoPromptMentions'
 import { fail, defErr } from '@shared/errors/appError'
 import { PROVIDER_ERRORS } from '../catalog'
@@ -198,10 +197,10 @@ export const volcengineArkAdapter: ModelProviderAdapter = {
     const prompt = rewriteAtMentionsForVolcengineArkImagePrompt(input.prompt)
     const body: Record<string, unknown> = {
       model: modelId,
+      prompt,
       response_format: 'url',
       watermark: false
     }
-    if (prompt.trim() || !input.layerDecomposition) body.prompt = prompt
     // 显式分辨率档位校验：模型不认识的档位（如 512 / low）直接报错并列出可选值，
     // 避免静默按 2K 出图造成「要求最低分辨率却得到 2048×2048」的误导。
     const profileId = resolveVolcengineArkCapabilityProfileId(modelId)
@@ -209,39 +208,14 @@ export const volcengineArkAdapter: ModelProviderAdapter = {
     const allowedResolutions = (
       caps as { supported_parameters?: { resolution?: { values?: string[] } } } | null
     )?.supported_parameters?.resolution?.values
-    // Seedream Pro（5.0 / 5.5+）或未显式命中旧代的 ep-* 接入点原生支持 layer_decomposition
-    const useNativeLayerDecomposition =
-      Boolean(input.layerDecomposition) &&
-      (profileId === 'seedream-5' ||
-        isNativeLayerDecompositionModel(modelId) ||
-        profileId === null ||
-        isOpaqueVolcengineArkEndpointId(modelId))
-    if (useNativeLayerDecomposition) {
-      body.layer_decomposition = true
-      if (input.layerDecompositionMaxImages && input.layerDecompositionMaxImages >= 2) {
-        const cap = /seedream[-_.\s]*v?5[-_.\s]*0/i.test(modelId) ? 16 : 100
-        body.layer_decomposition_options = {
-          max_images: Math.max(2, Math.min(cap, Math.round(input.layerDecompositionMaxImages)))
-        }
-      }
-      const size = input.resolution?.trim()
-      if (size) body.size = size
-    } else {
-      const normalizedRes =
-        input.layerDecomposition &&
-        (input.resolution?.trim().toUpperCase() === '1.5K' ||
-          input.resolution?.trim().toLowerCase() === 'auto')
-          ? '2K'
-          : input.resolution
-      assertSeedreamResolutionSupported(modelId, normalizedRes, allowedResolutions)
-      if (input.n && input.n >= 1) body.n = Math.floor(input.n)
-      // Seedream size 只接受分辨率关键字或像素宽高；把 resolution + aspectRatio
-      // 合并成像素值，避免传 16:9 被接口忽略、或传 2K 时模型自行决定比例。
-      // 4.5 / 5 等模型要求总像素 ≥ 3686400：不足时按比例放大，避免接口直接拒绝。
-      const minPixels = profileId === 'seedream-3' ? undefined : SEEDREAM_MIN_PIXELS
-      const size = resolveSeedreamImageSize(normalizedRes, input.aspectRatio, minPixels)
-      if (size) body.size = size
-    }
+    assertSeedreamResolutionSupported(modelId, input.resolution, allowedResolutions)
+    if (input.n && input.n >= 1) body.n = Math.floor(input.n)
+    // Seedream size 只接受分辨率关键字或像素宽高；把 resolution + aspectRatio
+    // 合并成像素值，避免传 16:9 被接口忽略、或传 2K 时模型自行决定比例。
+    // 4.5 / 5 等模型要求总像素 ≥ 3686400：不足时按比例放大，避免接口直接拒绝。
+    const minPixels = profileId === 'seedream-3' ? undefined : SEEDREAM_MIN_PIXELS
+    const size = resolveSeedreamImageSize(input.resolution, input.aspectRatio, minPixels)
+    if (size) body.size = size
     if (input.seed != null) body.seed = input.seed
     if (input.inputReferences?.length) {
       const refs = input.inputReferences.map((url) => url.trim()).filter(Boolean)
@@ -253,25 +227,26 @@ export const volcengineArkAdapter: ModelProviderAdapter = {
         data?: Array<{
           b64_json?: string
           url?: string
-          size?: string
           output_format?: string
-          z_index?: number
-          bounding_box?: { absolute?: number[]; normalized?: number[] }
-          name?: string
-          description?: string
+          media_type?: string
         }>
         model?: string
       }>('/images/generations', body)
 
-      const parsed = parseVolcengineArkImageLayers(data.data)
-      if (!parsed.images.length) throw fail(PROVIDER_ERRORS.noImageResult)
-      return {
-        images: parsed.images,
-        model: data.model ?? modelId,
-        ...(useNativeLayerDecomposition && parsed.layers.length > 1
-          ? { layers: parsed.layers }
-          : {})
-      }
+      const images = (data.data ?? [])
+        .map((row) => {
+          if (!row.b64_json) return row.url?.trim() ?? ''
+          const format = (row.output_format || row.media_type || '').toLowerCase()
+          const fallback = /jpe?g/.test(format)
+            ? 'image/jpeg'
+            : format.includes('webp')
+              ? 'image/webp'
+              : 'image/png'
+          return b64JsonToImageDataUrl(row.b64_json, fallback)
+        })
+        .filter(Boolean)
+      if (!images.length) throw fail(PROVIDER_ERRORS.noImageResult)
+      return { images, model: data.model ?? modelId }
     } catch (err) {
       throw fail(PROVIDER_ERRORS.actionFailed, {
         action: 'imageGenerate',

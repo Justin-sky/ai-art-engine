@@ -12,7 +12,7 @@
 2. **`stage.2d` 辅助 2D 人形立绘自动绑骨**（`src/shared/gameAssets/stage2dHumanoid.ts`）：融合 `YOLOv8/YOLO11-Pose` COCO-17 关键点与 2–8 头身二次元/Q 版 Alpha 剪影形态学，自动剔除透明区幻觉点、吸附不透明像素并修正正立绘解剖学左右手脚翻转。
 3. **两段式 BlazeFace + MediaPipe 468 点 FaceMesh 人脸网格**（`src/main/yolo/faceInfer.ts`、`src/shared/faceMesh.ts`，随包内置）：映射为 `canonical-68` 关键点，驱动 `image.portrait`（4 频段小波实时精修 + 云端重绘回贴）的面部区域门禁、Procrustes 身份锁与羽化蒙版。
 4. **SAM 2.1（Segment Anything 2.1）交互式点/框分割**（`src/main/yolo/sam2Infer.ts`、`src/shared/sam2Catalog.ts`）：支持正负点击点（`points`）与矩形框（`box`）提示词实时解码掩码，内置 6 槽位图像 Embedding LRU 缓存，点选交互毫秒级响应。
-5. **高精度边缘 Alpha 抠图精修（Matting）**（`src/main/yolo/mattingInfer.ts`、`src/shared/mattingCatalog.ts`）：支持 `BiRefNet-Lite`、`RMBG-1.4`（FP16 / Q8）与 `MODNet`，可在分割抠图与 UI 拆层时替换粗糙掩码，保留发丝与半透明边缘。
+5. **高精度边缘 Alpha 抠图精修（Matting）**（`src/main/yolo/mattingInfer.ts`、`src/shared/mattingCatalog.ts`）：支持 `BiRefNet-Lite`、`RMBG-1.4`（FP16 / Q8）与 `MODNet`，可在分割抠图时替换粗糙掩码，保留发丝与半透明边缘。
 6. **跨平台原生 OS 离线 OCR**（`src/main/services/localOcrService.ts`）：调用 Windows `Windows.Media.Ocr`、macOS Apple `Vision.framework`、Linux `tesseract`，零原生 NPM 依赖完成词级坐标检测、同行聚类与文字主色/描边双采样。
 7. **MCP 标准工具直通**（`src/main/services/mcpServerService.ts`）：通过 `vision_local_ocr` 与 `vision_local_yolo` 直接向内置进程内 Pi Agent（`src/main/agent/`，归属 `skills_web_vision` 工具包并支持意图预热）与外部 Claude / Cursor / Codex Agent 暴露全部本地视觉能力。
 
@@ -77,7 +77,6 @@
 | `src/main/yolo/sam2Infer.ts`                                | SAM 2.1 双会话（Image Encoder + Mask Decoder）推理与 6 帧图像特征 LRU 缓存                                                           |
 | `src/main/yolo/mattingInfer.ts`                             | 高精度前景 Alpha 推理与原图尺寸双线性还原                                                                                            |
 | `src/main/services/localOcrService.ts`                      | Windows / macOS / Linux 原生系统离线 OCR 引擎与 TSV/WinRT/Vision 词框解析                                                            |
-| `src/shared/graph/uiControlSpec.ts`                         | OCR 同行词聚类、父子控件排他匹配与字芯/描边自适应双色采样                                                                            |
 | `src/shared/gameAssets/stage2dHumanoid.ts`                  | `stage.2d` 立绘 Alpha 剪影形态学 + YOLO-Pose 17 点混合 2D 骨骼求解器                                                                 |
 | `src/renderer/src/features/yolo/api.ts`                     | 渲染层 IPC 薄封装与伪装扩展名 WebP 的 Chromium Canvas → `raw` 自动容错重试                                                           |
 
@@ -148,20 +147,18 @@
 
 ## 7. 跨平台原生系统离线 OCR 与伪装 WebP 容错
 
-在游戏 UI 16 类控件拆分（`image.layerSplit` 的 `ui` 模式）及 MCP `vision_local_ocr` 中，系统通过 `src/main/services/localOcrService.ts`（IPC `ocr:recognize-local`）调用操作系统原生 OCR 能力，**零外部原生 NPM 依赖、零额外安装包体积**：
+MCP 工具 `vision_local_ocr` 使用 `src/main/services/localOcrService.ts` 调用本机 OCR，无需额外安装原生 NPM 依赖。
 
 | 操作系统    | 原生离线引擎                                        | 运行机制与特点                                                                                                                                   |
 | ----------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Windows** | `Windows.Media.Ocr.OcrEngine` (WinRT)               | 通过内置脚本调用 Windows 10/11 系统 WinRT OCR API（`TryCreateFromUserProfileLanguages()`），原生输出行文本及每个词的精确 `(X, Y, Width, Height)` |
 | **macOS**   | Apple `Vision.framework` (`VNRecognizeTextRequest`) | 首次调用自动通过 `/usr/bin/swiftc` 将内置 Swift 桥接脚本编译至临时目录缓存，启用 `.accurate` 精度档与中/英/日/韩自动语言识别                     |
-| **Linux**   | 系统 `tesseract` CLI（`--psm 11 ... tsv`）          | 自动探测已装语言包并解析 TSV 词级坐标（`parseTesseractTsvToOcrLines`）；未装 `tesseract` 时优雅返回空结果，绝不抛错中断拆层流水线                |
+| **Linux**   | 系统 `tesseract` CLI（`--psm 11 ... tsv`）          | 自动探测已装语言包并解析 TSV 词级坐标（`parseTesseractTsvToOcrLines`）；未装 `tesseract` 时优雅返回空结果                                        |
 
-### 词级聚类、控件排他回填与伪装 WebP 兜底
+### 词级聚类与伪装 WebP 兜底
 
-1. **同行邻近词聚类（`clusterOcrLineWordsIntoBoxes` in `src/shared/graph/uiControlSpec.ts`）**：合并同行间距不超过字高 `1.35×` 的相邻词框（CJK 字符零空格拼接，西文单词保留空格），产出紧致归一化 `LocalOcrTextBox`。
-2. **父子控件排他匹配（`matchOcrBoxesToControlRect`）**：将文字框分配给 16 类游戏 UI 控件时，自动剔除已被子控件（如弹窗内的按钮）认领的文字，杜绝父容器面板重复吞字。
-3. **字芯与描边双采样（`estimateUiControlTextStyleFromRgba`）**：自适应区分背景、文字主色与 1px 描边色，直接生成 Photoshop 原生可编辑 `TySh` 文本层（`src/renderer/src/features/graph/model/layerSplitPsd.ts`）及 `ui.atlasCompose` 多引擎导出元数据。
-4. **伪装后缀 WebP 自动容错（`src/renderer/src/features/yolo/api.ts`）**：遇到后缀为 `.png` / `.jpg` 但实际魔数为 `RIFF....WEBP` 的素材时，自动回退至渲染层 Chromium 原生解码转为 `YoloImageInputRaw` 重试，彻底消除解码报错。
+1. **同行邻近词聚类**：`src/main/services/localOcrService.ts` 的 `clusterOcrLineWordsIntoBoxes` 按横坐标排序，根据字高和词间距合并相邻词框，输出归一化的 `LocalOcrTextBox`。
+2. **伪装后缀 WebP 自动容错（`src/renderer/src/features/yolo/api.ts`）**：遇到后缀为 `.png` / `.jpg` 但实际魔数为 `RIFF....WEBP` 的素材时，自动回退至渲染层 Chromium 原生解码转为 `YoloImageInputRaw` 重试，彻底消除解码报错。
 
 ---
 
@@ -175,4 +172,3 @@
 - `tests/faceMesh.test.ts`、`tests/yoloFaceModels.test.ts`、`tests/portraitFaceWiring.test.ts`、`tests/portraitLiveEngine.test.ts` — BlazeFace 锚点、468→68 映射与 4 频段小波人像管线
 - `tests/sam2Catalog.test.ts`、`tests/sam2Unzip.test.ts`、`tests/mattingCatalog.test.ts` — SAM 2.1 与高精度抠图模型目录及解包校验
 - `tests/stage2dPoseSolve.test.ts`、`tests/stage2dAutoPart.test.ts` — 2D 立绘 YOLO-Pose + Alpha 剪影骨骼求解与自动拆件
-- `tests/uiComponentLibrarySplit.test.ts`、`tests/uiPreciseSplit.test.ts`、`tests/uiAtlasCompose.test.ts` — 离线 OCR 控件文字回填、九宫格识别与 UI 图集组装

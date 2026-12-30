@@ -22,11 +22,11 @@
     <title>AI Art Engine 10.0 — Reusable multi-agent workflows for games and film</title>
     <meta
       name="description"
-      content="AI Art Engine (AIArtEngine) v10.0.2 — Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Export layered PSDs, game UI and film drafts."
+      content="AI Art Engine (AIArtEngine) v10.0.2 — Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Generate images, retouch portraits and export film drafts."
     />
     <meta
       name="keywords"
-      content="AI Art Engine, AIArtEngine, multi-agent workflows, favorite workflows, Git worktrees, AI game UI generator, image to editable PSD, Photoshop TySh text layer AI, AI to Unity UI UXML, AI to Godot tscn, Spine 2D rigging AI, open source Machinations alternative, game economy simulator, AI short drama studio, AI comic drama, viral video remake tool, CapCut draft export, playable HTML5 game generator, Claude Code MCP server, Cursor MCP, ComfyUI desktop studio"
+      content="AI Art Engine, AIArtEngine, multi-agent workflows, favorite workflows, Git worktrees, image generation, image editing, Spine 2D rigging AI, open source Machinations alternative, game economy simulator, AI short drama studio, AI comic drama, viral video remake tool, CapCut draft export, playable HTML5 game generator, Claude Code MCP server, Cursor MCP, ComfyUI desktop studio"
     />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="https://justin-sky.github.io/ai-art-engine/index.en.html" />
@@ -39,7 +39,7 @@
     <meta property="og:title" content="AI Art Engine 10.0 — Reusable multi-agent workflows for games and film" />
     <meta
       property="og:description"
-      content="Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Export layered PSDs, game UI and film drafts."
+      content="Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Generate images, retouch portraits and export film drafts."
     />
     <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/index.en.html" />
     <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
@@ -50,7 +50,7 @@
     <meta name="twitter:title" content="AI Art Engine 10.0 — Reusable multi-agent workflows for games and film" />
     <meta
       name="twitter:description"
-      content="Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Export layered PSDs, game UI and film drafts."
+      content="Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Generate images, retouch portraits and export film drafts."
     />
     <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp" />
     <meta name="theme-color" content="#05070d" />
@@ -84,7 +84,7 @@
             "downloadUrl": "https://github.com/Justin-sky/ai-art-engine/releases",
             "codeRepository": "https://github.com/Justin-sky/ai-art-engine",
             "screenshot": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp",
-            "description": "Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Export layered PSDs, game UI and film drafts.",
+            "description": "Build multi-agent workflows with Pi, Codex and Claude Code. Review changes and reuse favorites across local projects. Generate images, retouch portraits and export film drafts.",
             "offers": {
               "@type": "Offer",
               "price": "0",
@@ -93,7 +93,7 @@
             "featureList": [
               "Multi-agent workflows with per-step assignments, parallel checks, review gates and reusable favorites across projects on one device.",
               "Separate Git worktrees for chats, plus task notifications and remote control via Feishu, WeCom, QQ, Telegram and Discord.",
-              "16-class Game UI layer split exporting native TySh editable PSDs, Unity UGUI/UXML, Godot 4 .tscn, HTML5, plus UI Atlas Compose",
+              "Image generation and editing with local crop and cutout, masked redraw, canvas expansion and upscaling",
               "Machinations v2 Game Economy & Systems Studio: 59 verified blocks, 120fps Bezier curve-drag Goal-Seek formula solver, Monte Carlo & 2D sensitivity heatmaps, C#/GDScript export",
               "5-Stage AI Short Drama / Comic Drama Workbench: 21 genre blueprints, 11-point continuity & >=67% dialogue audit, #variant wardrobe & cross-episode TTS voice binding, Vision QC auto-reshoots",
               "2-Node rea-video Forensic Video Breakdown & 1:1 Remake (WhisperX + PySceneDetect + Librosa + Demucs + 3-frame VLM)",
@@ -114,8 +114,8 @@
           {
             "@type": "VideoObject",
             "name": "AI Art Engine Multimodal Production Studio Walkthrough",
-            "description": "Live demo of AI Art Engine's 3D exploded Game UI split to PSD/Unity, 5-stage AI short-drama pipeline, Spine 2D rigging, 3D Director Stage, and Agent workspace control.",
-            "thumbnailUrl": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ui-layers.webp",
+            "description": "Live demo of AI Art Engine's 5-stage AI short-drama pipeline, Spine 2D rigging, 3D Director Stage, and Agent workspace control.",
+            "thumbnailUrl": "https://justin-sky.github.io/ai-art-engine/assets/imgs/image-editor.webp",
             "contentUrl": "https://justin-sky.github.io/ai-art-engine/assets/show.mp4",
             "uploadDate": "2026-10-24T00:00:00+08:00"
           },
@@ -143,7 +143,7 @@
                 "name": "Can I test AI Art Engine without configuring any API key?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. Open any workspace, expand the right-hand ◈ AI Chat panel, and click Zero-Key Instant Demo to watch a live RPG Game UI decomposition, 3D exploded layer preview, and PSD / Unity / Godot export pipeline run locally with zero keys."
+                  "text": "Preview the sample Xianxia equipment screen in Studio Focus Stage without an API key."
                 }
               },
               {
@@ -151,15 +151,15 @@
                 "name": "How does AI Art Engine differ from web AIGC tools or raw ComfyUI?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Web AIGC tools output flat raster images or isolated clips; ComfyUI focuses on low-level diffusion sampling graphs. AI Art Engine integrates ComfyUI as one backend while providing 10+ domain Dive workbenches that ship editable engineering deliverables: native TySh PSDs, Unity UXML / Godot .tscn, Spine 2D rigs, Machinations C#/GDScript simulations, CapCut multi-track drafts, and playable HTML5 games."
+                  "text": "Web AIGC tools output flat raster images or isolated clips; ComfyUI focuses on low-level diffusion sampling graphs. AI Art Engine integrates ComfyUI as one backend while providing 10+ domain Dive workbenches that ship editable engineering deliverables: Spine 2D rigs, Machinations C#/GDScript simulations, CapCut multi-track drafts, and playable HTML5 games."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Are text layers truly editable in Photoshop when exporting Game UI to PSD?",
+                "name": "Can I preview an existing PSD file?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. The image.layerSplit node extracts font size, fill color, and stroke via cross-platform offline/online OCR, inpaints clean 9-slice base plates, and writes genuine Photoshop TySh text layers into the exported .psd so you can double-click and edit text directly in Photoshop or Photopea."
+                  "text": "Yes. The asset library displays a composite preview. Open the original PSD in Photoshop to edit individual layers."
                 }
               },
               {
@@ -428,7 +428,7 @@
           <div class="stat reveal" style="--d: 0.03s"><strong>102</strong><span>MCP &amp; studio tools</span></div>
           <div class="stat reveal" style="--d: 0.06s"><strong>59</strong><span>Verified Machinations blocks</span></div>
           <div class="stat reveal" style="--d: 0.09s"><strong>21</strong><span>Short-drama genre blueprints</span></div>
-          <div class="stat reveal" style="--d: 0.12s"><strong>16</strong><span>UI control classes &amp; exports</span></div>
+          <div class="stat reveal" style="--d: 0.12s"><strong>10</strong><span>Image processing tools</span></div>
           <div class="stat reveal" style="--d: 0.15s"><strong>100%</strong><span>Local projects &amp; offline vision</span></div>
         </div>
       </section>
@@ -447,14 +447,14 @@
             <p class="section-label reveal">Creative Tools</p>
             <h2 class="section-title reveal" id="features-title">From the canvas to <span class="grad">editable project files</span></h2>
             <p class="section-lede reveal" style="--d: 0.06s">
-              Let agents use the canvas and studio tools to separate layers, build game interfaces and edit video. Keep working in your favorite production tools.
+              Let agents use the canvas and studio tools to generate images, retouch portraits and edit video. Keep working in your favorite production tools.
             </p>
           </div>
           <figure class="hero-video reveal reveal-stage" style="--d: 0.22s">
             <video
               data-hero-video
               src="assets/show.mp4?v=20261024a"
-              poster="assets/imgs/ui-layers.webp"
+              poster="assets/imgs/image-editor.webp"
               width="960"
               height="598"
               autoplay
@@ -524,8 +524,8 @@
             </div>
           </figure>
           <div class="deliverable-strip reveal" style="--d: 0.18s" aria-label="Production deliverable formats">
-            <a class="deliv-chip" href="manual-workflow.en.html#layer-split"><b>.psd</b> Native TySh Text Layers</a>
-            <a class="deliv-chip" href="manual-workflow.en.html#layer-split"><b>.uxml / .tscn</b> Unity &amp; Godot UI</a>
+            <a class="deliv-chip" href="manual-workflow.en.html#image-processing"><b>PNG</b> Image processing</a>
+            <a class="deliv-chip" href="manual-production.en.html#portrait"><b>ID photo</b> Print layout</a>
             <a class="deliv-chip" href="manual-workflow.en.html#game-economy"><b>.cs / .gd</b> Machinations Economy</a>
             <a class="deliv-chip" href="manual-production.en.html#frame2d"><b>Spine 2D</b> skeleton.json + .atlas</a>
             <a class="deliv-chip" href="guide-short-video.en.html"><b>Short Drama</b> 21-Genre 5-Stage Film</a>
@@ -548,12 +548,12 @@
               </p>
               <div class="chat-mock" aria-hidden="true">
                 <div class="chat-row is-user">
-                  <div class="chat-bubble">Split <span class="mention">@rpg-inventory</span> into an editable PSD and assemble a shop view from <span class="mention">@ui-atlas</span> for Unity UXML</div>
+                  <div class="chat-bubble">Extend <span class="mention">@forest</span> into a 16:9 landscape, then upscale it to 4K.</div>
                 </div>
                 <div class="chat-row">
                   <div class="chat-bubble">
-                    Extracted 16 UI control classes via offline OCR, inpainted clean 9-slice plates, and composed the shop layout from real atlas sprites — writing native <code>TySh</code> PSD + Unity UXML.
-                    <div><span class="tool-chip">vision_local_ocr</span><span class="tool-chip">image.layerSplit</span><span class="tool-chip">ui.atlasCompose</span></div>
+                    I connected two image processing nodes. The first extends the canvas. The second upscales the result to 4K.
+                    <div><span class="tool-chip">graph_node_types</span><span class="tool-chip">graph_edit</span><span class="tool-chip">task_run</span></div>
                   </div>
                 </div>
               </div>
@@ -572,12 +572,12 @@
 
             <article class="bento-card reveal">
               <span class="bento-icon"><svg aria-hidden="true"><use href="#i-package" /></svg></span>
-              <span class="bento-tag">PSD TySh · Atlas Compose</span>
-              <h3>Game UI split &amp; engine code export</h3>
+              <span class="bento-tag">asset.image · image.process</span>
+              <h3>Generate and edit images</h3>
               <p>
-                Recognizes 16 UI control classes, extracts text fill &amp; stroke via offline/cloud OCR, inpaints clean 9-slice plates in a 3D exploded view, composes screens from real sprite atlases via <code>ui.atlasCompose</code>, and exports native <code>TySh</code> editable <strong>.psd</strong> + <strong>Unity / Godot 4 / HTML5</strong>.
+                Select an image from the generated results, then connect it to <code>image.process</code>. Crop it locally, mask an area for redraw or extend the canvas to fit a new format.
               </p>
-              <a class="bento-link" href="manual-workflow.en.html#layer-split">Game UI Pipeline</a>
+              <a class="bento-link" href="manual-workflow.en.html#image-processing">Image processing guide</a>
             </article>
 
             <article class="bento-card reveal" style="--d: 0.05s">
@@ -683,8 +683,8 @@
 
           <div class="studio-tour reveal" data-studio-tour>
             <div class="studio-tabs" role="tablist" aria-label="Flagship studio screenshots">
-              <button class="studio-tab" type="button" role="tab" id="st-tab-ui" aria-controls="st-panel-ui" aria-selected="true">
-                <span class="studio-tab-num">01</span>Game UI 3D Split &amp; PSD
+              <button class="studio-tab" type="button" role="tab" id="st-tab-image" aria-controls="st-panel-image" aria-selected="true">
+                <span class="studio-tab-num">01</span>Image Processing
               </button>
               <button class="studio-tab" type="button" role="tab" id="st-tab-film" aria-controls="st-panel-film" aria-selected="false" tabindex="-1">
                 <span class="studio-tab-num">02</span>5-Stage Short Drama
@@ -703,23 +703,23 @@
               </button>
             </div>
 
-            <div class="studio-panel" role="tabpanel" id="st-panel-ui" aria-labelledby="st-tab-ui">
+            <div class="studio-panel" role="tabpanel" id="st-panel-image" aria-labelledby="st-tab-image">
               <figure class="studio-shot">
-                <img src="assets/imgs/ui-layers.webp" alt="AI Art Engine 3D exploded Game UI layer split exporting editable PSD and Unity/Godot UI code" width="1600" height="860" loading="lazy" />
+                <img src="assets/imgs/image-editor.webp" alt="AI Art Engine Image Processing Workbench" width="1600" height="860" loading="lazy" />
               </figure>
               <div class="studio-info">
-                <span class="bento-tag">image.layerSplit · ui.atlasCompose</span>
-                <h3>Game UI 3D Exploded Layer Split · Native Editable PSD &amp; Engine Code</h3>
-                <p>Decompose flat UI mockups into clean 9-slice base plates, isolated icon sprites, and editable text layers — or assemble brand-new screens strictly from your uploaded texture atlas.</p>
+                <span class="bento-tag">image.process</span>
+                <h3>Ten tools in one image editor</h3>
+                <p>Double-click the image processing node to edit an imported picture or an image generated on the canvas.</p>
                 <ul class="studio-bullets">
-                  <li>Detects 16 UI control classes (buttons, 9-slice panels, slots, tabs, currency bars, sliders)</li>
-                  <li>Offline/online OCR extracts font size, fill &amp; stroke while inpainting clean backing plates</li>
-                  <li>Interactive Three.js 3D exploded view to inspect Z-order hierarchy before export</li>
+                  <li>Crop, rotate, mirror and reframe images locally.</li>
+                  <li>Split a grid into separate pictures or use a local model to remove the background.</li>
+                  <li>Use your image model for masked edits, canvas expansion and upscaling.</li>
                 </ul>
                 <div class="studio-deliverables">
-                  <span>.psd (Native TySh Text)</span><span>Unity UGUI / .uxml</span><span>Godot 4 .tscn</span><span>HTML5 + PNG Slices</span>
+                  <span>Crop</span><span>Cutout</span><span>Redraw</span><span>2K / 4K</span>
                 </div>
-                <a class="bento-link" href="manual-workflow.en.html#layer-split">Explore Game UI Engineering</a>
+                <a class="bento-link" href="manual-workflow.en.html#image-processing">Explore image processing</a>
               </div>
             </div>
 
@@ -813,7 +813,7 @@
                 <p>Run high-frequency matting, pose detection, face meshes, and OCR locally for free — while mixing the best cloud APIs or local ComfyUI/Ollama per node.</p>
                 <ul class="studio-bullets">
                   <li>One-click manager for YOLOv8 (detect/seg/pose), 468-pt FaceMesh, SAM 2.1, and Rembg</li>
-                  <li>Native OS offline OCR across Windows, macOS, and Linux for UI split &amp; video forensics</li>
+                  <li>Native OS offline OCR across Windows, macOS, and Linux for text recognition and video analysis</li>
                   <li>Built-in health checks for OpenRouter, NewAPI, Gemini, Claude, Kling, Volcengine, ComfyUI &amp; S3/OSS/R2</li>
                 </ul>
                 <div class="studio-deliverables">
@@ -851,13 +851,7 @@
                   <th scope="row">Final Deliverables</th>
                   <td>Flat PNG/JPG images or isolated 5s clips with baked-in text</td>
                   <td>Primarily raster frames &amp; raw clips; no engine packaging</td>
-                  <td class="is-hi">Native <code>TySh</code> editable <strong>.psd</strong>, <strong>Unity/Godot UI</strong>, <strong>Spine 2D</strong>, <strong>C#/GDScript</strong>, <strong>CapCut drafts</strong> &amp; <strong>single.html</strong></td>
-                </tr>
-                <tr>
-                  <th scope="row">Game UI Pipeline</th>
-                  <td>Pretty mockups that artists must manually re-slice and re-type</td>
-                  <td>No UI control recognition, 9-slice inpainting, or UXML/.tscn export</td>
-                  <td class="is-hi">16-class detection + offline OCR + clean 9-slice plates + 3D exploded view + <code>ui.atlasCompose</code></td>
+                  <td class="is-hi"><strong>Spine 2D</strong>, <strong>C#/GDScript</strong>, <strong>CapCut drafts</strong> &amp; <strong>single.html</strong></td>
                 </tr>
                 <tr>
                   <th scope="row">Game Economy &amp; Balance</th>
@@ -958,9 +952,9 @@
           <div class="maiden-banner reveal" style="--d: 0.12s">
             <img src="assets/wish-maiden.png" alt="AI Art Engine Wish Maiden companion and Zero-Key Instant Demo" width="76" height="82" loading="lazy" />
             <div>
-              <h3>⚡ No API key yet? Launch the Zero-Key Instant Demo inside AI Chat</h3>
+              <h3>Preview a sample image without an API key</h3>
               <p>
-                Open any workspace's <code>◈ AI Chat</code> panel and click <strong>Zero-Key Instant Demo</strong> to run a live RPG Game UI decomposition, 3D exploded layer preview, and PSD/Unity/Godot export locally — and summon the canvas <strong>Wish Maiden</strong> with procedural sakura, aurora, and meteor-shower weather while renders run.
+                Preview the sample Xianxia equipment screen in Studio Focus Stage without an API key. Summon the canvas <strong>Wish Maiden</strong> with procedural sakura, aurora, and meteor-shower weather while renders run.
               </p>
             </div>
             <a class="btn btn-line" href="quickstart.en.html">3-Minute Quickstart →</a>
@@ -1031,9 +1025,9 @@
             </li>
             <li class="is-wide">
               <span class="n">04</span>
-              <h3>Game UI Split, Atlas Compose &amp; Machinations Economy</h3>
+              <h3>Machinations Economy Studio</h3>
               <p>
-                <code>image.layerSplit</code> ships native <code>TySh</code> PSDs + Unity/Godot UI; <code>ui.atlasCompose</code> builds screens from real sprite sheets; <code>game.economy</code> solves curves at 120fps and exports C# / GDScript.
+                <code>game.economy</code> solves curves at 120fps and exports C# / GDScript.
               </p>
             </li>
             <li>
@@ -1067,7 +1061,7 @@
             <a class="path-card" href="quickstart.en.html">
               <span class="path-tag">New here · Zero keys needed</span>
               <strong>3-minute Zero-Key quickstart</strong>
-              <span class="path-desc">Install → trigger the Zero-Key RPG UI split demo in AI Chat → connect a model and ship your first asset.</span>
+              <span class="path-desc">Install → preview the sample image → connect a model and ship your first asset.</span>
             </a>
             <a class="path-card" href="guide-short-video.en.html">
               <span class="path-tag">Short drama &amp; motion comics</span>
@@ -1077,7 +1071,7 @@
             <a class="path-card" href="manual.en.html">
               <span class="path-tag">Game dev &amp; external agents</span>
               <strong>Complete manual &amp; 102-tool MCP</strong>
-              <span class="path-desc">Deep reference for PSD/Unity UI export, Machinations v2 economy, Spine 2D, video cloning, and Claude Code MCP.</span>
+              <span class="path-desc">Deep reference for image processing, Machinations v2 economy, Spine 2D, video cloning, and Claude Code MCP.</span>
             </a>
           </div>
         </div>
@@ -1088,7 +1082,7 @@
           <div class="section-head">
             <p class="section-label reveal">FAQ</p>
             <h2 class="section-title reveal" id="faq-title">Frequently asked questions</h2>
-            <p class="section-lede reveal" style="--d: 0.06s">Common questions on licensing, Zero-Key demo, editable PSD/engine exports, episodic consistency, and MCP agents.</p>
+            <p class="section-lede reveal" style="--d: 0.06s">Common questions on licensing, Zero-Key demo, PSD previews, episodic consistency, and MCP agents.</p>
           </div>
           <div class="faq-list">
             <details class="faq-item reveal">
@@ -1106,19 +1100,19 @@
             <details class="faq-item reveal" open>
               <summary>Can I try it right away without any API key?</summary>
               <div class="faq-ans">
-                <p>Yes! Open any workspace, expand the right-hand <code>◈ AI Chat</code> panel, and click <strong>⚡ Zero-Key Instant Demo</strong> to watch a live RPG Game UI decomposition, 3D exploded layer preview, and PSD / Unity / Godot export pipeline run locally.</p>
+                <p>Preview the sample Xianxia equipment screen in Studio Focus Stage without an API key.</p>
               </div>
             </details>
             <details class="faq-item reveal">
               <summary>How is AI Art Engine different from web AIGC tools or raw ComfyUI?</summary>
               <div class="faq-ans">
-                <p>Web tools stop at flat images or isolated clips; ComfyUI focuses on low-level diffusion sampling graphs. AI Art Engine integrates ComfyUI as a backend while adding 10+ domain Dive studios that ship editable deliverables: native <code>TySh</code> PSDs, Unity <code>.uxml</code> / Godot <code>.tscn</code>, Spine 2D rigs, Machinations C#/GDScript, CapCut drafts, and playable HTML5 games.</p>
+                <p>Web tools stop at flat images or isolated clips; ComfyUI focuses on low-level diffusion sampling graphs. AI Art Engine integrates ComfyUI as a backend while adding 10+ domain Dive studios that ship editable deliverables: Spine 2D rigs, Machinations C#/GDScript, CapCut drafts, and playable HTML5 games.</p>
               </div>
             </details>
             <details class="faq-item reveal">
-              <summary>Are text layers genuinely editable in Photoshop when exporting Game UI to PSD?</summary>
+              <summary>Can I preview an existing PSD file?</summary>
               <div class="faq-ans">
-                <p>Yes. <code>image.layerSplit</code> extracts font size, fill color, and stroke via offline/online OCR, inpaints clean 9-slice base plates, and writes native Photoshop <code>TySh</code> text layers into the <code>.psd</code> so you can double-click to edit text in Photoshop or Photopea. See <a href="manual-workflow.en.html#layer-split">Manual §8.3</a>.</p>
+                <p>Yes. The asset library displays a composite preview. Open the original PSD in Photoshop to edit individual layers.</p>
               </div>
             </details>
             <details class="faq-item reveal">

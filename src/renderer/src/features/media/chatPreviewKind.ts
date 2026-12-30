@@ -71,30 +71,30 @@ export function deliverableFormatBadge(relativePath: string): DeliverableBadgeMe
         ext,
         code: 'PSD',
         icon: '🗂️',
-        labelZh: 'Photoshop 分层源文件 (.psd)',
-        labelEn: 'Photoshop Layered Source (.psd)',
-        descZh: '含完整透明图层树、坐标尺寸与游戏 UI 自动分组文件夹',
-        descEn: 'Includes full transparent layer hierarchy, bounds & game UI folder groups'
+        labelZh: 'Photoshop 源文件 (.psd)',
+        labelEn: 'Photoshop Document (.psd)',
+        descZh: '可在 Photoshop 或兼容的图像编辑器中打开',
+        descEn: 'Open in Photoshop or a compatible image editor'
       }
     case 'prefab':
       return {
         ext,
         code: 'UNITY',
         icon: '🎮',
-        labelZh: 'Unity UGUI 预制体 (.prefab)',
-        labelEn: 'Unity UGUI Prefab (.prefab)',
-        descZh: '含 RectTransform 锚点、九宫格切片与 Button 交互组件',
-        descEn: 'Includes RectTransform anchors, 9-slice borders & Button components'
+        labelZh: 'Unity 预制体 (.prefab)',
+        labelEn: 'Unity Prefab (.prefab)',
+        descZh: '可在 Unity 项目中复用的游戏对象',
+        descEn: 'Reusable game object for a Unity project'
       }
     case 'tscn':
       return {
         ext,
         code: 'GODOT',
         icon: '🤖',
-        labelZh: 'Godot 4 界面场景 (.tscn)',
-        labelEn: 'Godot 4 UI Scene (.tscn)',
-        descZh: '含 Control 根节点、NinePatchRect 与 TextureButton 节点树',
-        descEn: 'Includes Control root, NinePatchRect & TextureButton hierarchy'
+        labelZh: 'Godot 场景 (.tscn)',
+        labelEn: 'Godot Scene (.tscn)',
+        descZh: '可在 Godot 编辑器中打开的文本场景文件',
+        descEn: 'Text-based scene file for the Godot editor'
       }
     case 'fcpxml':
       return {

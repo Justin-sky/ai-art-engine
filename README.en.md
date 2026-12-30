@@ -9,7 +9,7 @@
 <p>
   <b>Give each agent a role, review the results, and reuse the workflow in your next project.</b><br />
   An open-source, local-first game and film studio for Windows, macOS and Linux.<br />
-  Use chat and a node canvas to create editable PSDs, Unity and Godot interfaces, Spine rigs, 3D assets and CapCut drafts.
+  Use chat and a node canvas to generate images, retouch portraits and create Spine rigs, 3D assets and CapCut drafts.
 </p>
 
 <p>
@@ -64,43 +64,36 @@ Every inventory slot is full. You have nine potions in a stack that holds ten. I
 
 Describe the result in chat. Pi can coordinate models and local tools on a node canvas. Double-click a node to refine layers, rigs, game balance or timelines in the corresponding workbench, then export the project files.
 
-| The Wish You Make in Chat                                                                       | The Production Deliverable You Ship                                                                                                                             |
-| :---------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **_"Split this RPG inventory UI into an editable PSD and export Unity & Godot code"_**          | 16 UI control classes + inpainted 9-slice plates + **`.psd` with native Photoshop `TySh` editable text layers** + **Unity UXML/UGUI · Godot 4 `.tscn` · HTML5** |
-| **_"Assemble a login modal from my UI sprite atlas slices"_**                                   | Zero-hallucination deterministic pixel assembly (`ui.atlasCompose`) + grouped `.psd`                                                                            |
-| **_"Bring this 2D anime character illustration to life for our game"_**                         | AI bone alignment + part cutting & edge inpainting + **Spine 2D (`skeleton.json` + `.atlas`)** + sprite sheets                                                  |
-| **_"Design a gacha pity / tower-defense economy loop and balance its curve"_**                  | **Machinations system-dynamics sandbox** + Monte Carlo P10/P50/P90 bands + **120fps Bezier curve-drag Goal-Seek solver** + **Unity C# / Godot GDScript**        |
-| **_"Produce a 1-minute cyberpunk short drama with locked character faces and a CapCut draft"_** | 21-genre 5-stage Film Workbench (`@1`–`@4` anchor lock + 3D white-box camera previz + TTS voiceover) → **MP4 + CapCut / Jianying multi-track draft**            |
-| **_"Reverse-engineer this viral video's pacing and remake it with our product"_**               | 2-node `rea-video` 4-axis audio-visual forensic breakdown + clean-plate text removal + DP batched remake + ASS kinetic subtitles                                |
-| **_"Model a low-poly floating shrine in Blender and import the GLB"_**                          | Direct **Blender MCP** `bpy` modeling, multi-angle viewport verification, and `.glb` / `.fbx` asset import                                                      |
-| **_"Build a playable 3D roguelike arena prototype from one sentence"_**                         | Self-contained **`single.html`** with procedural meshes, Canvas textures & WebAudio SFX (verified by headless browser frame-diff smoke tests)                   |
+| The Wish You Make in Chat                                                                       | The Production Deliverable You Ship                                                                                                                      |
+| :---------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **_"Create a studio portrait and lay out one-inch ID photos on a blue background"_**            | A studio portrait, a retouched photo and a print sheet of one-inch ID photos                                                                             |
+| **_"Bring this 2D anime character illustration to life for our game"_**                         | AI bone alignment + part cutting & edge inpainting + **Spine 2D (`skeleton.json` + `.atlas`)** + sprite sheets                                           |
+| **_"Design a gacha pity / tower-defense economy loop and balance its curve"_**                  | **Machinations system-dynamics sandbox** + Monte Carlo P10/P50/P90 bands + **120fps Bezier curve-drag Goal-Seek solver** + **Unity C# / Godot GDScript** |
+| **_"Produce a 1-minute cyberpunk short drama with locked character faces and a CapCut draft"_** | 21-genre 5-stage Film Workbench (`@1`–`@4` anchor lock + 3D white-box camera previz + TTS voiceover) → **MP4 + CapCut / Jianying multi-track draft**     |
+| **_"Reverse-engineer this viral video's pacing and remake it with our product"_**               | 2-node `rea-video` 4-axis audio-visual forensic breakdown + clean-plate text removal + DP batched remake + ASS kinetic subtitles                         |
+| **_"Model a low-poly floating shrine in Blender and import the GLB"_**                          | Direct **Blender MCP** `bpy` modeling, multi-angle viewport verification, and `.glb` / `.fbx` asset import                                               |
+| **_"Build a playable 3D roguelike arena prototype from one sentence"_**                         | Self-contained **`single.html`** with procedural meshes, Canvas textures & WebAudio SFX (verified by headless browser frame-diff smoke tests)            |
 
 ---
 
 ## ⚔️ Why AI Art Engine? (Comparison)
 
-| Dimension                   | Web AI Image / Video Generators       | Raw Node Graphs (e.g. bare ComfyUI)     | **AI Art Engine (This Repo)**                                                                                                              |
-| :-------------------------- | :------------------------------------ | :-------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
-| **Interaction Model**       | Black-box prompt slot machine         | Manual node hunting & complex wiring    | **Natural-language wishes build editable DAG graphs** (+ **⚡ Zero-Key Instant Demo**)                                                     |
-| **Output Formats**          | Flat PNG / single MP4 clip            | Raw tensors / flat media files          | **Native `TySh` PSD · Unity/Godot UI · Spine 2D · CapCut Drafts · C#/GDScript · GLB · Playable HTML5**                                     |
-| **Interactive Sub-Studios** | None (or basic brush inpaint)         | Parameter forms only                    | **Double-click to Dive into 10+ full-screen studios** (3D Exploded UI, 5-Stage Film, 3D Director, 6-Tab NLE, Wavelet Portrait, Comic Page) |
-| **Game Economy & Balance**  | Not supported                         | Not supported                           | **Built-in Machinations-aligned Studio**: 59 standard building blocks, playable card HUD, **120fps curve-drag inverse Goal-Seek**          |
-| **External Agent / MCP**    | Closed web UI                         | Fragmented community scripts            | **Built-in `127.0.0.1` bi-directional MCP Server (102 tools)** — drive everything from Claude Code, Cursor, Codex & Blender                |
-| **Privacy & Cost**          | Cloud lock-in & monthly subscriptions | Local-only, lacks unified cloud routing | **100% local multi-project workspaces + BYOK (30+ cloud + ComfyUI/Ollama) + free GPU offline ONNX vision & native OCR**                    |
+| Dimension                   | Web AI Image / Video Generators       | Raw Node Graphs (e.g. bare ComfyUI)     | **AI Art Engine (This Repo)**                                                                                                     |
+| :-------------------------- | :------------------------------------ | :-------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| **Interaction Model**       | Black-box prompt slot machine         | Manual node hunting & complex wiring    | **Natural-language wishes build editable DAG graphs** (+ **⚡ Zero-Key Instant Demo**)                                            |
+| **Output Formats**          | Flat PNG / single MP4 clip            | Raw tensors / flat media files          | **Spine 2D · CapCut Drafts · C#/GDScript · GLB · Playable HTML5**                                                                 |
+| **Interactive Sub-Studios** | None (or basic brush inpaint)         | Parameter forms only                    | **Double-click to Dive into 10+ full-screen studios** (5-Stage Film, 3D Director, 6-Tab NLE, Wavelet Portrait, Comic Page)        |
+| **Game Economy & Balance**  | Not supported                         | Not supported                           | **Built-in Machinations-aligned Studio**: 59 standard building blocks, playable card HUD, **120fps curve-drag inverse Goal-Seek** |
+| **External Agent / MCP**    | Closed web UI                         | Fragmented community scripts            | **Built-in `127.0.0.1` bi-directional MCP Server (102 tools)** — drive everything from Claude Code, Cursor, Codex & Blender       |
+| **Privacy & Cost**          | Cloud lock-in & monthly subscriptions | Local-only, lacks unified cloud routing | **100% local multi-project workspaces + BYOK (30+ cloud + ComfyUI/Ollama) + free GPU offline ONNX vision & native OCR**           |
 
 ---
 
 ## 🔥 Creative tools and runtime
 
-### 1. 🎮 Game UI Layer Split & Atlas Compose → Native `TySh` PSD + Multi-Engine Code
+### 1. 🖼️ From image generation to portrait retouching
 
-<p align="center">
-  <img src="website/assets/imgs/ui-layers.webp" alt="Game UI Layer Split 3D Exploded View and Editable PSD Unity Godot Export" width="760" />
-</p>
-
-- **16-Class Game UI Decomposition (`image.layerSplit`)**: Combines cross-platform native offline OCR (Windows WinRT / macOS Vision / Linux Tesseract) with VLM layout-tree parsing to isolate 16 standard UI control types, sample text fill/stroke colors, inpaint clean **9-slice background plates**, and inspect hierarchy in a **3D Holographic Exploded View**.
-- **Deterministic UI Atlas Assembly (`ui.atlasCompose`)**: Wire existing UI sprites or shared component libraries to assemble full UI screens with **zero pixel hallucination**.
-- **Engine-Ready Exports**: One-click export to nested-group **`.psd` with native Photoshop `TySh` editable text layers**, plus **Unity UI Toolkit (`.uxml/.uss`), Unity UGUI (C#), Godot 4 (`.tscn`), and HTML5**.
+Describe the subject, lighting and framing in an image node (`asset.image`). Generate images, select a portrait and connect it to a portrait node (`image.portrait`). Adjust skin smoothing, eye brightness and lighting, then choose an ID photo size and background color to create a print sheet.
 
 ### 2. ⚖️ Machinations Game Economy & Balance Sandbox (59 Building Blocks + 120fps Curve-Drag Goal-Seek)
 
@@ -236,7 +229,7 @@ Of course, what actually grants the wish is the **4-pillar runtime introspection
 ## 🚀 Quickstart in 3 Minutes
 
 1. **Install**: Download the installer for your OS from [GitHub Releases](https://github.com/Justin-sky/ai-art-engine/releases) (Windows `.exe` · macOS Intel/Apple Silicon `.dmg` · Linux `.AppImage`). Bundled runtime — zero external dependencies.
-2. **⚡ Zero-Key Instant Demo**: Create a workspace, open **◈ AI Chat** on the left, and click **⚡ Zero-Key Instant Demo** — inspect a 3D exploded Xianxia RPG UI and export a real layered `.psd` + Unity / Godot code with **no API key required**.
+2. **Preview without an API key** — On an empty canvas, open **Studio Focus Stage** and click **Load sample game screen** to preview the Xianxia equipment screen.
 3. **Connect Your Models**: Under **Settings → Models**, add your own API keys (OpenRouter, OpenAI, Google Gemini / Veo 3.1, DeepSeek, xAI Grok, Volcengine Seedream/Seedance, Kling, MiniMax, Qwen, ElevenLabs, Meshy, Tripo, Rodin, World Labs, NewAPI, loopling, Atlas Cloud, MartLLM, HaryAI — or local **ComfyUI / Ollama / vLLM / LM Studio**), then tell the AI your wish or install domain pipelines from the **Skill Marketplace**!
 
 ### 🔌 Connect Claude Code / Codex / Cursor via MCP
@@ -306,9 +299,9 @@ Yes — released under <b>GPL-3.0</b> with no login wall, no subscription, and z
 </details>
 
 <details>
-<summary><b>Q3: Does UI Layer Split really export Photoshop PSDs with editable text layers?</b></summary>
+<summary><b>Q3. Can I import and preview an existing PSD file?</b></summary>
 <br />
-Yes. <code>image.layerSplit</code> extracts text strings, bounds, fill colors, and stroke widths via offline/online OCR, inpaints clean underlying 9-slice plates, and writes native Photoshop <code>TySh</code> text descriptors inside nested layer groups — alongside Unity UXML/UGUI, Godot 4 <code>.tscn</code>, and HTML5 code.
+Yes. The asset library displays a composite preview of the PSD. To edit individual layers, open the original PSD in Photoshop.
 </details>
 
 <details>

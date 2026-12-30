@@ -380,7 +380,7 @@ const busyCount = computed(
 )
 
 /**
- * 工具栏 ↶↷：内嵌 dive 编辑器（图层分离等）打开时代理到其草稿历史，
+ * 工具栏 ↶↷：内嵌 dive 编辑器打开时代理到其草稿历史，
  * 否则驱动主图命令栈。详见 diveEditorHistory。
  */
 const toolbarCanUndo = computed(

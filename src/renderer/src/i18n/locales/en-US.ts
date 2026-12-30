@@ -154,7 +154,7 @@ export default {
       },
       ecomAdDeep: {
         title: 'E-commerce ads',
-        desc: 'Product hero anchor → scene/macro lock + A/B variants + PSD split + promo video',
+        desc: 'Product hero anchor → scene/macro lock + A/B variants + promo video',
         prompt:
           'Create a full-stack e-commerce conversion workflow: text holds the conversion strategy, first generating a studio hero image as the product anchor wired via in-image into lifestyle and macro close-up shots; the hero image also feeds the ad-variants matrix for batch A/B creative testing, while the lifestyle scene feeds a 3:4 product promo video.'
       },
@@ -4895,6 +4895,9 @@ export default {
       cycleTitle: 'Edge style: {style} (click to switch)'
     },
     fitView: 'Fit view',
+    focusEmptyHint:
+      'Describe your idea in chat or preview a sample game screen without an API key.',
+    focusLoadDemo: 'Load sample game screen',
     episodePipeline: {
       open: 'Episode pipeline',
       openTitle: 'Open the episode pipeline overview (global control for the current canvas)'

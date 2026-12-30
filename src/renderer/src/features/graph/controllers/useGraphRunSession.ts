@@ -99,7 +99,7 @@ export interface GraphRunSessionOptions {
     model?: string
     providerInstanceId?: string
     images?: string[]
-    /** 需要视觉定位能力（UI 精准拆层）；未指定模型时优先路由到 Gemini 等 grounding 强的模型 */
+    /** 需要视觉定位时，优先选择擅长坐标定位的模型。 */
     visionGrounding?: boolean
   }) => Promise<{ text: string; model: string }>
   /** 决策判定：OpenRouter Decisions API（noul / choice / score） */
@@ -800,8 +800,6 @@ export function useGraphRunSession(options: GraphRunSessionOptions) {
       inputReferences?: string[]
       inputReferenceMeta?: GraphImageReferenceMeta[]
       transparentBackground?: boolean
-      layerDecomposition?: boolean
-      layerDecompositionMaxImages?: number
     }) => {
       if (isRunStale(run)) {
         throw new DOMException('Aborted', 'AbortError')
@@ -819,9 +817,7 @@ export function useGraphRunSession(options: GraphRunSessionOptions) {
         inputReferenceCount: input.inputReferences?.length || undefined,
         inputReferences: input.inputReferenceMeta,
         inputReferenceUrls: summarizeReferenceListForLog(input.inputReferences),
-        transparentBackground: input.transparentBackground || undefined,
-        layerDecomposition: input.layerDecomposition || undefined,
-        layerDecompositionMaxImages: input.layerDecompositionMaxImages || undefined
+        transparentBackground: input.transparentBackground || undefined
       }
       run.logBridge.appendMessage(options.t('graph.logs.submitImage'))
       try {

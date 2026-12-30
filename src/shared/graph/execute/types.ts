@@ -421,12 +421,9 @@ export interface NodeExecuteContext {
     /** 与 inputReferences 一一对应的参考图元信息（仅用于执行日志） */
     inputReferenceMeta?: GraphImageReferenceMeta[]
     transparentBackground?: boolean
-    layerDecomposition?: boolean
-    layerDecompositionMaxImages?: number
   }) => Promise<{
     images: string[]
     model: string
-    layers?: import('../../modelProvider').GenerateImageLayer[]
   }>
   /**
    * 可选：调用设置中的视频模型（提交+轮询+落盘资产）。

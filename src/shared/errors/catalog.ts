@@ -25,12 +25,6 @@ export const SHARED_ERRORS = {
     ({ what }) => `模型未返回${what.zh}`,
     ({ what }) => `The model returned no ${what.en}`
   ),
-  /** 图层分离：当前模型不支持 / 未返回图层（提示切 Seedream Pro） */
-  missingProviderLayers: defErrSimple(
-    'imageProvider.noLayers',
-    '当前模型未返回图层。请在设置中启用并选择 Seedream Pro（5.0 / 5.5+）模型进行图层分离',
-    'The current model returned no layers. Enable and select a Seedream Pro (5.0 / 5.5+) model in Settings for layer separation'
-  ),
   /** 能力注入守卫：ctx 注入的画布能力缺失，不能继续执行 */
   capabilityGridCrop: defErrSimple(
     'graphExec.capability.gridCrop',
@@ -58,17 +52,6 @@ export const SHARED_ERRORS = {
     'graphExec.imageTransform.empty',
     '图片变换失败',
     'Image transform failed'
-  ),
-  /** 图层堆叠合成：无有效图层 / 缺少底图 */
-  imageComposeNoLayers: defErrSimple(
-    'graphExec.imageCompose.noLayers',
-    '没有可合成的图层',
-    'No layers to composite'
-  ),
-  imageComposeBaseMissing: defErrSimple(
-    'graphExec.imageCompose.baseMissing',
-    '缺少底图，无法合成图层',
-    'Missing base image; cannot composite layers'
   ),
   /** 宫格切分单格裁切失败 */
   gridCellCropFailed: defErr<{ cell: string | number }>(
