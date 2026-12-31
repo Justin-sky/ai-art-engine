@@ -151,6 +151,7 @@ function isImageFailoverEligibleError(err: unknown): boolean {
     (err.code === 'provider.haryai.submit-unclear' ||
       err.code === 'provider.atlascloud.submit-unclear' ||
       err.code === 'provider.martllm.submit-unclear' ||
+      err.code === 'provider.aiapi-network.submit-unclear' ||
       err.code === 'provider.loopling.submit-unclear')
   )
     return false

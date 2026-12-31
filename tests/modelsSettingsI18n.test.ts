@@ -56,6 +56,7 @@ function providerModalityHintGroup(provider: ModelProviderInstance): string {
   if (provider.providerKind === 'atlascloud') return 'atlascloudModalityHint'
   if (provider.providerKind === 'martllm') return 'martllmModalityHint'
   if (provider.providerKind === 'haryai') return 'haryaiModalityHint'
+  if (provider.providerKind === 'aiapi-network') return 'aiapiNetworkModalityHint'
   if (provider.providerKind === 'typesafe') return 'typesafeModalityHint'
   if (provider.providerKind === 'worldlabs') return 'worldlabsModalityHint'
   return 'modalityHint'

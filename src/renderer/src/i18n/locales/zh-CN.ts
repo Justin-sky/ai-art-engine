@@ -748,6 +748,7 @@ export default {
         martllm: '获取 MartLLM API Key（mart_ 开头）：',
         loopling: '获取 loopling API Key（lpl_ 开头）：',
         haryai: '获取 HaryAI API Key：',
+        'aiapi-network': '获取 AI API（aiapi.network）API Key（aiapi_ 开头）：',
         tripo: '获取 Tripo API Key：',
         hyper3d: '获取 Rodin（Hyper3D）API Key：',
         luma: '获取 Luma AI API Key：',
@@ -966,6 +967,11 @@ export default {
           'HaryAI 图片（Seedream、Nano Banana、GPT-Image）：第三方中转网关，目录由 GET /v1/models 拉取。文生图走 /v1/images/generations，带参考图时走 /v1/images/edits。',
         video:
           'HaryAI 视频（Seedance、可灵）：第三方中转网关，目录由 GET /v1/models 拉取。支持文生视频、首帧 / 首尾帧和参考素材（以模型为准）；按方舟格式异步提交后轮询结果。'
+      },
+      aiapiNetworkModalityHint: {
+        text: 'AI API（aiapi.network，OpenAI 兼容）：/v1/chat/completions；目录由 GET /v1/models 拉取（需要 Key）。',
+        image:
+          'AI API（aiapi.network）图片：文生图走 POST /v1/images/generations，带参考图时走 /v1/images/edits；比例、分辨率和参考图数量以模型为准。'
       },
       typesafeModalityHint: {
         decisions:

@@ -8,6 +8,7 @@ import { createProviderInstance } from '../src/shared/modelProvider'
 import { createResilientAxiosAdapter } from '../src/main/services/systemProxyTransport'
 import { haryAiAdapter } from '../src/main/services/modelProviders/haryai/adapter'
 import { atlasCloudAdapter } from '../src/main/services/modelProviders/atlascloud/adapter'
+import { aiApiNetworkAdapter } from '../src/main/services/modelProviders/aiapiNetwork/adapter'
 import { martLlmAdapter } from '../src/main/services/modelProviders/martllm/adapter'
 import { modelProviderFacade } from '../src/main/services/modelProviders/facade'
 import * as registry from '../src/main/services/modelProviders/registry'
@@ -214,7 +215,7 @@ describe('paid media submissions', () => {
     expect(send.mock.calls.map(([config]) => config.method)).toEqual(['post', 'get', 'get', 'get'])
   })
 
-  it.each(['haryai', 'atlascloud', 'martllm'] as const)(
+  it.each(['haryai', 'atlascloud', 'martllm', 'aiapi-network'] as const)(
     'does not bill an alternate image provider after an ambiguous %s result',
     async (kind) => {
       const send = mockTransport('DIRECT')
@@ -227,11 +228,14 @@ describe('paid media submissions', () => {
       vi.spyOn(settingsService, 'get').mockReturnValue({ models: { providers } } as ReturnType<
         typeof settingsService.get
       >)
-      const adapter = vi
-        .spyOn(registry, 'getProviderAdapter')
-        .mockReturnValue(
-          { haryai: haryAiAdapter, atlascloud: atlasCloudAdapter, martllm: martLlmAdapter }[kind]
-        )
+      const adapter = vi.spyOn(registry, 'getProviderAdapter').mockReturnValue(
+        {
+          haryai: haryAiAdapter,
+          atlascloud: atlasCloudAdapter,
+          martllm: martLlmAdapter,
+          'aiapi-network': aiApiNetworkAdapter
+        }[kind]
+      )
       await expect(
         modelProviderFacade.generateImage({ ...input, model: 'm' })
       ).rejects.toMatchObject({

@@ -232,7 +232,7 @@
 
 1. **下载安装**：前往 [GitHub Releases](https://github.com/Justin-sky/ai-art-engine/releases) 下载对应系统安装包（Windows `.exe` · macOS Intel/Apple Silicon `.dmg` · Linux `.AppImage`），内置独立运行时，开箱即用。
 2. **免密钥预览**　在空白画布打开**焦点创作舞台**，点击**「载入游戏界面示例图」**预览内置的仙侠装备界面。
-3. **接入任意模型开始创作**：在 **设置 → 模型** 中填入你自己的 API Key（支持 OpenRouter、DeepSeek、OpenAI、Google Gemini / Veo 3.1、火山方舟 Seedream/Seedance、可灵 Kling、MiniMax、通义千问、智谱、Kimi、ElevenLabs、Meshy、Tripo、Rodin、World Labs、NewAPI、loopling、Atlas Cloud、MartLLM、HaryAI，以及本机免费的 **ComfyUI / Ollama / vLLM / LM Studio**），直接向 AI 说出你的愿望，或从顶栏 **技能市场** 一键安装行业工作流！
+3. **接入任意模型开始创作**：在 **设置 → 模型** 中填入你自己的 API Key（支持 OpenRouter、DeepSeek、OpenAI、Google Gemini / Veo 3.1、火山方舟 Seedream/Seedance、可灵 Kling、MiniMax、通义千问、智谱、Kimi、ElevenLabs、Meshy、Tripo、Rodin、World Labs、NewAPI、loopling、Atlas Cloud、MartLLM、HaryAI、AI API（aiapi.network），以及本机免费的 **ComfyUI / Ollama / vLLM / LM Studio**），直接向 AI 说出你的愿望，或从顶栏 **技能市场** 一键安装行业工作流！
 
 ### 🔌 让 Claude Code / Codex / Cursor 通过 MCP 接管创作
 
