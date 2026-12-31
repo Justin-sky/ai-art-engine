@@ -188,6 +188,38 @@ describe('workspace boundaries', () => {
 })
 
 describe('promotion and recovery', () => {
+  it('rechecks and rolls back large reviewed text without waiving path or credential checks', async () => {
+    const before = 'old paragraph.\n'.repeat(25_000)
+    const after = '核实后的依据。\n'.repeat(100_000)
+    expect(Buffer.byteLength(after)).toBeGreaterThan(2 * 1024 * 1024)
+    const file = 'report.md'
+    writeFileSync(join(root, file), before)
+    const reviewed = () => new RsiWorkspace(root, undefined, { pagedReview: true })
+    workspace = reviewed()
+    for (const [path, content] of [
+      ['../escape', after],
+      [file, after + 'api_key=hidden-value'],
+      [file, after + '\0']
+    ])
+      await expect(workspace.stage({}, path, content)).rejects.toMatchObject({
+        code: 'rsi.invalidPath'
+      })
+    let files = await workspace.stage({}, file, after)
+    files = await workspace.stage(files, 'new.txt', 'second')
+    const resumed = reviewed()
+    resumed.restore(JSON.parse(JSON.stringify(workspace.dump())))
+    expect(await resumed.read(file, files)).toBe(after)
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+      if (flags === 'wx+') throw new Error('late failure')
+      return fs.open(path, flags, mode)
+    })
+    await expect(resumed.commit(files)).rejects.toThrow('late failure')
+    expect(disk(file)).toBe(before)
+    vi.mocked(open).mockReset()
+    await resumed.commit(files)
+    expect(disk(file)).toBe(after)
+  })
   it('journals read-only checks as digests, promotes them to full originals only on edit and rejects forged snapshots', async () => {
     await workspace.read('src/file.ts', {})
     const saved = workspace.dump()

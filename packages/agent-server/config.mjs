@@ -194,6 +194,7 @@ function validateRsi(rsi) {
     'criteria',
     'maxRounds',
     'maxStalls',
+    'reviewBatchChars',
     'minutes',
     'maxTokens',
     'maxUsd',
@@ -209,6 +210,8 @@ function validateRsi(rsi) {
     typeof rsi.criteria === 'string' &&
       rsi.criteria.length <= 2000 &&
       [rsi.maxRounds, rsi.maxStalls].every((n) => n === -1 || integer(n)) &&
+      (rsi.reviewBatchChars === undefined ||
+        (integer(rsi.reviewBatchChars) && rsi.reviewBatchChars >= 1024)) &&
       [rsi.allowEdits, rsi.learn, rsi.evolve].every((v) => typeof v === 'boolean')
   )
   for (const price of [rsi.inputUsdPerMillion, rsi.outputUsdPerMillion]) {

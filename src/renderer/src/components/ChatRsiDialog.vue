@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { HarnessGoalView } from '@shared/ipc'
+import { REVIEW_PAGE_CHARS } from '@shared/reviewPages'
 import {
   defaultRsiConfig,
   validateRsiConfig,
@@ -58,6 +59,7 @@ onMounted(() => dialog.value?.showModal())
 const draft = ref(
   copyRsiConfig(props.config && validateRsiConfig(props.config) ? props.config : defaultRsiConfig())
 )
+const reviewBatchChars = ref<number | ''>(draft.value.reviewBatchChars ?? '')
 const hasPrice = computed(() => (draft.value.maxUsd ?? -1) > 0)
 const invalid = ref(false)
 const limits = ['maxRounds', 'maxStalls', 'minutes', 'maxTokens'] as const
@@ -124,6 +126,8 @@ function addCheck(): void {
 function save(): void {
   if (!props.canConfigure) return
   const config = copyRsiConfig(draft.value)
+  if (reviewBatchChars.value === '') delete config.reviewBatchChars
+  else config.reviewBatchChars = reviewBatchChars.value
   if (props.readOnly) config.allowEdits = false
   config.criteria = config.criteria.trim()
   if (!hasPrice.value) {
@@ -296,6 +300,17 @@ function save(): void {
               <p v-else class="muted">{{ tr('priceHint') }}</p>
             </div>
             <p v-if="anyUnlimited" class="notice">{{ tr('unlimitedWarning') }}</p>
+            <label v-if="draft.allowEdits && !readOnly">
+              {{ tr('reviewBatchChars') }}
+              <input
+                v-model.number="reviewBatchChars"
+                type="number"
+                name="reviewBatchChars"
+                min="1024"
+                :placeholder="String(REVIEW_PAGE_CHARS)"
+              />
+              <span class="muted">{{ tr('reviewBatchHint') }}</span>
+            </label>
             <section class="checks">
               <div class="check-heading">
                 <strong>{{ tr('checks') }} · {{ draft.checks?.length ?? 0 }}/20</strong>

@@ -253,7 +253,7 @@ describe('Self-hosted agent server', () => {
   })
 
   it('keeps an RSI budget pause resumable with its original project, members and permissions', async () => {
-    const rsi = { ...defaultRsiConfig(), maxTokens: 1000 }
+    const rsi = { ...defaultRsiConfig(), maxTokens: 1000, reviewBatchChars: 48_000 }
     const agents = { mode: 'multi-rsi', members: [{ id: 'claude' }, { id: 'codex' }] }
     runner.mockImplementationOnce(async ({ receive }) => {
       await receive({

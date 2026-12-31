@@ -19,6 +19,7 @@ import {
   propose,
   review,
   type Candidate,
+  type RsiReviewStep,
   type RsiProposalStep,
   type RsiToolEvent,
   type Review
@@ -82,6 +83,7 @@ interface Checkpoint {
   pending?: Candidate
   assessment?: Review
   evaluations?: Review[]
+  reviewStep?: RsiReviewStep & { role: 'evaluate' | 'verify'; reviewer: number }
   verified: boolean
   applying?: boolean
   applied?: boolean
@@ -260,12 +262,22 @@ function loadRun(
 
 const qualifies = (r: Review): boolean => r.pass && r.score >= 90
 
+/** Migrate an old single-span checkpoint only after validating its exact original diff. */
+async function restoreChanges(ws: RsiWorkspace, candidate: Candidate): Promise<void> {
+  const changes = await changesForReview(ws, candidate.files)
+  if (candidate.changes === changes) return
+  if (candidate.changes !== (await changesForReview(ws, candidate.files, true))) throw fail(badRun)
+  candidate.changes = changes
+}
+
 export async function runRsiLoop(
   options: RunOptions
 ): Promise<{ progress: RsiProgress; text: string; completed: boolean }> {
   const { home, id, objective } = options
   const path = runPath(home, id)
-  const ws = new RsiWorkspace(options.workspace, options.remoteFiles)
+  const ws = new RsiWorkspace(options.workspace, options.remoteFiles, {
+    pagedReview: !options.game && options.config.allowEdits
+  })
   const workspace = options.remoteFiles ? options.workspace : ws.root
   const state = loadRun(options, path, workspace, structuredClone(options.config))
   const steering = options.steering ?? new LiveSteering()
@@ -326,6 +338,40 @@ export async function runRsiLoop(
     )
   const query = queryFor(options.infer)
   const reviewers = options.reviewers?.map(queryFor) ?? []
+  const assess = async (role: 'evaluate' | 'verify', candidate: Candidate, reviewer = -1) => {
+    const resume = state.reviewStep
+    if (
+      resume &&
+      (resume.role !== role ||
+        resume.reviewer !== reviewer ||
+        !Number.isSafeInteger(resume.offset) ||
+        resume.offset < 1 ||
+        resume.offset >= candidate.changes.length ||
+        !Number.isSafeInteger(resume.completed) ||
+        resume.completed < 1 ||
+        resume.completed > resume.offset ||
+        !Number.isSafeInteger(resume.size) ||
+        resume.size < 2 ||
+        typeof resume.summary !== 'string' ||
+        !resume.summary.trim() ||
+        !Number.isInteger(resume.verdict?.score) ||
+        resume.verdict.score < 0 ||
+        resume.verdict.score > 100 ||
+        typeof resume.verdict.pass !== 'boolean' ||
+        typeof resume.verdict.reason !== 'string')
+    )
+      throw fail(badRun)
+    const grade = await review(role, reviewers[reviewer] ?? query, objective, config, candidate, {
+      resume,
+      note,
+      save(step) {
+        state.reviewStep = { ...step, role, reviewer }
+        publish(role)
+      }
+    })
+    delete state.reviewStep
+    return grade
+  }
   const answer = () => displayProjectRoot(state.best.answer, ws.root)
   const finish = (completed: boolean, text: string) => {
     delete p.retry
@@ -389,17 +435,14 @@ export async function runRsiLoop(
       // The transaction was interrupted but every touched file is back at baseline.
       // Request fresh approval; never reuse an earlier user decision.
       state.applying = false
-      if (
-        options.resume &&
-        (state.best.changes !== (await changesForReview(ws, state.best.files)) ||
-          !isDeepStrictEqual(Object.keys(state.best.files), p.files))
-      )
-        throw fail(badRun)
+      if (options.resume) {
+        if (!isDeepStrictEqual(Object.keys(state.best.files), p.files)) throw fail(badRun)
+        await restoreChanges(ws, state.best)
+      }
       if (state.step) await ws.assertFresh(state.step.files)
       if (state.pending) {
         await ws.assertFresh(state.pending.files)
-        if (state.pending.changes !== (await changesForReview(ws, state.pending.files)))
-          throw fail(badRun)
+        await restoreChanges(ws, state.pending)
       }
     }
     if (options.budget) publish()
@@ -505,6 +548,7 @@ export async function runRsiLoop(
         if (redirect) {
           delete state.assessment
           delete state.evaluations
+          delete state.reviewStep
           publish('propose')
         }
         const resumedCandidate = !!state.pending && !redirect
@@ -556,14 +600,13 @@ export async function runRsiLoop(
             if (!resumedCandidate) note?.(formatBi(evaluating))
           }
           if (state.assessment) verdict = state.assessment
-          else if (!reviewers.length)
-            verdict = await review('evaluate', query, objective, config, candidate)
+          else if (!reviewers.length) verdict = await assess('evaluate', candidate)
           else {
             // Every selected reviewer has a veto. Persist each response separately so
             // extending a budget doesn't buy the same independent assessment twice.
             const grades = (state.evaluations ??= [])
             for (let i = grades.length; i < reviewers.length; i++) {
-              grades.push(await review('evaluate', reviewers[i], objective, config, candidate))
+              grades.push(await assess('evaluate', candidate, i))
               if (state.pendingRevision !== steering.revision) continue proposals
               publish('evaluate')
             }
@@ -583,13 +626,7 @@ export async function runRsiLoop(
             state.assessment = verdict
             publish('verify')
             if (!resumedAssessment) note?.(formatBi(verifying, verdict.score))
-            const final = await review(
-              'verify',
-              reviewers.at(-1) ?? query,
-              objective,
-              config,
-              candidate
-            )
+            const final = await assess('verify', candidate, reviewers.length - 1)
             verdict = qualifies(final)
               ? { ...final, score: Math.min(verdict.score, final.score) }
               : { score: 0, pass: false, reason: formatBi(veto) + ' · ' + final.reason }
@@ -610,6 +647,7 @@ export async function runRsiLoop(
       delete state.pending
       delete state.assessment
       delete state.evaluations
+      delete state.reviewStep
       const accepted = !!candidate && verdict.score > p.score
       if (accepted && candidate) {
         state.best = candidate

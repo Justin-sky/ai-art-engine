@@ -190,6 +190,7 @@ import { workflowLabels } from '../i18n/locales/chatWorkflowPane'
 import ChatAgentBoard from './ChatAgentBoard.vue'
 import ChatGoalBar from './ChatGoalBar.vue'
 import ChatRsiDialog from './ChatRsiDialog.vue'
+import ChatReviewDiff from './ChatReviewDiff.vue'
 import ChatRunStatus from './ChatRunStatus.vue'
 import ChatRunStage from './ChatRunStage.vue'
 import { createChatCanvasEffects } from '../features/chat/canvasEffects'
@@ -8125,8 +8126,12 @@ onBeforeUnmount(() => {
                 v-chat-img
                 v-html="renderInlineChatRefs(msg.question)"
               />
+              <ChatReviewDiff
+                v-if="msg.hint && !msg.canvasApproval && isApprovalDiff(msg.hint)"
+                :diff="msg.hint"
+              />
               <pre
-                v-if="msg.canvasApproval || msg.sshApproval || isApprovalDiff(msg.hint)"
+                v-else-if="msg.canvasApproval || msg.sshApproval"
                 class="prompt-diff"
                 :class="{ 'canvas-approval': msg.canvasApproval }"
                 tabindex="0"

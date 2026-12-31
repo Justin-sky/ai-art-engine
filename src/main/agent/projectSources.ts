@@ -12,6 +12,7 @@ interface Coverage {
 }
 interface Search {
   label: string
+  request: InspectionAction
   file: number
   offset: number
   line: number
@@ -210,7 +211,8 @@ export class ProjectSources {
     let cursor = this.searches.get(id)
     if (!cursor) {
       const label = [query, scope, ext, names ? 'names only' : ''].filter(Boolean).join(' · ')
-      cursor = { label, file: 0, offset: 0, line: 1, matches: 0, done: false }
+      const request = { op: 'search', query, path: scope, ext: ext || undefined, filesOnly: names }
+      cursor = { label, request, file: 0, offset: 0, line: 1, matches: 0, done: false }
       this.searches.set(id, cursor)
     }
     if (cursor.done) return `search ${cursor.label} — exhausted (${cursor.matches} matches)`
@@ -271,7 +273,7 @@ export class ProjectSources {
   }
 
   /** Prefer unopened search hits to continuing a long, already inspected file. */
-  nextRead() {
+  nextInspection() {
     for (const [id, hit] of this.targets) {
       this.targets.delete(id)
       if (this.coverage.get(id)?.spans.some(([a, b]) => a <= hit.offset && b > hit.offset)) continue
@@ -285,6 +287,8 @@ export class ProjectSources {
     for (const { path, next } of this.coverage.values()) {
       if (next !== undefined) return { op: 'read', path, offset: next }
     }
+    // Search may have stopped at a page boundary even if every hit seen so far was read.
+    for (const cursor of this.searches.values()) if (!cursor.done) return cursor.request
     return undefined
   }
 }

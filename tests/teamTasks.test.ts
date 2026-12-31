@@ -16,6 +16,7 @@ import { validAgentPlan, type AgentPlan } from '../src/shared/agents'
 import type { WorkflowWorker } from '../src/shared/agentWorkflow'
 import { prepareTeam, runTeamTask, type TeamContext } from '../src/main/agent/teamTasks'
 import { runRsiLoop } from '../src/main/agent/rsiLoop'
+import { WorkflowReports } from '../src/main/agent/workflowReports'
 import { runExternal, hasAgent } from '../src/main/agent/externalTransport'
 
 vi.mock('../src/main/agent/externalTransport', () => ({ runExternal: vi.fn(), hasAgent: vi.fn() }))
@@ -64,6 +65,37 @@ function projectReference(prompt: string) {
   return payload.workspace.root as string
 }
 describe('agent selection and execution', () => {
+  it.each(['codex', 'claude'] as const)(
+    'lets %s finish a long earlier report before declaring a gap',
+    async (id) => {
+      const workflowReports = new WorkflowReports()
+      const text = 'first portion\n'.repeat(5000) + 'important last claim'
+      const reference = workflowReports.reference('step-1', text)
+      external
+        .mockResolvedValueOnce(answer({ actions: [{ op: 'report', reportId: 'step-1' }] }))
+        .mockResolvedValueOnce(
+          answer({
+            answer: 'WORKFLOW_PARTIAL: More pages needed\n\nFirst page only.',
+            findings: 'Verified the introduction in the earlier report.'
+          })
+        )
+        .mockResolvedValueOnce(answer({ answer: 'Checked the entire report.' }))
+      const value = await runTeamTask({
+        ...ctx,
+        workspace,
+        approve,
+        objective: JSON.stringify(reference),
+        requireApplied: true,
+        plan: { ...single, members: [{ id }], allowEdits: false },
+        workflowReports
+      })
+      expect(value).toBe('Checked the entire report.')
+      expect(external.mock.calls[1][0].prompt).toContain('nextOffset=')
+      expect(external.mock.calls[2][0].prompt).toContain('important last claim')
+      expect(external.mock.calls[2][0].prompt).toContain('Verified the introduction')
+      expect(approve).not.toHaveBeenCalled()
+    }
+  )
   it('streams completed work before the next step and keeps drafts and the final answer out of progress', async () => {
     const read = { actions: [{ op: 'read', path: 'file.txt' }] }
     const progress = 'The file references an old identifier. Checking other references.'
@@ -230,6 +262,47 @@ describe('agent selection and execution', () => {
     expect(ctx.onApplied).not.toHaveBeenCalled()
     expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
   })
+  it.each([true, false])(
+    'keeps a complete workflow rewrite for one atomic approval (allow=%s)',
+    async (allow) => {
+      const name = '分析报告-核心机制与关卡经济.md'
+      const path = join(workspace, name)
+      const original = '原始依据\n'.repeat(21_000) + 'old final line'
+      const content = 'verified claim 😄\n'.repeat(16_000) + 'complete final line'
+      writeFileSync(path, original)
+      external.mockResolvedValueOnce(
+        answer({
+          answer: 'Draft',
+          actions: [{ op: 'write', path: name, content }, ...write.actions]
+        })
+      )
+      const decision = vi.fn(async (_question: string, diff: string) => {
+        expect(diff.length).toBeGreaterThan(32_000)
+        expect(diff).toContain('-old final line')
+        expect(diff).toContain('+complete final line')
+        expect(diff).toContain('-typo\n+fixed')
+        expect(readFileSync(path, 'utf8')).toBe(original)
+        expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
+        return allow
+      })
+      const applied = vi.fn()
+      const task = runTeamTask({
+        ...ctx,
+        workspace,
+        approve: decision,
+        objective,
+        requireApplied: true,
+        onApplied: applied
+      })
+      if (allow) await expect(task).resolves.toContain('Draft')
+      else await expect(task).rejects.toThrow()
+      expect(decision).toHaveBeenCalledOnce()
+      expect(external).toHaveBeenCalledOnce()
+      expect(applied).toHaveBeenCalledTimes(allow ? 1 : 0)
+      expect(readFileSync(path, 'utf8')).toBe(allow ? content : original)
+      expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe(allow ? 'fixed' : 'typo')
+    }
+  )
   it('reports only relative paths of real changes after the approved writes succeed', async () => {
     const created = { op: 'write', path: 'report.txt', content: 'Done' }
     ctx.onApplied = vi.fn(() => {

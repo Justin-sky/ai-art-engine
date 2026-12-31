@@ -10,7 +10,7 @@ import {
   review,
   type RsiProposalStep
 } from '../src/main/agent/rsiCandidate'
-import { InvalidRsiResponse, type RsiQuery } from '../src/main/agent/rsiModel'
+import { InvalidRsiResponse, RsiContextLimit, type RsiQuery } from '../src/main/agent/rsiModel'
 import { RsiWorkspace } from '../src/main/agent/rsiWorkspace'
 
 let root: string
@@ -52,6 +52,71 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 describe('resumable RSI proposals', () => {
+  it('uses separate hunks for distant insertions and deletions without duplicating the middle', async () => {
+    const path = '分析报告.md'
+    const middle = Array.from({ length: 5000 }, (_, i) => 'section ' + i + '\r\n').join('')
+    writeFileSync(join(root, path), 'old intro\r\n' + middle + 'old appendix\r\n')
+    const files = await input.ws.stage({}, path, 'intro\r\nnew heading\r\n' + middle)
+    const changes = await changesForReview(input.ws, files)
+    expect(changes).toContain('--- 分析报告.md\n+++ 分析报告.md\n@@ -1,3 +1,4 @@')
+    expect(changes).toContain('-old intro\r\n+intro\r\n+new heading\r\n')
+    expect(changes).toContain('@@ -5000,4 +5001,3 @@')
+    expect(changes).toContain('-old appendix\r\n')
+    expect(changes).not.toContain('section 2500')
+    expect(changes.length).toBeLessThan(300)
+  })
+
+  it('keeps a long unchanged middle out of large insertions and deletions', async () => {
+    const lines = (prefix: string) =>
+      Array.from({ length: 1500 }, (_, i) => prefix + i + '\n').join('')
+    const middle = lines('unchanged ')
+    writeFileSync(join(root, 'demo.txt'), lines('removed ') + middle)
+    const files = await input.ws.stage({}, 'demo.txt', middle + lines('added '))
+    const diff = await changesForReview(input.ws, files)
+    expect(diff.match(/^@@ /gm)).toHaveLength(2)
+    expect(diff.match(/^-removed /gm)).toHaveLength(1500)
+    expect(diff.match(/^\+added /gm)).toHaveLength(1500)
+    expect(diff).not.toContain('unchanged 750')
+  })
+
+  it('keeps final-newline edits and distinguishes a new empty file from no change', async () => {
+    const files = await input.ws.stage({}, 'demo.txt', 'first\n')
+    const draft = await input.ws.stage(files, '空白.md', '')
+    const diff = await changesForReview(input.ws, draft)
+    expect(diff).toContain(' first\n+\n')
+    expect(diff).toContain('--- /dev/null\n+++ 空白.md\n@@ -0,0 +1,1 @@\n+\n')
+    expect(await changesForReview(input.ws, { 'demo.txt': 'first' })).toBe('')
+  })
+
+  it('automatically repages an unpaid request without repeating graded text or dropping a veto', async () => {
+    const files = await input.ws.stage({}, 'demo.txt', 'large '.repeat(9000))
+    const changes = await changesForReview(input.ws, files)
+    const candidate = { ...input.best, changes, files }
+    const seen: string[] = []
+    query.mockImplementation(async (_, __, data) => {
+      const page = data.changes as string
+      if (seen.length && page.length > 8000) throw new RsiContextLimit()
+      seen.push(page)
+      return seen.length === 2
+        ? { score: 47, pass: false, reason: 'Incorrect formula' }
+        : { score: 99, pass: true, reason: 'Verified' }
+    })
+    expect(await review('evaluate', query, 'test', input.config, candidate)).toEqual({
+      score: 47,
+      pass: false,
+      reason: 'Incorrect formula'
+    })
+    expect(seen.length).toBeGreaterThan(2)
+    expect(seen.join('')).toBe(changes)
+    query.mockReset().mockResolvedValueOnce({ answer: 'Revised' })
+    await propose({
+      ...input,
+      config: { ...input.config, reviewBatchChars: 100_000 },
+      best: candidate
+    })
+    expect(query.mock.calls[0][2]).toMatchObject({ stagedFiles: ['demo.txt'] })
+    expect(JSON.stringify(query.mock.calls[0][2])).not.toContain('large '.repeat(10))
+  })
   it('resumes the pending request after an exhausted budget without replaying completed actions', async () => {
     query
       .mockResolvedValueOnce({ actions: [read] })

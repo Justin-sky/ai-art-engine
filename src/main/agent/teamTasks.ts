@@ -18,6 +18,7 @@ import { checkCandidate, propose, type Candidate } from './rsiCandidate'
 import { createRsiQuery, displayProjectRoot, parseRsiResponse, type RsiInfer } from './rsiQuery'
 import { RsiWorkspace, type RemoteProjectFiles } from './rsiWorkspace'
 import { runTeamSwarm, type TeamSwarm } from './teamSwarm'
+import type { WorkflowReports } from './workflowReports'
 
 export interface Usage {
   input: number
@@ -238,6 +239,7 @@ export async function prepareTeam(ctx: TeamContext) {
 }
 
 interface TaskInput extends TeamContext {
+  workflowReports?: WorkflowReports
   onInspection?: (ranges: string) => void
   requireApplied?: boolean
   swarm?: TeamSwarm
@@ -266,7 +268,7 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
   const cancel = new AbortController()
   const signal = AbortSignal.any([ctx.signal, cancel.signal])
   const note = progressNotes(signal, (text) => event({ type: 'progress_note', text }))
-  const ws = new RsiWorkspace(workspace, ctx.remoteFiles)
+  const ws = new RsiWorkspace(workspace, ctx.remoteFiles, { pagedReview: plan.allowEdits })
   const workspaces = [ws]
   const config = {
     ...defaultRsiConfig(),
@@ -277,8 +279,7 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
   const inspectProject =
     !ctx.remoteFiles &&
     plan.mode === 'single' &&
-    plan.members[0].id === 'codex' &&
-    (!config.allowEdits || ctx.requireApplied)
+    (ctx.requireApplied || (plan.members[0].id === 'codex' && !config.allowEdits))
   const analysis = inspectProject
     ? new ProjectAnalysis(ws, signal, !!ctx.requireApplied)
     : undefined
@@ -315,6 +316,7 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
     return propose({
       ...session(reader ?? infer, !!reader),
       ws: branch,
+      workflowReports: ctx.workflowReports,
       analysis: reader && inspectProject ? new ProjectAnalysis(branch, signal, false) : analysis,
       objective: brief,
       best,
@@ -396,7 +398,7 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
       signal.throwIfAborted()
       if (revision !== steering?.revision) continue
       const answer = displayProjectRoot(candidate.answer, ws.root)
-      if (analysis && ctx.onInspection) ctx.onInspection(analysis.context().reads.join('\n'))
+      if (analysis && ctx.onInspection) ctx.onInspection(analysis.inspectedSources())
       if (
         !candidate.changes ||
         (ctx.requireApplied && /^\s*WORKFLOW_(?:BLOCKED|PARTIAL)\s*:/i.test(answer))

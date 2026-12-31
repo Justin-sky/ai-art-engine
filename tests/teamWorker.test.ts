@@ -36,10 +36,11 @@ createInterface({input:process.stdin}).on('line',line=>{
     assert.match(params.prompt[0].text,/Update the demo/)
     const data = JSON.parse(params.prompt[0].text.split('\n').at(-1))
     const first = !data.observations.length
+    const content = data.objective.includes('long report') ? 'after' + '变化😄'.repeat(14000) + 'END' : 'after'
     const steering = data.liveSteering?.includes('revert staged file')
     if (steering) assert.match(data.previous.changes,/\+after/)
     const text = JSON.stringify(steering ? { answer:'Revision kept',actions:[{op:'write',path:'demo.txt',content:'before'}] } : first ? { actions: [{op:'read',path:'demo.txt'}] } : {
-      actions:[{op:'write',path:'demo.txt',content:'after'}],
+      actions:[{op:'write',path:'demo.txt',content}],
       answer:'Draft prepared'
     })
     const update = (sessionUpdate,text)=>send({method:'session/update',params:{sessionId,update:{sessionUpdate,content:{type:'text',text}}}})
@@ -84,9 +85,10 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true, maxRetries: 3 })
 })
 
-it.each([true, false, 'redirect'])(
+it.each([true, false, 'redirect', 'all pages', 'deny second'])(
   'runs a bundled worker with an isolated ACP peer and approval %s',
   async (allow) => {
+    const large = allow === 'all pages' || allow === 'deny second'
     const workspace = await mkdtemp(join(root, 'checkout-'))
     const file = join(workspace, 'demo.txt')
     await writeFile(file, 'before')
@@ -122,7 +124,7 @@ it.each([true, false, 'redirect'])(
         id: 'fixture',
         workspace,
         home: root,
-        task: 'Update the demo',
+        task: 'Update the demo' + (large ? ' with a long report' : ''),
         // Simulate a new server and an older server that rejects unknown frames.
         ...(allow ? { progressNotes: true } : {}),
         ...(allow === 'redirect' ? { liveSteering: true } : {}),
@@ -139,11 +141,20 @@ it.each([true, false, 'redirect'])(
         if (message.type === 'approval') {
           approved++
           expect(message.detail).toContain('+++ demo.txt')
-          expect(message.detail).toContain('-before\n+after')
+          expect(message.detail.length).toBeLessThanOrEqual(32_000)
+          expect(message.detail).not.toMatch(/\p{Cs}/u)
+          if (approved === 1) expect(message.detail).toContain('-before\n+after')
+          if (large) expect(message.question).toContain(approved + ' / 3')
+          if (approved === 3) expect(message.detail).toContain('END')
           expect(await readFile(file, 'utf8')).toBe('before')
           if (allow === 'redirect')
             send({ type: 'steer', id: 'correction', text: 'revert staged file' })
-          else send({ type: 'approval', id: message.id, allow })
+          else
+            send({
+              type: 'approval',
+              id: message.id,
+              allow: large ? allow === 'all pages' || approved === 1 : allow
+            })
         }
         if (message.type === 'result') {
           result = message
@@ -151,7 +162,7 @@ it.each([true, false, 'redirect'])(
         }
       }
       expect((await exit)[0], diagnostics).toBe(0)
-      expect(approved).toBe(1)
+      expect(approved).toBe(allow === 'all pages' ? 3 : allow === 'deny second' ? 2 : 1)
       expect(accepted).toBe(allow === 'redirect')
       expect(result).toMatchObject({
         text: expect.stringContaining(allow === 'redirect' ? 'Revision kept' : 'Draft prepared'),
@@ -168,7 +179,13 @@ it.each([true, false, 'redirect'])(
       expect(events.filter((e) => (e as { type: string }).type === 'progress_note')).toHaveLength(
         allow ? 1 : 0
       )
-      expect(await readFile(file, 'utf8')).toBe(allow === true ? 'after' : 'before')
+      expect(await readFile(file, 'utf8')).toBe(
+        allow === 'all pages'
+          ? 'after' + '变化😄'.repeat(14000) + 'END'
+          : allow === true
+            ? 'after'
+            : 'before'
+      )
     } finally {
       clearTimeout(timeout)
       if (child.exitCode === null) child.kill()

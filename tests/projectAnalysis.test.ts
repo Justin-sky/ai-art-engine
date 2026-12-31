@@ -196,6 +196,73 @@ describe('Codex project inspection', () => {
     expect(result.changes).toBe('')
   })
 
+  it('retains the full workflow source index while keeping individual prompts pageable', () => {
+    const standalone = new ProjectAnalysis(ws, controller.signal, false)
+    for (const reader of [analysis, standalone]) {
+      for (let i = 0; i < 1200; i++) {
+        const path = base + 'Stage' + i + '.cs'
+        reader.sources.coverage.set(path, { path, lines: '1-200', spans: [[0, 4000]] })
+      }
+    }
+    expect(analysis.inspectedSources().split('\n')).toHaveLength(1200)
+    expect(analysis.inspectedSources()).toContain('Stage0.cs')
+    expect(analysis.inspectedSources()).toContain('Stage1199.cs')
+    expect(standalone.inspectedSources()).toBe(analysis.context().reads.join('\n'))
+    expect(standalone.inspectedSources()).not.toContain('Stage0.cs')
+  })
+
+  it('checks unread hits before pausing on an early partial reply, then accepts a verified result', async () => {
+    writeFileSync(join(root, stage), 'class Stage { int reward = 12; }')
+    query
+      .mockResolvedValueOnce({ actions: [search('reward')] })
+      .mockResolvedValueOnce({
+        answer: 'WORKFLOW_PARTIAL: Need the definition\n\nStage.cs has a reward.'
+      })
+      .mockResolvedValueOnce({ answer: 'Verified Stage.cs:1, reward = 12.' })
+    expect((await run()).answer).toContain('Verified Stage.cs:1')
+    expect(query).toHaveBeenCalledTimes(3)
+    expect(JSON.stringify(query.mock.calls[2][2])).toContain('1|class Stage')
+    expect(JSON.stringify(query.mock.calls[2][2])).toContain('Stage.cs has a reward')
+  })
+
+  it('considers new reads submitted along with a provisional result before pausing', async () => {
+    writeFileSync(join(root, stage), 'class Stage { int reward = 12; }')
+    query
+      .mockResolvedValueOnce({
+        actions: [read(stage)],
+        answer: 'WORKFLOW_PARTIAL: Checking a source\n\nReward is pending.'
+      })
+      .mockResolvedValueOnce({ answer: 'Verified Stage.cs:1, reward = 12.' })
+    expect((await run()).answer).toContain('Verified Stage.cs:1')
+    expect(query).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(query.mock.calls[1][2])).toContain('1|class Stage')
+  })
+
+  it('follows outstanding search pages even after reading all visible hits', async () => {
+    writeFileSync(join(root, stage), 'reward\n'.repeat(1200))
+    writeFileSync(join(root, 'outside.cs'), 'reward outside')
+    query
+      .mockResolvedValueOnce({
+        actions: [{ ...search('reward'), path: base, ext: 'cs' }, read(stage)]
+      })
+      .mockResolvedValueOnce({ answer: 'WORKFLOW_PARTIAL: Need more hits\n\nFound rewards.' })
+      .mockResolvedValueOnce({ answer: 'Done' })
+    expect((await run()).answer).toBe('Done')
+    expect(query).toHaveBeenCalledTimes(3)
+    const observations = query.mock.calls[2][2].observations as string[]
+    expect(observations.at(-1)).toContain('search reward')
+    expect(observations.at(-1)).toContain('Stage.cs:')
+    expect(observations.at(-1)).not.toContain('outside.cs')
+  })
+
+  it('preserves a real blocker when every known source has been read', async () => {
+    writeFileSync(join(root, stage), 'class Stage {}')
+    const answer = 'WORKFLOW_PARTIAL: Missing data\n\nStage.cs contains no drops.'
+    query.mockResolvedValueOnce({ actions: [read(stage)] }).mockResolvedValueOnce({ answer })
+    expect((await run()).answer).toBe(answer)
+    expect(query).toHaveBeenCalledTimes(2)
+  })
+
   it('paginates all matching lines, reuses the inventory and supports path and extension filters', async () => {
     writeFileSync(join(root, stage), 'class Stage {\n' + '  int combo = 4;\n'.repeat(150) + '}')
     writeFileSync(join(root, 'Other.cs'), 'combo outside scope')

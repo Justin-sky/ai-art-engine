@@ -5,6 +5,8 @@ import { isAbsolute } from 'node:path'
 import { validAgentPlan, type AgentPlan } from '@shared/agents'
 import { validateRsiConfig, type RsiConfig, type RsiBudget } from '@shared/rsi'
 import { sanitizeToolCardText } from '@shared/piToolCard'
+import { reviewPages } from '@shared/reviewPages'
+import { defErr, formatBi } from '@shared/errors/appError'
 import { LiveSteering } from './liveSteering'
 import { clearRsiRun, runRsiLoop } from './rsiLoop'
 import { prepareTeam, runTeamTask, type TeamEvent, type Usage } from './teamTasks'
@@ -27,7 +29,31 @@ const controller = new AbortController()
 let steering: LiveSteering | undefined
 let pending: { id: string; answer: (allow: boolean) => void } | undefined
 
-function approve(question: string, detail: string, signal: AbortSignal): Promise<boolean> {
+const part = defErr(
+  'agents.approvalPart',
+  ({ index, total, continued }: { index: number; total: number; continued: boolean }) =>
+    `第 ${index} / ${total} 批${continued ? '（接上批同一行）' : ''}，全部批准后才会统一写入。`,
+  ({ index, total, continued }) =>
+    `Part ${index} of ${total}${continued ? ' (line continued)' : ''}. All parts must be approved before any write.`
+)
+
+// The remote protocol accepts one pending approval at a time. Leave room in
+// each frame for the repeated path and hunk label, even on older servers.
+async function approve(question: string, detail: string, signal: AbortSignal): Promise<boolean> {
+  const pages = reviewPages(detail)
+  for (const [i, page] of pages.entries()) {
+    const label =
+      pages.length === 1
+        ? question
+        : question +
+          ' ' +
+          formatBi(part, { index: i + 1, total: pages.length, continued: !!page.continued })
+    if (!(await ask(label, page.context + page.continued + page.changes, signal))) return false
+  }
+  return true
+}
+
+function ask(question: string, detail: string, signal: AbortSignal): Promise<boolean> {
   signal.throwIfAborted()
   if (pending) throw new Error('Outstanding approval')
   const id = randomUUID()

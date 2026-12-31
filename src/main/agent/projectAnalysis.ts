@@ -61,7 +61,7 @@ export class ProjectAnalysis {
   constructor(
     ws: RsiWorkspace,
     signal: AbortSignal,
-    private readonly workflow: boolean
+    readonly workflow: boolean
   ) {
     this.sources = new ProjectSources(ws, signal, this.activity)
   }
@@ -90,6 +90,20 @@ export class ProjectAnalysis {
     }
   }
 
+  inspectedSources() {
+    // Standalone follow-ups have no report reader, so keep their normal inline window.
+    if (!this.workflow) return this.context().reads.join('\n')
+    return this.records().reads.join('\n')
+  }
+
+  continueReport(answer: string) {
+    this.resetRecovery()
+    const reported = note(answer.replace(/^\s*WORKFLOW_PARTIAL\s*:\s*/i, ''))
+    if (reported) this.findings.add(reported)
+    this.strategy =
+      'Additional evidence was still available. Use the latest observation to resolve the remaining gaps. Recheck your provisional findings and return one complete report when verified.'
+  }
+
   recall(action: InspectionAction, room: number) {
     const { reads, searches, findings } = this.records()
     const needle = typeof action.query === 'string' ? action.query.trim().toLowerCase() : ''
@@ -104,7 +118,8 @@ export class ProjectAnalysis {
   }
 
   remember(reply: InspectionAction) {
-    if (!this.sources.coverage.size && ![...this.sources.searches.values()].some((s) => s.matches))
+    // A prior workflow report is also a valid source, even before any project file is opened.
+    if (!this.activity.hasReads && ![...this.sources.searches.values()].some((s) => s.matches))
       return
     const findings = Array.isArray(reply.findings) ? reply.findings : [reply.findings]
     for (const value of findings) {
@@ -124,8 +139,8 @@ export class ProjectAnalysis {
    * then loosen definition syntax or find a missing filename in the project. */
   alternative(batch: InspectionAction[]) {
     if (batch.every((a) => a.op === 'recall')) return
-    const read = this.sources.nextRead()
-    if (read) return read
+    const next = this.sources.nextInspection()
+    if (next) return next
     for (const action of batch) {
       const term = action.op === 'search' ? action.query : action.path
       if (typeof term !== 'string') continue
@@ -173,6 +188,7 @@ export class ProjectAnalysis {
             a.op,
             a.path,
             a.query,
+            a.reportId,
             a.ext,
             a.filesOnly,
             a.offset,

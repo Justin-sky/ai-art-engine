@@ -5,6 +5,8 @@ export interface RsiConfig {
   maxStalls: number
   minutes: number
   maxTokens: number
+  /** Target characters per reviewer request. All remaining changes go to subsequent batches. */
+  reviewBatchChars?: number
   maxUsd?: number
   inputUsdPerMillion?: number
   outputUsdPerMillion?: number
@@ -78,6 +80,8 @@ export function validateRsiConfig(config: RsiConfig): boolean {
     integer(config.maxStalls) &&
     integer(config.minutes) &&
     integer(config.maxTokens) &&
+    (config.reviewBatchChars === undefined ||
+      (Number.isSafeInteger(config.reviewBatchChars) && config.reviewBatchChars >= 1024)) &&
     [config.allowEdits, config.learn, config.evolve].every((v) => typeof v === 'boolean') &&
     (config.maxUsd === undefined ||
       config.maxUsd === -1 ||

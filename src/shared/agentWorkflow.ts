@@ -4,8 +4,6 @@ export type WorkflowAgent = AgentMember['id']
 export type WorkflowPermission = 'read-only' | 'confirm'
 export type WorkflowAction =
   'start' | 'pause' | 'resume' | 'stop' | 'retry' | 'continueAnalysis' | 'acceptPartial'
-// Persist reports separately from short status/error messages.
-export const WORKFLOW_RESULT_CHARS = 128 * 1024
 export interface WorkflowOperation {
   id: string
   name: string
@@ -269,10 +267,9 @@ export function isAgentWorkflow(value: unknown): value is AgentWorkflow {
               (a.truncated === undefined || typeof a.truncated === 'boolean') &&
               (a.binary === undefined || typeof a.binary === 'boolean')
           ))) &&
-      (n.result === undefined ||
-        (typeof n.result === 'string' && n.result.length <= WORKFLOW_RESULT_CHARS)) &&
+      (n.result === undefined || typeof n.result === 'string') &&
       (n.partialReason === undefined || shortText(n.partialReason, 2000)) &&
-      (n.inspectedSources === undefined || shortText(n.inspectedSources, 32_768)) &&
+      (n.inspectedSources === undefined || shortText(n.inspectedSources, Infinity)) &&
       (n.status !== 'partial' || (!!n.partialReason && !!n.result?.trim())) &&
       [n.activity, n.error].every(
         (s) => s === undefined || (typeof s === 'string' && s.length <= 8000)

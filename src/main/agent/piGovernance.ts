@@ -39,6 +39,7 @@ const workflowReadOnly = defErrSimple(
 /** Plan 模式下未确认计划前允许暴露和调用的只读/协调类原生工具 */
 const PLAN_UNCONFIRMED_NATIVE_TOOLS = new Set<string>([
   'read',
+  'read_workflow_report',
   'search',
   'web_search',
   'web_fetch',
@@ -51,6 +52,7 @@ const PLAN_UNCONFIRMED_NATIVE_TOOLS = new Set<string>([
 /** 全部内置原生工具名集合（不走 MCP toolAccessOf 表，由原生门禁单独判定） */
 const ALL_NATIVE_TOOL_NAMES = new Set<string>([
   'read',
+  'read_workflow_report',
   'write',
   'edit',
   'str_replace_editor',

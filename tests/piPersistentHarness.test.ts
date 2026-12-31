@@ -2462,6 +2462,92 @@ describe('Explicit agent delegation', () => {
       'snapshot-only'
     )
   })
+  it('retries just the failed fourth step and sends the complete rewrite to one approval', async () => {
+    const transport = await fake()
+    const task = input()
+    const path = 'analysis.md'
+    const file = join(task.workspace!, path)
+    const before = 'Previous evidence.\n'.repeat(900) + 'obsolete conclusion'
+    const after = 'Verified evidence.\n'.repeat(1200) + 'complete conclusion'
+    writeFileSync(file, before)
+    const agentWorkflow = createAgentWorkflow({
+      title: 'Report',
+      nodes: ['Sources', 'Mechanics', 'Economy', 'Reconcile'].map((title) => ({
+        title,
+        task: title,
+        agent: 'codex'
+      }))
+    })!
+    agentWorkflow.workspace = task.workspace
+    agentWorkflow.status = 'failed'
+    for (const [i, node] of agentWorkflow.nodes.entries()) {
+      node.attempt = 1
+      node.status = i === 3 ? 'failed' : 'completed'
+      if (i === 3) node.error = 'Previous review was too large'
+      else node.result = 'Confirmed. '.repeat(160) + 'evidence-' + i
+    }
+    transport.mockResolvedValueOnce({
+      text: JSON.stringify({ actions: [{ op: 'write', path, content: after }], answer: 'Ready' })
+    })
+    expect(
+      (await service.runHarnessTask({ ...task, agents: undefined, agentWorkflow })).started
+    ).toBe(true)
+    await vi.waitFor(() => expect(desktop.questions).toHaveLength(1), { timeout: 10_000 })
+    const question = desktop.questions[0]
+    expect(question.hint!.length).toBeGreaterThan(32_000)
+    expect(question.hint).toContain('-obsolete conclusion')
+    expect(question.hint).toContain('+complete conclusion')
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    service.handleAskUserResponse({ requestId: question.requestId, answer: question.options![1] })
+    await waitForIdle()
+    expect(transport).toHaveBeenCalledOnce()
+    expect(transport.mock.calls[0][0].prompt).toContain('evidence-0')
+    expect(readFileSync(file, 'utf8')).toBe(after)
+    const state = desktop.events
+      .flatMap((e) => (e.type === 'workflow-state' ? [e.workflow] : []))
+      .at(-1)!
+    expect(state.status).toBe('completed')
+    expect(state.nodes.map((n) => n.attempt)).toEqual([1, 1, 1, 2])
+  })
+  it('allows a read-only Pi step to check the tail of a long external workflow report', async () => {
+    const run = await fake()
+    const prefix = 'Verified stage reward.\n'.repeat(6500)
+    const tail = 'Economy.cs:317 final reward is 2718'
+    run.mockResolvedValueOnce({ text: JSON.stringify({ answer: prefix + tail }) })
+    request
+      .mockReset()
+      .mockResolvedValueOnce(
+        call(['report', 'read_workflow_report', { reportId: 'step-1', offset: prefix.length }])
+      )
+      .mockResolvedValueOnce(reply('Checked final reward'))
+    const agentWorkflow = createAgentWorkflow({
+      title: 'Review',
+      nodes: [
+        { title: 'Report', task: 'Review rewards', agent: 'codex', permission: 'read-only' },
+        { title: 'Verify', task: 'Verify the last item', agent: 'pi', permission: 'read-only' }
+      ]
+    })!
+    expect(
+      (await service.runHarnessTask({ ...input(), agents: undefined, agentWorkflow })).started
+    ).toBe(true)
+    await waitForIdle(15_000)
+    expect(run).toHaveBeenCalledOnce()
+    expect(request).toHaveBeenCalledTimes(2)
+    const initial = JSON.parse(String(request.mock.calls[0][1]?.body))
+    expect(initial.tools).toContainEqual(
+      expect.objectContaining({
+        function: expect.objectContaining({ name: 'read_workflow_report' })
+      })
+    )
+    expect(JSON.stringify(initial.messages)).not.toContain(tail)
+    expect(String(request.mock.calls[1][1]?.body)).toContain(tail)
+    expect(desktop.questions).toHaveLength(0)
+    expect(desktop.events.slice(-3)).toMatchObject([
+      { type: 'workflow-state', workflow: { status: 'completed' } },
+      { type: 'final', text: 'Checked final reward' },
+      { type: 'done' }
+    ])
+  })
   it('hands the actual result to Codex in isolation and returns to Pi for verification', async () => {
     const run = await fake()
     request

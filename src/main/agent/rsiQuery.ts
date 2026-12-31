@@ -46,6 +46,8 @@ export function checkRsiUsage(config: RsiConfig, progress: RsiProgress): void {
 }
 export class InvalidRsiResponse extends Error {}
 export class RsiOutputLimit extends Error {}
+/** Raised before reserving tokens or contacting the model. The caller can safely repage. */
+export class RsiContextLimit extends RsiOutputLimit {}
 const malformed = defErrSimple(
   'rsi.malformed',
   '本轮回复不是完整的 JSON 对象，未执行其中的操作。请重试或简化任务。',
@@ -161,7 +163,7 @@ export function createRsiQuery(
         ? Math.min(room, infer.modelMaxTokens)
         : Math.min(limit + (infer.reasoningTokens ?? 0), infer.modelMaxTokens ?? Infinity)
     if (room < min || (role === 'trial' && room < target))
-      throw new RsiOutputLimit(formatBi(noRoom))
+      throw new RsiContextLimit(formatBi(noRoom))
     const cost = (i: number, o: number) =>
       (i * (config.inputUsdPerMillion ?? 0) + o * (config.outputUsdPerMillion ?? 0)) / 1e6
     // A truncated result is never parsed, graded or executed. Retry only this request,

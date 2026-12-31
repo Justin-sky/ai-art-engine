@@ -35,6 +35,82 @@ const input: HarnessRunInput = {
   sandboxMode: 'danger-full-access'
 }
 describe('agent workflow', () => {
+  it('passes earlier findings past 1200 characters and preserves full results past 128 KiB', async () => {
+    const w = example()
+    const first = 'section one\n'.repeat(500) + 'first tail'
+    const second = 'evidence 😄\n'.repeat(14_000) + 'second tail'
+    const runner = new AgentWorkflowRunner(w, 'long', vi.fn())
+    await runner.run(
+      input,
+      async (step) => {
+        const index = w.nodes.findIndex((n) => n.id === step.workflowNode?.nodeId)
+        if (index === 2) {
+          expect(step.task).toContain('first tail')
+          expect(step.task).toContain('read_workflow_report')
+          expect(step.task).toContain('"reportId":"step-2"')
+          const tool = runner.reports!.tool()
+          const pages: string[] = []
+          let offset = 0
+          while (offset < second.length) {
+            const response = await tool.execute('read', { reportId: 'step-2', offset })
+            const text = response.content[0].text
+            const page = text.slice(text.indexOf('\n') + 1)
+            expect(page).not.toMatch(/\p{Cs}/u)
+            pages.push(page)
+            offset += page.length
+          }
+          expect(pages.join('')).toBe(second)
+          expect(runner.reports!.read({ reportId: '../outside' }, 4096)).toContain('Unknown')
+        }
+        runner.observe({ type: 'final', text: index === 0 ? first : index === 1 ? second : 'Done' })
+      },
+      () => false
+    )
+    expect(runner.reports).toBeUndefined()
+    expect(w.status).toBe('completed')
+    expect(w.nodes[1].result).toBe(second)
+    expect(isAgentWorkflow(JSON.parse(JSON.stringify(w)))).toBe(true)
+  })
+
+  it('retains a large interim report and the full inspection index for a continuation', async () => {
+    const w = example()
+    const answer = '核实依据 Stage.cs:1\n'.repeat(12_000) + 'interim tail'
+    const ranges = Array.from({ length: 2000 }, (_, i) => `Scripts/${i}.cs lines 1-999`).join('\n')
+    const runner = new AgentWorkflowRunner(w, 'large', vi.fn())
+    await runner.run(
+      input,
+      async (step) => {
+        runner.inspectedSources(ranges)
+        runner.observe({
+          type: 'final',
+          text: step.agents ? 'WORKFLOW_PARTIAL: missing data\n\n' + answer : 'Ready'
+        })
+      },
+      () => false
+    )
+    expect(w.status).toBe('partial')
+    expect(w.nodes[1]).toMatchObject({ result: answer, inspectedSources: ranges })
+    expect(canStartWorkflow(JSON.parse(JSON.stringify(w)))).toBe(true)
+    const next = new AgentWorkflowRunner(w, 'continue', vi.fn())
+    await next.run(
+      input,
+      async (step) => {
+        if (step.agents) {
+          expect(step.task).toContain('"reportId":"current"')
+          expect(step.task).toContain('"reportId":"sources"')
+          expect(
+            next.reports?.read({ reportId: 'current', offset: answer.length - 20 }, 100)
+          ).toContain('interim tail')
+          expect(
+            next.reports?.read({ reportId: 'sources', offset: ranges.length - 30 }, 100)
+          ).toContain('1999.cs')
+        }
+        next.observe({ type: 'final', text: 'Complete' })
+      },
+      () => false
+    )
+    expect(w.status).toBe('completed')
+  })
   it('keeps a skill selection on the intended Codex step without executing catalog examples', () => {
     const flow = workflowCommand(
       '/workflow Codex: 使用工作流「数值」（game-analysis）：建画布 → 新增节点\u00a0分析当前工程 → Pi: 复核',

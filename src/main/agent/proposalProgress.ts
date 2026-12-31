@@ -22,6 +22,9 @@ export class ProposalProgress {
   get hasNewEvidence() {
     return this.fresh
   }
+  get hasReads() {
+    return this.reads.size > 0
+  }
   private readonly seen: Set<string>
   private readonly reads: Map<string, Span[]>
 

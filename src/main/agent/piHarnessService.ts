@@ -174,12 +174,7 @@ import {
   selectedWorkflowChips,
   workflowSkillIds
 } from '@shared/canvasAgentMention'
-import {
-  canStartWorkflow,
-  createAgentWorkflow,
-  WORKFLOW_RESULT_CHARS,
-  type WorkflowControl
-} from '@shared/agentWorkflow'
+import { canStartWorkflow, createAgentWorkflow, type WorkflowControl } from '@shared/agentWorkflow'
 import { AsyncSemaphore } from '@shared/asyncSemaphore'
 import { AgentWorkflowRunner } from './agentWorkflowRunner'
 import { withWorkflowCanvas } from '@shared/workflowCanvas'
@@ -2129,6 +2124,7 @@ async function executeDelegatedTask(runner: SessionRunnerState, input: HarnessRu
         : await runTeamTask({
             ...context,
             requireApplied: !!input.workflowNode,
+            workflowReports: input.workflowNode ? runner.workflow?.reports : undefined,
             onInspection: (ranges) => {
               if (runner.runId !== runId || signal.aborted || !ranges) return
               if (input.workflowNode) runner.workflow?.inspectedSources(ranges)
@@ -2168,7 +2164,7 @@ async function executeDelegatedTask(runner: SessionRunnerState, input: HarnessRu
           .slice(0, 2000),
         answer: text
           .replaceAll(runner.ssh?.root ?? workspace, PROJECT_ROOT_REF)
-          .slice(0, input.projectAgent ? WORKFLOW_RESULT_CHARS : 6000),
+          .slice(0, input.projectAgent ? 128 * 1024 : 6000),
         previouslyRead
       }
   }
@@ -3141,6 +3137,8 @@ async function executePreparedTurn(
       ]
     : [...workspaceTools, ...webSearchTools, loadToolsetTool, askUserTool, ...coordinationTools]
 
+  const reports = input.workflowNode && runner.workflow?.reports
+  if (reports?.available) allNativeTools.push(reports.tool())
   lazyManager.setNativeToolsProvider(() => governance.filterNativeTools(allNativeTools))
 
   // 首轮零延迟意图预热：仅根据用户原始任务文本匹配，避免被自动抓取的网页正文或画布上下文中的无关词汇误唤醒外部 MCP（如 rea）

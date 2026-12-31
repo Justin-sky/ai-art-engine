@@ -38,8 +38,8 @@ export interface RemoteProjectFiles {
 }
 
 const MAX_FILE = 256 * 1024
-// Bound peak memory during full UTF-8 and secret checks independently of the
-// much smaller writable overlay. Large inspected files never become writable.
+// Bound reads of unknown files before allocating buffers for UTF-8 and secret checks.
+// An already supplied, paged text proposal has a known size and is verified against it.
 const MAX_SOURCE = 32 * 1024 * 1024
 const MAX_TOTAL = 2 * 1024 * 1024
 const MAX_FILES = 64
@@ -126,7 +126,7 @@ function validateText(value: string, maxBytes: number): number {
   return Buffer.byteLength(value)
 }
 
-function validate(files: Originals, snapshot = false, pathKey = key): void {
+function validate(files: Originals, snapshot: boolean, pathKey: typeof key, paged: boolean): void {
   if (!files || typeof files !== 'object' || Array.isArray(files)) throw fail(invalid)
   const multiplier = snapshot ? 2 : 1
   const paths = Object.keys(files)
@@ -146,8 +146,8 @@ function validate(files: Originals, snapshot = false, pathKey = key): void {
     const content = files[path]
     if (snapshot && content === null) continue
     if (content === null) throw fail(invalid)
-    size += checkProjectText(content)
-    if (size > MAX_TOTAL * multiplier) throw fail(limit)
+    size += validateText(content, paged ? (snapshot ? MAX_SOURCE : Infinity) : MAX_FILE)
+    if (!paged && size > MAX_TOTAL * multiplier) throw fail(limit)
   }
 }
 
@@ -205,11 +205,14 @@ export class RsiWorkspace {
   private originals: Originals = {}
   private observed = new Map<string, { path: string; hash: string }>()
   private committing = false
+  private readonly paged: boolean
 
   constructor(
     root: string,
-    private readonly remote?: RemoteProjectFiles
+    private readonly remote?: RemoteProjectFiles,
+    options: { pagedReview?: boolean } = {}
   ) {
+    this.paged = !remote && options.pagedReview === true
     this.pathKey = remote ? (path) => path : key
     if (remote) {
       this.root = remote.root
@@ -256,7 +259,7 @@ export class RsiWorkspace {
       } else originals[path] = value
     }
     if (observed.size > MAX_DEPENDENCIES) throw fail(limit)
-    validate(originals, true, this.pathKey)
+    validate(originals, true, this.pathKey, this.paged)
     this.originals = originals
     this.observed = observed
   }
@@ -382,7 +385,7 @@ export class RsiWorkspace {
     const path = this.path(raw)
     signal.throwIfAborted()
     if (Object.hasOwn(files, path)) {
-      checkProjectText(files[path])
+      validateText(files[path], this.paged ? Infinity : MAX_FILE)
       return { path, text: files[path], observe: () => {} }
     }
     const text = await this.disk(path, undefined, MAX_SOURCE, signal)
@@ -393,7 +396,7 @@ export class RsiWorkspace {
   async original(raw: string): Promise<string | undefined> {
     const path = this.path(raw)
     if (Object.hasOwn(this.originals, path)) return this.originals[path] ?? undefined
-    const text = await this.disk(path)
+    const text = await this.disk(path, undefined, this.paged ? MAX_SOURCE : MAX_FILE)
     this.observe(path, text)
     return text
   }
@@ -401,7 +404,7 @@ export class RsiWorkspace {
   async read(raw: string, files: RsiFiles): Promise<string> {
     const path = this.path(raw)
     if (Object.hasOwn(files, path)) {
-      checkProjectText(files[path])
+      validateText(files[path], this.paged ? Infinity : MAX_FILE)
       return files[path]
     }
     const value = await this.original(path)
@@ -412,15 +415,15 @@ export class RsiWorkspace {
   async stage(files: RsiFiles, raw: string, content: string): Promise<RsiFiles> {
     if (this.committing) throw fail(conflict)
     const path = this.path(raw)
-    checkProjectText(content)
+    validateText(content, this.paged ? Infinity : MAX_FILE)
     const before = await this.original(path)
     const next = { ...files }
     if (before === content) delete next[path]
     else next[path] = content
-    validate(next, false, this.pathKey)
+    validate(next, false, this.pathKey, this.paged)
     if (before !== content && !Object.hasOwn(this.originals, path)) {
       const originals = { ...this.originals, [path]: before ?? null }
-      validate(originals, true, this.pathKey)
+      validate(originals, true, this.pathKey, this.paged)
       this.originals = originals
       this.observed.delete(this.pathKey(path))
     }
@@ -429,7 +432,7 @@ export class RsiWorkspace {
 
   async search(query: string, files: RsiFiles, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted()
-    validate(files, false, this.pathKey)
+    validate(files, false, this.pathKey, this.paged)
     const needle = query.trim().toLowerCase()
     const pathNeedle = needle.replace(/\\/g, '/')
     if (!needle || needle.length > 256) throw fail(invalid)
@@ -535,7 +538,7 @@ export class RsiWorkspace {
   }
 
   async assertFresh(files: RsiFiles, signal?: AbortSignal): Promise<void> {
-    validate(files, false, this.pathKey)
+    validate(files, false, this.pathKey, this.paged)
     await this.verify(files, false, signal)
   }
 
@@ -553,7 +556,10 @@ export class RsiWorkspace {
     for (const [path, original] of Object.entries(this.originals)) {
       signal?.throwIfAborted()
       const expected = applied && Object.hasOwn(files, path) ? files[path] : original
-      if (((await this.disk(path)) ?? null) !== expected) throw fail(conflict)
+      const bound =
+        this.paged && expected ? Math.max(MAX_FILE, Buffer.byteLength(expected)) : MAX_FILE
+      if (((await this.disk(path, undefined, bound, signal)) ?? null) !== expected)
+        throw fail(conflict)
     }
     signal?.throwIfAborted()
   }
@@ -561,7 +567,7 @@ export class RsiWorkspace {
   async commit(files: RsiFiles, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted()
     if (this.committing) throw fail(conflict)
-    validate(files, false, this.pathKey)
+    validate(files, false, this.pathKey, this.paged)
     const selected = { ...files }
     const handles: FileHandle[] = []
     const undo: Array<() => Promise<void>> = []
@@ -597,10 +603,12 @@ export class RsiWorkspace {
           size: previous.length
         }
         previous.copy(current.data)
-        if (!(await bytes(handle)).equals(previous)) throw fail(conflict)
+        // A newly created file must be in the undo journal before observing cancellation.
+        if (!(await bytes(handle, Math.max(MAX_FILE, previous.length))).equals(previous))
+          throw fail(conflict)
         undo.push(async () => {
           if (!sameFile(identity, await this.inspect(path))) throw fail(conflict)
-          const actual = await bytes(handle)
+          const actual = await bytes(handle, Math.max(MAX_FILE, current.size))
           if (!actual.equals(current.data.subarray(0, current.size))) throw fail(conflict)
           if (before === null) await unlink(absolute)
           else if (!actual.equals(previous)) await replace(handle, current, previous)

@@ -61,6 +61,76 @@ afterEach(() => {
 })
 
 describe('Host-controlled acceptance', () => {
+  it('persists paid batches across pauses, verifies every character again, then asks once', async () => {
+    const content = '新段落😄'.repeat(9000) + 'END'
+    options.config = {
+      ...options.config,
+      allowEdits: true,
+      reviewBatchChars: 8000,
+      maxTokens: 60_000
+    }
+    options.infer = async (req) => {
+      requests.push(req)
+      const draft = { answer: 'Finished', actions: [write(content)] }
+      return {
+        text: JSON.stringify(req.role === 'propose' ? draft : passed),
+        input: req.role === 'evaluate' && requests.length === 3 ? 61_000 : 80,
+        output: 100
+      }
+    }
+    const paused = await runRsiLoop(options)
+    expect(paused.progress.budget?.kind).toBe('tokens')
+    expect(paused.progress.stage).toBe('evaluate')
+    expect(requests).toHaveLength(3)
+    expect(disk()).toBe('first')
+    expect(options.approve).not.toHaveBeenCalled()
+    options.approve = vi.fn(async (_q, diff) => {
+      for (const role of ['evaluate', 'verify']) {
+        const pages = requests.filter((r) => r.role === role).map((r) => JSON.parse(r.prompt))
+        expect(pages.length).toBeGreaterThan(4)
+        expect(pages.map((p) => p.changes).join('')).toBe(diff)
+        pages.forEach((p, i) => {
+          expect(p.changes.length).toBeLessThanOrEqual(8000)
+          expect(p.batch).toMatchObject({ current: i + 1, total: pages.length })
+        })
+      }
+      expect(diff).toContain('+' + content)
+      expect(disk()).toBe('first')
+      return true
+    })
+    const resumed = await runRsiLoop({
+      ...options,
+      resume: true,
+      budget: { minutes: -1, maxTokens: -1, maxUsd: -1 }
+    })
+    expect(resumed.completed).toBe(true)
+    expect(options.approve).toHaveBeenCalledOnce()
+    expect(disk()).toBe(content)
+  })
+
+  it.each(['evaluate', 'verify'])(
+    'rejects the entire draft on a late %s batch veto',
+    async (role) => {
+      options.config = { ...options.config, allowEdits: true, maxRounds: 1 }
+      options.infer = async (req) => {
+        requests.push(req)
+        const batch = JSON.parse(req.prompt).batch
+        const result =
+          req.role === 'propose'
+            ? { answer: 'Draft', actions: [write('a'.repeat(70_000))] }
+            : req.role === role && batch?.current === 2
+              ? { score: 99, pass: false, reason: 'Missing line' }
+              : passed
+        return { text: JSON.stringify(result) }
+      }
+      const result = await runRsiLoop(options)
+      expect(result.completed).toBe(false)
+      expect(result.progress.history.at(-1)?.reason).toContain('Missing line')
+      expect(requests.filter((r) => r.role === role)).toHaveLength(3)
+      expect(options.approve).not.toHaveBeenCalled()
+      expect(disk()).toBe('first')
+    }
+  )
   it('retries a failed game replay and stages the verified result for a human without committing it', async () => {
     const verify = vi.fn().mockResolvedValueOnce('replay missed the target').mockResolvedValue('')
     const ready = vi.fn(async () => 'play candidate')
@@ -518,6 +588,45 @@ describe('Budgets and recovery', () => {
     expect(result.completed).toBe(true)
     expect(requests).toHaveLength(3)
     expect(disk()).toBe('last')
+  })
+  it('validates a legacy single-span approval and presents the same edits as two hunks', async () => {
+    const middle = Array.from({ length: 10 }, (_, i) => 'section ' + i)
+    const before = ['header', ...middle, 'footer']
+    const after = ['new header', ...middle, 'new footer']
+    writeFileSync(file, before.join('\n'))
+    options.config.allowEdits = true
+    options.infer = script({ ...answer, actions: [write(after.join('\n'))] }, passed, passed)
+    options.approve = async () => {
+      controller.abort()
+      return false
+    }
+    await expect(runRsiLoop(options)).rejects.toThrow()
+    const path = join(home, 'rsi-runs', 'task.json')
+    const state = JSON.parse(readFileSync(path, 'utf8'))
+    state.best.changes = [
+      '--- demo.txt',
+      '+++ demo.txt',
+      '@@ -1,12 +1,12 @@',
+      ...before.map((line) => '-' + line),
+      ...after.map((line) => '+' + line),
+      ''
+    ].join('\n')
+    writeFileSync(path, JSON.stringify(state))
+    const resumed = await runRsiLoop({
+      ...options,
+      resume: true,
+      signal: new AbortController().signal,
+      approve: async (_, diff) => {
+        expect(diff.match(/^@@ /gm)).toHaveLength(2)
+        expect(diff).not.toContain('section 5')
+        expect(diff).toContain('-header\n+new header')
+        expect(diff).toContain('-footer\n+new footer')
+        return true
+      }
+    })
+    expect(resumed.completed).toBe(true)
+    expect(requests).toHaveLength(3)
+    expect(disk()).toBe(after.join('\n'))
   })
   it('refuses to show an outdated diff or write a different candidate after recovery', async () => {
     options.config.allowEdits = true
