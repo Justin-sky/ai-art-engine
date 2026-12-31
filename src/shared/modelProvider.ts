@@ -54,6 +54,8 @@ export const MARTLLM_DEFAULT_BASE_URL = 'https://api.martllm.com/v1'
 export const LOOPLING_DEFAULT_BASE_URL = 'https://loopling.ai/v1'
 /** HaryAI（第三方中转网关；图片与视频） */
 export const HARYAI_DEFAULT_BASE_URL = 'https://api.haryai.com/v1'
+/** AI API（aiapi.network，多厂商模型 API，OpenAI 兼容；文本 / 图片） */
+export const AIAPI_NETWORK_DEFAULT_BASE_URL = 'https://api.aiapi.network/v1'
 /** Hyper3D Rodin（3D 模型生成） */
 export const HYPER3D_DEFAULT_BASE_URL = 'https://api.hyper3d.com/api/v2'
 /** Luma Genie（Dream Machine，3D 模型生成） */
@@ -121,6 +123,7 @@ export type ModelProviderKind =
   | 'atlascloud'
   | 'martllm'
   | 'haryai'
+  | 'aiapi-network'
   | 'tripo'
   | 'meshy'
   | 'hyper3d'
@@ -348,6 +351,12 @@ export const MODEL_PROVIDER_KINDS: readonly ModelProviderKindMeta[] = [
     label: 'HaryAI',
     defaultBaseUrl: HARYAI_DEFAULT_BASE_URL,
     credentialsUrl: 'https://haryai.com/en/dashboard'
+  },
+  {
+    id: 'aiapi-network',
+    label: 'AI API (aiapi.network)',
+    defaultBaseUrl: AIAPI_NETWORK_DEFAULT_BASE_URL,
+    credentialsUrl: 'https://aiapi.network/keys'
   },
   {
     id: 'tripo',

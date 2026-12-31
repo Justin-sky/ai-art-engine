@@ -762,6 +762,7 @@ export default {
         martllm: 'Get MartLLM API key (starts with mart_):',
         loopling: 'Get loopling API key (starts with lpl_):',
         haryai: 'Get HaryAI API key:',
+        'aiapi-network': 'Get AI API (aiapi.network) API key (starts with aiapi_):',
         tripo: 'Get Tripo API key:',
         hyper3d: 'Get Rodin (Hyper3D) API key:',
         luma: 'Get Luma AI API key:',
@@ -984,6 +985,11 @@ export default {
           'HaryAI images (Seedream, Nano Banana, GPT-Image): a third-party gateway; the catalog comes from GET /v1/models. Text to image via /v1/images/generations, reference images via /v1/images/edits.',
         video:
           'HaryAI video (Seedance, Kling): a third-party gateway; the catalog comes from GET /v1/models. Text to video, first / first + last frame and references, depending on the model. Async submit in the Ark format, then polling.'
+      },
+      aiapiNetworkModalityHint: {
+        text: 'AI API (aiapi.network, OpenAI-compatible): /v1/chat/completions; catalog from GET /v1/models (needs a key).',
+        image:
+          'AI API (aiapi.network) images: POST /v1/images/generations from text, /v1/images/edits with reference images. Ratios, resolutions and the number of references depend on the model.'
       },
       typesafeModalityHint: {
         decisions:
