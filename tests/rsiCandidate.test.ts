@@ -1,3 +1,4 @@
+import { LiveSteering } from '../src/main/agent/liveSteering'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -172,5 +173,125 @@ describe('resumable RSI proposals', () => {
     query.mockResolvedValueOnce({ actions: [read, edit('missing', 'replacement')] })
     await expect(propose(input)).rejects.toBeInstanceOf(InvalidRsiResponse)
     expect(steps).toHaveLength(0)
+  })
+})
+
+describe('progress-driven external proposals', () => {
+  beforeEach(() => {
+    input.continueWhileProgress = true
+  })
+
+  it('remembers old ranges across prompt eviction and a budget pause past the sixth request', async () => {
+    writeFileSync(join(root, 'demo.txt'), 'a'.repeat(42000))
+    for (let offset = 0; offset < 42000; offset += 6000)
+      query.mockResolvedValueOnce({ actions: [{ ...read, offset }] })
+    query.mockResolvedValueOnce({ actions: [read] }).mockRejectedValueOnce(new Error('budget'))
+    await expect(propose(input)).rejects.toThrow('budget')
+    const resume = JSON.parse(JSON.stringify(steps.at(-1)))
+    expect(resume).toMatchObject({ turn: 9, activity: { idle: 1 } })
+    expect(resume.evidence.join('').length).toBeLessThanOrEqual(18000)
+    expect(JSON.stringify(resume.activity)).not.toContain('a'.repeat(100))
+    query
+      .mockResolvedValueOnce({ actions: [{ ...read, path: './demo.txt', offset: 1000 }] })
+      .mockResolvedValueOnce({ actions: [{ ...read, offset: 42000 }] })
+      .mockResolvedValueOnce({ answer: 'Done' })
+    expect((await propose({ ...input, resume })).answer).toBe('Done')
+    expect(steps.map((s) => s.activity?.idle)).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 2, 3])
+    expect(query.mock.calls.at(-1)?.[1]).toContain('No further actions')
+    expect(query.mock.calls.map((c) => c[1]).join('')).not.toMatch(/6 requests|Last request/)
+  })
+
+  it('counts batches, deduplicates hits across queries, and resets on new evidence', async () => {
+    const search = (q: string) => ({ op: 'search', query: q })
+    vi.spyOn(input.ws, 'search')
+      .mockResolvedValueOnce('x:1: alpha\nx:2: beta')
+      .mockResolvedValueOnce('x:2: beta\nx:1: different snippet')
+      .mockResolvedValueOnce('')
+      .mockResolvedValueOnce('x:3: gamma')
+      .mockResolvedValue('')
+    for (const actions of [
+      [search('a')],
+      [search('beta')],
+      [search('nothing'), { op: 'read', path: 'missing' }],
+      [search('gamma')],
+      [search('empty')],
+      [search('empty again')],
+      [search('empty'), search('empty')]
+    ])
+      query.mockResolvedValueOnce({ actions, progress: 'I found something.' })
+    query.mockResolvedValueOnce({ answer: 'Finished from evidence.' })
+    await propose(input)
+    expect(steps.map((s) => s.activity?.idle)).toEqual([0, 1, 2, 0, 1, 2, 3])
+    expect(query.mock.calls.at(-1)?.[1]).toContain('No further actions')
+  })
+
+  it('does not execute more tools if the agent ignores the summary-only request', async () => {
+    query
+      .mockResolvedValueOnce({ actions: [read] })
+      .mockResolvedValueOnce({ actions: [read] })
+      .mockResolvedValueOnce({ actions: [read] })
+      .mockResolvedValueOnce({ actions: [read] })
+      .mockResolvedValueOnce({ actions: [edit('first', 'bad')], answer: 'changed' })
+    await expect(propose(input)).rejects.toThrow(/连续 3|3 batches/)
+    expect(query).toHaveBeenCalledTimes(5)
+    expect(tool.mock.calls.some(([event]) => event.name === 'edit')).toBe(false)
+    expect(readFileSync(join(root, 'demo.txt'), 'utf8')).toBe('first')
+  })
+
+  it('counts only net new edit states and rejects invalid stored activity', async () => {
+    for (const content of ['first', 'A', 'B', 'A', 'B', 'B'])
+      query.mockResolvedValueOnce({ actions: [{ op: 'write', path: 'demo.txt', content }] })
+    query.mockResolvedValueOnce({ answer: 'Proposed change' })
+    const candidate = await propose(input)
+    expect(steps.map((s) => s.activity?.idle)).toEqual([1, 0, 0, 1, 2, 3])
+    expect(candidate.files['demo.txt']).toBe('B')
+    const resume = { ...steps.at(-1)!, activity: { idle: -1, seen: [], reads: [] } }
+    await expect(propose({ ...input, resume })).rejects.toBeInstanceOf(InvalidRsiResponse)
+    expect(query).toHaveBeenCalledTimes(7)
+  })
+})
+
+describe('live proposal steering', () => {
+  it('keeps a finished tool, skips the rest of its obsolete batch and continues the same draft', async () => {
+    const steering = new LiveSteering()
+    const local = vi.fn<RsiQuery>()
+    const staged = { op: 'write', path: 'other.txt', content: 'saved' }
+    local
+      .mockResolvedValueOnce({
+        actions: [staged, read, edit('first', 'wrong')],
+        answer: 'outdated'
+      })
+      .mockResolvedValueOnce({ answer: 'corrected' })
+    vi.spyOn(input.ws, 'read').mockImplementationOnce(async () => {
+      steering.receive('skip the final edit')
+      return 'first'
+    })
+    const result = await propose({ ...input, query: Object.assign(local, { steering }) })
+    expect(result.answer).toBe('corrected')
+    expect(result.evidence).toContain('read demo.txt 0/5\nfirst')
+    expect(result.files).toEqual({ 'other.txt': 'saved' })
+    expect(local.mock.calls[1][2]).toMatchObject({ stagedFiles: ['other.txt'] })
+    expect(tool.mock.calls.some(([e]) => e.name === 'edit')).toBe(false)
+  })
+  it('allows a new direction even when an idle proposal was about to close', async () => {
+    const steering = new LiveSteering()
+    const local = vi.fn<RsiQuery>()
+    for (let i = 0; i < 3; i++)
+      local.mockResolvedValueOnce({ actions: [{ op: 'read', path: 'missing' }] })
+    local
+      .mockImplementationOnce(async () => {
+        steering.receive('check demo')
+        return { answer: 'not found' }
+      })
+      .mockResolvedValueOnce({ actions: [read] })
+      .mockResolvedValueOnce({ answer: 'found' })
+    const candidate = await propose({
+      ...input,
+      continueWhileProgress: true,
+      query: Object.assign(local, { steering })
+    })
+    expect(candidate.answer).toBe('found')
+    expect(local.mock.calls[3][1]).toContain('No further actions')
+    expect(local.mock.calls[4][1]).not.toContain('No further actions')
   })
 })

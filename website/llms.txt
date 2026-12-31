@@ -46,6 +46,7 @@
 - [Short Drama & AI Comic Drama Guide (EN)](https://justin-sky.github.io/ai-art-engine/guide-short-video.en.html): End-to-end 5-stage AI Comic Drama production tutorial.
 - [Video Generation & Forensic Remake Guide (EN)](https://justin-sky.github.io/ai-art-engine/guide-video.en.html): Multi-reference video nodes and 2-node `semantic.analyze` → `semantic.rebuild` video cloning.
 - [MCP Server & External Agent Guide (EN)](https://justin-sky.github.io/ai-art-engine/guide-mcp.en.html): Connecting Claude Code, Cursor, and Codex to all 102 MCP tools (`/mcp` + `/mcp/blender`).
+- [SSH workspaces in AI Chat (EN)](https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html) — Add or import hosts, verify the server fingerprint, browse SFTP directories and approve remote changes.
 - [Playable HTML5 Game Guide (EN)](https://justin-sky.github.io/ai-art-engine/guide-gameplay.en.html): Building headless-Chromium verified playable HTML5 games and game systems.
 - [ComfyUI Integration Guide (EN)](https://justin-sky.github.io/ai-art-engine/guide-comfyui.en.html): Connecting local/remote ComfyUI workflows and `comfy-api-proxy`.
 - [NewAPI Relay Gateway Guide (EN)](https://justin-sky.github.io/ai-art-engine/guide-newapi.en.html): Connecting self-hosted OpenAI-compatible gateways.
@@ -65,6 +66,7 @@
 - [AI 漫剧 / 短剧全流程教程](https://justin-sky.github.io/ai-art-engine/guide-short-video.html)
 - [自由画布视频与逆向复刻教程](https://justin-sky.github.io/ai-art-engine/guide-video.html)
 - [MCP 接入教程（Claude Code / Cursor / Codex）](https://justin-sky.github.io/ai-art-engine/guide-mcp.html)
+- [在 AI 对话中使用 SSH 工作目录](https://justin-sky.github.io/ai-art-engine/guide-ssh.html) — 手动添加或批量导入 SSH 主机、核对指纹、浏览 SFTP 目录和审批远程改动。
 - [可玩 HTML5 游戏原型教程](https://justin-sky.github.io/ai-art-engine/guide-gameplay.html)
 - [ComfyUI 接入教程](https://justin-sky.github.io/ai-art-engine/guide-comfyui.html)
 - [NewAPI 中转网关教程](https://justin-sky.github.io/ai-art-engine/guide-newapi.html)

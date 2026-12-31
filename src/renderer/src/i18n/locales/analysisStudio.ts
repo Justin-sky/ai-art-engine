@@ -1,0 +1,197 @@
+import type { Lang } from '@shared/gameAssets/analysis/contract'
+const messages = {
+  campaign: ['逐波战役', 'Campaign replay'],
+  levels: ['关卡分析', 'Levels'],
+  canvasLevels: ['分析当前节点的关卡', 'Analyze levels from canvas'],
+  connectLevels: [
+    '请先连接数值系统节点，或打开分析项目并导入关卡。',
+    'Connect a numerical node, or open a project and import levels.'
+  ],
+  parameterFilter: ['搜索参数名称或 ID', 'Filter parameter name or ID'],
+  resolved: ['构筑后', 'After build'],
+  base: ['基础输入', 'Base input'],
+  cached: ['公式数值缓存', 'Numeric formula cache'],
+  exact: ['超大整数仅展示原值', 'Large integers are read-only'],
+  normalized: ['已规范化的表格单元', 'Normalized cells'],
+  files: ['份文件', 'files'],
+  datasets: ['全量数值表', 'Data tables'],
+  config: ['客户端配置', 'Client data'],
+  design: ['策划表', 'Design sheets'],
+  rows: ['含数值行', 'Numeric rows'],
+  columns: ['字段', 'Fields'],
+  cellCount: ['数值项', 'Numeric cells'],
+  numericStrings: ['数字文本', 'Numeric strings'],
+  unresolved: ['未转换', 'Unresolved'],
+  search: ['筛选表名或路径', 'Filter tables or paths'],
+  field: ['筛选字段路径', 'Filter field paths'],
+  row: ['行号或 ID', 'Row number or ID'],
+  location: ['位置', 'Location'],
+  original: ['原始值', 'Raw value'],
+  map: ['映射', 'Map'],
+  add: ['新建输入', 'Add input'],
+  scope: ['模型范围与假设', 'Scope and assumptions'],
+  distinct: [
+    '数据按来源分开，配置与策划表可能重复。ID 和数字文本也计入数值项。',
+    'Layers can overlap. Counts include identifiers and numeric strings.'
+  ],
+  curve: ['按源行顺序', 'In source order'],
+  sourceIndex: [
+    '配置行从 0 开始，工作表行从 1 开始。',
+    'Config rows start at 0. Worksheet rows start at 1.'
+  ],
+  spreadsheetFormulas: ['表格公式（未执行）', 'Unevaluated formulas'],
+  warning: ['警告', 'Warning'],
+  summary: ['字段分布', 'Distribution'],
+  previous: ['上一页', 'Previous'],
+  next: ['下一页', 'Next'],
+  events: ['事件', 'Events'],
+  native: ['已载入项目模型', 'Loaded project models'],
+  analysis: ['游戏分析', 'Game analysis'],
+  new: ['新建项目', 'New project'],
+  home: ['项目库', 'Library'],
+  open: ['打开项目', 'Open project'],
+  sample: ['按名称生成', 'Create by title'],
+  intro: ['从游戏名称或本地仓库开始', 'Start with a game title or local repository'],
+  lead: [
+    '生成可编辑的数值模型，跟踪参数如何影响玩法、构筑和资源收支。',
+    'Create editable models and trace how parameters affect gameplay, builds and resource flows.'
+  ],
+  title: ['游戏名称', 'Game title'],
+  eg: ['例如 寻道大千、Slay the Spire、模拟城市', 'Try Slay the Spire, Forza or SimCity'],
+  clues: ['玩法线索（可选）', 'Gameplay hints (optional)'],
+  hint: ['例如 回合制、卡组构筑、资源生产', 'e.g. turn based, deck building, production'],
+  primary: ['主玩法', 'Primary genre'],
+  auto: ['自动识别', 'Detect automatically'],
+  create: ['生成并模拟', 'Create & simulate'],
+  folder: ['选择仓库目录', 'Choose folder'],
+  archive: ['导入 ZIP', 'Import ZIP'],
+  fromRepo: ['从本地游戏仓库提取', 'Extract local project data'],
+  readOnly: [
+    '只读扫描，不执行代码。目录名可代替游戏名。仅在本机保存数值、字段与相对路径。',
+    'Read-only scan with no code execution. The folder name can supply the title. Values, fields and relative paths stay on this device.'
+  ],
+  formats: [
+    '支持 JSON、CSV、XLSX、YAML、XML、Unity 资源和部分脚本常量。单文件 16 MiB，总计 256 MiB，最多 20 万条。',
+    'JSON, CSV, XLSX, YAML, XML, Unity assets and selected script constants. 16 MiB per file, 256 MiB total, up to 200,000 values.'
+  ],
+  estimates: [
+    '模板中的规则与未映射数值均为假设。请用项目配置或实测记录校准。',
+    'Template rules and unlinked defaults are assumptions. Calibrate with configuration or observations.'
+  ],
+  ai: [
+    '使用已配置的文本模型识别玩法，仅发送名称与线索，可能产生费用',
+    'Identify using the configured text model. Only the title and hints are sent. Charges may apply.'
+  ],
+  recent: ['本机项目', 'Local projects'],
+  copy: ['另存副本', 'Duplicate'],
+  delete: ['删除', 'Delete'],
+  discard: ['确认删除本机副本', 'Confirm local deletion'],
+  cancel: ['取消', 'Cancel'],
+  back: ['返回项目', 'Resume'],
+  retry: ['重试', 'Retry'],
+  repo: ['仓库数值', 'Repository'],
+  impact: ['联动分析', 'Impact'],
+  overview: ['联动总览', 'Overview'],
+  build: ['流派与羁绊', 'Builds & synergies'],
+  numbers: ['数值与公式', 'Formulas'],
+  world: ['场景回放', 'Replay'],
+  economy: ['经济循环', 'Economy'],
+  calibration: ['实测校准', 'Calibration'],
+  tune: ['平衡调优', 'Tuning'],
+  run: ['联动模拟', 'Simulate'],
+  stop: ['停止', 'Stop'],
+  busy: ['计算中', 'Running'],
+  scan: ['扫描中', 'Scanning'],
+  seed: ['随机种子', 'Seed'],
+  save: ['已保存至本机', 'Saved locally'],
+  saving: ['保存中', 'Saving'],
+  failed: ['保存失败，请导出 JSON', 'Save failed. Export JSON now.'],
+  loading: ['读取中', 'Loading'],
+  export: ['导出项目', 'Export project'],
+  report: ['导出报告', 'Report'],
+  publish: ['添加至画布', 'Add to canvas'],
+  published: ['新节点已添加至画布', 'Nodes added to canvas'],
+  source: ['识别依据', 'Recognition'],
+  inference: ['已提取', 'Extracted'],
+  links: ['已映射', 'Mapped'],
+  inputs: ['输入参数', 'Parameters'],
+  assumed: ['假设', 'Assumed'],
+  configured: ['配置', 'Config'],
+  observed: ['实测', 'Observed'],
+  loadout: ['当前构筑', 'Active build'],
+  opponent: ['对手', 'Opponent'],
+  formula: ['公式结果', 'Formula outputs'],
+  bindings: ['场景参数映射', 'Scene bindings'],
+  unlinked: ['使用场景默认值', 'Scene default'],
+  process: ['流程成功率', 'Process success'],
+  trials: ['次采样', 'trials'],
+  score: ['场景得分', 'Scene score'],
+  synergies: ['已激活羁绊', 'Active synergies'],
+  transactions: ['经济交易', 'Transactions'],
+  balance: ['期末余额', 'Closing balances'],
+  scene: ['场景模拟', 'Scene simulation'],
+  details: ['查看详情', 'Details'],
+  none: ['无', 'None'],
+  flow: ['联动路径', 'Model links'],
+  why: [
+    '构筑和公式向场景提供输入。经济模型独立调用数值流程，场景得分与流程成功率分开计算。',
+    'Builds and formulas supply scene inputs. The economy calls numerical processes separately. Scene score and process success are distinct.'
+  ],
+  edit: [
+    '修改参数会重新模拟，原始仓库保持不变。',
+    'Editing reruns the model. Repository files stay untouched.'
+  ],
+  measure: ['目标指标', 'Metric'],
+  goal: ['目标值', 'Target'],
+  low: ['下界', 'Minimum'],
+  high: ['上界', 'Maximum'],
+  steps: ['候选数', 'Candidates'],
+  samples: ['每点采样', 'Samples per point'],
+  integer: ['整数', 'Integer'],
+  start: ['搜索最接近目标的值', 'Find closest value'],
+  fork: ['以推荐值新建副本', 'Apply in a copy'],
+  tuneGuide: [
+    '在同一组种子上比较各候选值的均值。最多 101 个候选值，总采样预算为 3,000 次。',
+    'Compare means with common seeds. Up to 101 values and 3,000 trials total.'
+  ],
+  flat: [
+    '区间内没有观察到指标变化，请检查参数关联或扩大范围。',
+    'No observed change. Check links or widen the range.'
+  ],
+  noGain: ['没有候选值比当前值更接近目标。', 'No candidate improves on the baseline.'],
+  current: ['当前值', 'Baseline'],
+  best: ['最接近目标', 'Closest candidate'],
+  rejected: ['无效候选', 'Invalid candidates'],
+  mean: ['均值', 'Mean'],
+  value: ['参数值', 'Value'],
+  error: ['目标偏差', 'Distance to target'],
+  review: ['查看映射', 'Review mappings'],
+  total: ['数值', 'values'],
+  binding: ['场景输入', 'Scene input'],
+  battle: ['战斗', 'Battle'],
+  race: ['竞速', 'Race'],
+  rhythm: ['节奏', 'Rhythm'],
+  cards: ['卡牌', 'Cards'],
+  story: ['选择与分支', 'Branching'],
+  remove: ['清除', 'Clear'],
+  noValues: [
+    '未提取到数值，请在仓库页检查文件状态。当前使用模板。',
+    'No numeric values found. Review file status. Template values are active.'
+  ],
+  repoGap: [
+    '部分文件或表达式未读取，详情见仓库数值。',
+    'Some files or expressions could not be read. See Repository.'
+  ],
+  directoryNote: [
+    '目录与压缩包会沿用上方名称、线索和主玩法。',
+    'Folder and ZIP imports use the title, hints and genre above.'
+  ],
+  changeGenre: ['重新选择玩法并生成副本', 'Change genre in a new copy'],
+  confirmReset: [
+    '新副本沿用仓库数据，重建玩法模板。已导入的原生模型会保留。',
+    'The copy reuses repository data and rebuilds templates. Imported models are retained.'
+  ],
+  notSaved: ['当前更改未保存，请先导出项目。', 'Unsaved changes. Export the project first.']
+} as const
+export type AnalysisText = keyof typeof messages
+export const analysisText = (id: AnalysisText, lang: Lang) => messages[id][lang === 'zh' ? 0 : 1]

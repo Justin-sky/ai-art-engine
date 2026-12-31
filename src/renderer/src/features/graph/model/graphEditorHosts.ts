@@ -61,6 +61,8 @@ export interface GraphEditorHostApi {
    * 返回新节点 id；节点类型未注册或宿主不支持时返回 null。
    */
   addNode?: (input: GraphEditorAddNodeInput) => string | null
+  /** Append one disconnected, internally linked fragment as a single undoable edit. */
+  appendSubgraph?: (fragment: Pick<GraphDocument, 'nodes' | 'edges'>) => boolean
   /** 连接图上已有两个节点（自动匹配兼容端口） */
   connectNodes?: (
     sourceId: string,

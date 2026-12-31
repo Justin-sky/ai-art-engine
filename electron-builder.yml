@@ -13,14 +13,13 @@ afterPack: scripts/adhoc-sign-mac.cjs
 # 主应用为纯 JS（无 node-gyp 原生模块），无需为 Electron 重建。
 npmRebuild: false
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!electron.vite.config.*'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-  - '!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml}'
-  - '!{dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{*.code-workspace}'
-  - '!{.github,.git}'
+  # Only ship the three Vite outputs. electron-builder adds production dependencies separately.
+  # An exclusion-only list also pulls in local config, previous builds and crash dumps.
+  - 'out/main/**'
+  - 'out/preload/**'
+  - 'out/renderer/**'
+  - 'package.json'
+  - 'LICENSE'
   # ---- 已内联打进 out/main/index.js 或未启用的云端可选依赖，避免打进 asar ----
   - '!node_modules/@earendil-works/**'
   - '!node_modules/chokidar/**'
@@ -30,14 +29,6 @@ files:
   - '!node_modules/@aws-sdk/credential-provider-*/**'
   - '!node_modules/@aws-sdk/token-providers/**'
   - '!node_modules/@aws-sdk/nested-clients/**'
-  # out 残留与 asar 内重复/开发文件
-  - '!resources/**'
-  - '!{tests,examples,promotion,website,docs,scripts,packages}/**'
-  - '!{glama.json,server.json,oss-website.example.json}'
-  - '!tmp-*.json'
-  - '!*.tsbuildinfo'
-  - '!*.log'
-  - '!.aiartengine-tmp'
 # onnxruntime-node 含预编译 .node 原生模块（N-API，无需 electron-rebuild），
 # 但 .node 文件不能直接从 asar 内 dlopen——需解包到 app.asar.unpacked 供加载。
 asarUnpack:

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { defErrSimple, fail } from '@shared/errors/appError'
 import { sanitizeToolCardText } from '@shared/piToolCard'
+import { isSshWorkspace } from '@shared/sshWorkspace'
 import type { RsiLesson, RsiLibrary, RsiLibraryAction, RsiProgress, RsiStrategy } from '@shared/rsi'
 import { readJsonFile, writeJsonAtomic } from '../repositories/jsonFile'
 
@@ -137,8 +138,12 @@ export class RsiLearning {
 
   constructor(home: string, workspace: string) {
     if (!home.trim() || !workspace.trim()) throw fail(invalidStore)
-    const root = existsSync(workspace) ? realpathSync.native(workspace) : resolve(workspace)
-    this.scope = digest(process.platform === 'win32' ? root.toLowerCase() : root)
+    // SSH grants are stable identifiers, independent of this process's local cwd.
+    if (isSshWorkspace(workspace)) this.scope = digest(workspace)
+    else {
+      const root = existsSync(workspace) ? realpathSync.native(workspace) : resolve(workspace)
+      this.scope = digest(process.platform === 'win32' ? root.toLowerCase() : root)
+    }
     this.path = join(home, 'rsi', this.scope + '.json')
   }
 

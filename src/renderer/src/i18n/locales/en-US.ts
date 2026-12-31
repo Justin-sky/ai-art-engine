@@ -1858,7 +1858,7 @@ export default {
         'Full Access enabled and allowed (the mode button below is now Full Access)',
       approvalRejected: 'Rejected',
       /** 本轮已结束 / 进程已换：请求失效且未放行 */
-      approvalExpired: 'The run ended, so this request expired (nothing was allowed)',
+      approvalExpired: 'This request expired. Nothing was approved.',
       approvalOnceHint:
         '“Allow once” covers this single call; “Always allow” permits all subsequent authorizations in this project and switches the mode button below to Full Access (you can switch back anytime).',
       sandboxBlockedTitle: 'Operation blocked under Restricted Sandbox mode',
@@ -1885,6 +1885,7 @@ export default {
       queueSendNowTitle: 'Interrupt the current run and send this immediately',
       queueRemoveTitle: 'Remove from queue',
       queueForcing: 'Interrupting…',
+      queueSteering: 'Awaiting steering confirmation…',
       scrollToBottom: 'Scroll to bottom',
       resizeProjects: 'Drag to resize projects, double-click to reset',
       resizePreview: 'Drag to resize the right pane, double-click to reset',
@@ -2281,11 +2282,12 @@ export default {
       slashExportDesc: 'Export current session log bundle as .zip',
       steerNow: '⚡ Steer Live',
       steerNowTitle:
-        'Inject instruction into the running Agent immediately without aborting the turn',
-      queueSteerNowTitle:
-        'Inject this queued message into the running Agent immediately without aborting',
-      steeredBadge: '⚡ Live Steered',
-      steeredStatus: '⚡ Injected live steering instruction into the active turn',
+        'Keep the current progress and prioritize this instruction after the current request',
+      queueSteerNowTitle: 'Send this queued message to the running agent without stopping the task',
+      steeredBadge: '⚡ Steering received',
+      steeredStatus: '⚡ Steering received. It will take priority after the current request.',
+      steerFailed: 'Steering was not confirmed. Your draft has been kept.',
+      queueSteerFailed: 'Steering was not confirmed. The message is still queued.',
       canvasEventBannerTitle: 'Canvas Event',
       canvasEventErrorTitle: 'Canvas Execution Error',
       canvasEventFinishedTitle: 'Canvas Workflow Finished',

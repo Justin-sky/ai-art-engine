@@ -84,6 +84,7 @@ export const IpcChannels = {
   PROJECT_OPEN: 'project:open',
   PROJECT_RESTORE_LAST: 'project:restore-last',
   CHAT_PROJECT_IS_DIRECTORY: 'chat-project:is-directory',
+  SSH_WORKSPACE: 'chat-project:ssh',
   PROJECT_SAVE: 'project:save',
   PROJECT_GET_RECENT: 'project:get-recent',
   PROJECT_REMOVE_RECENT: 'project:remove-recent',
@@ -1006,6 +1007,8 @@ export interface AskUserQuestion {
   question: string
   /** Host-generated canvas change. Show literal arguments and only the supplied choices. */
   canvasApproval?: boolean
+  /** Literal SSH command or diff. Require a per-operation decision. */
+  sshApproval?: boolean
   /** 可选选项（建议 2–6 项）；缺省时渲染层提供默认按钮（继续 / 取消） */
   options?: string[]
   /** 附加说明（可选） */
@@ -1197,6 +1200,8 @@ export interface HarnessRunInput {
   /** Locally resolved scope of a private bot turn. Never supplied by the message sender. */
   botScope?: string
   agentWorkflow?: import('./agentWorkflow').AgentWorkflow
+  /** Approved per-step snapshots for this run only. Never save them on a workflow or template. */
+  workflowCanvas?: Record<string, string>
   /** Only assigned by the main process during execution. */
   workflowNode?: {
     workflowId: string
@@ -1205,6 +1210,7 @@ export interface HarnessRunInput {
     maxSubagents?: number
     permission?: import('./agentWorkflow').WorkflowPermission
     previousWorkers?: import('./agentWorkflow').WorkflowWorker[]
+    canvasData?: string
   }
   gameDevelopment?: GameBinding
   agents?: import('./agents').AgentPlan
@@ -1789,6 +1795,8 @@ export interface OpenHarnessFileResult {
 
 /** 盘中实时转向（Mid-Turn Live Steering）请求 */
 export interface SteerHarnessTurnInput {
+  /** Reject stale clicks from an earlier task in the same session. */
+  runId?: string
   /** 要立即注入当前运行轮次或目标子代理的纠偏指令文本 */
   text?: string
   /** 可选：指定向某个可续跑子代理（continuable subagent）注入指令 */
@@ -1801,7 +1809,7 @@ export interface SteerHarnessTurnInput {
 
 export interface SteerHarnessTurnResult {
   ok: boolean
-  /** true = 已直接注入正在运行的 Turn / 子代理；false = 当前空闲，已降级为常规发送 */
+  /** Accepted by the live task. Rejection does not enqueue or abort anything. */
   steered?: boolean
   started?: boolean
   error?: string
@@ -1976,8 +1984,9 @@ export type HarnessEventCore =
       type: 'schedule'
       schedules: HarnessScheduleView[]
     }
+  | { type: 'prompt_expired'; requestId: string }
   | {
-      /** 盘中实时转向已生效事件 */
+      /** Acknowledged by the running task. The current request may still be in flight. */
       type: 'steered'
       text?: string
       targetSessionId?: string
@@ -2204,6 +2213,9 @@ export interface StudioApi {
   openProject: (projectJsonPath: string) => Promise<OpenProjectResult>
   restoreLastProject: () => Promise<OpenProjectResult | null>
   isChatProjectDirectory: (path: string) => Promise<boolean>
+  sshWorkspace: (
+    input: import('./sshWorkspace').SshRequest
+  ) => Promise<import('./sshWorkspace').SshResult>
   saveProject: (config: ProjectConfig) => Promise<void>
   getRecentProjects: () => Promise<string[]>
   /** 仅从最近列表移除，不删除工程文件 */

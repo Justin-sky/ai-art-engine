@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline'"
+  />
+  <title>INTL · Unity 逐帧对照</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      padding: 28px;
+      max-width: 1170px;
+      background: #0d1623;
+      color: #e2ebf7;
+      font:
+        15px/1.55 system-ui,
+        'Microsoft YaHei',
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    h1 {
+      font-size: 27px;
+      letter-spacing: 0.03em;
+      margin: 6px 0;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 0 0 12px;
+    }
+    p {
+      margin: 8px 0 16px;
+      color: #a9b8cc;
+    }
+    b {
+      color: #7cdbca;
+    }
+    header,
+    .row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    section {
+      background: #142235;
+      border: 1px solid #2b4056;
+      padding: 20px;
+      border-radius: 12px;
+    }
+    select,
+    button {
+      max-width: 100%;
+      font: inherit;
+      color: inherit;
+      background: #1b3047;
+      border: 1px solid #43617f;
+      border-radius: 7px;
+      padding: 6px 13px;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #244866;
+    }
+    button:disabled {
+      opacity: 0.35;
+    }
+    #play {
+      background: #76e0cb;
+      color: #0c2530;
+      font-weight: 700;
+    }
+    input {
+      accent-color: #71daca;
+      width: 100%;
+      cursor: pointer;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 16px;
+      margin-top: 16px;
+    }
+    svg {
+      width: 100%;
+      display: block;
+      margin: 8px auto;
+      max-height: 438px;
+    }
+    #labels {
+      color: #99b3cd;
+      display: flex;
+      justify-content: center;
+      gap: 22px;
+    }
+    #labels span:first-child {
+      color: #7deada;
+    }
+    #labels span:last-child {
+      color: #ffcb7a;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    td,
+    th {
+      padding: 9px 3px;
+      text-align: right;
+      border-bottom: 1px solid #304155;
+    }
+    th {
+      color: #9eb3cc;
+      font-weight: 500;
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+    }
+    small {
+      font-size: 13px;
+      color: #a8bdd2;
+    }
+    #frame {
+      font-family: monospace;
+      font-size: 18px;
+    }
+    .meter {
+      color: #82e6d1;
+    }
+    #events {
+      height: 35px;
+      max-height: none;
+      margin: 0;
+    }
+    .note {
+      font-size: 13px;
+      border-left: 2px solid #43617f;
+      padding-left: 12px;
+      margin-top: 20px;
+    }
+    .tools {
+      margin-top: 12px;
+    }
+    .log {
+      margin-top: 17px;
+    }
+    #scope {
+      max-width: 760px;
+    }
+    #flag {
+      color: #86e7c6;
+    }
+    a {
+      color: #b5daff;
+    }
+    @media (max-width: 760px) {
+      body {
+        padding: 12px;
+      }
+      section {
+        padding: 14px;
+      }
+      main {
+        grid-template-columns: 1fr;
+      }
+      select {
+        width: 100%;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <b>CLIENTDEV_2021　/　INTL</b>
+      <h1>Unity 逐帧对照</h1>
+    </div>
+    <strong id="flag"></strong>
+  </header>
+  <p id="scope">
+    本地受控交战与拾取测试。发射、移动和基础伤害调用客户端战斗组件。发射口沿固定路线移动，靶标和碰撞体由测试设置。未登录游戏，缺少服务端整场对局。
+  </p>
+  <div class="row">
+    <select id="kind" aria-label="测试类型">
+      <option value="wave">首波空中交战</option>
+      <option value="shot">直射弹幕</option>
+      <option value="item">拾取与吸附</option></select
+    ><select id="list" aria-label="样本"></select
+    ><small id="count"></small>
+  </div>
+  <main>
+    <section>
+      <div class="row"><strong id="frame"></strong><small id="time"></small></div>
+      <svg
+        id="field"
+        viewBox="0 0 440 420"
+        aria-label="战斗平面，青色为 Unity，金色为空心模拟标记"
+      ></svg>
+      <div id="labels"><span>● Unity 实测</span><span>◎ 分析器</span></div>
+    </section>
+    <section>
+      <h2>当前帧</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>指标</th>
+            <th>Unity</th>
+            <th>分析器</th>
+          </tr>
+        </thead>
+        <tbody id="metrics"></tbody>
+      </table>
+      <p id="error" class="meter"></p>
+      <h2 class="log" id="eventTitle"></h2>
+      <svg id="events" preserveAspectRatio="none" aria-label="时间线"></svg>
+      <input type="range" min="0" id="pos" aria-label="帧序号" />
+      <div class="row tools">
+        <button id="prev">−1 帧</button><button id="play">播放</button
+        ><button id="next">+1 帧</button
+        ><select id="speed" aria-label="播放速度">
+          <option value=".25">0.25×</option>
+          <option selected value="1">1×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
+      <p id="detail" class="note"></p>
+      <small
+        >左右方向键可单步浏览。位置误差阈值为 0.0001 个世界单位。CSV
+        与评估指标可在验收包中核对。</small
+      >
+    </section>
+  </main>
+  <script>
+    const data = /*DATA*/ null
+    const el = (id) => document.getElementById(id)
+    const { panels, summary } = data
+    let panel,
+      i = 0,
+      playing = false,
+      raf
+    const errors = summary.itemMismatches + summary.framesWithErrors + summary.encounterErrors
+    el('flag').textContent =
+      (summary.shotFrames + summary.itemFrames + summary.encounterFrames).toLocaleString() +
+      ' 帧　·　' +
+      errors +
+      ' 帧超差'
+    function stop() {
+      playing = false
+      cancelAnimationFrame(raf)
+      el('play').textContent = '播放'
+    }
+    function draw(at) {
+      i = Math.min(panel.frames.length - 1, Math.max(0, at))
+      const [a, b, error, born, fired, hits, predicted, hp, hp2, ideal] = panel.frames[i]
+      const shot = panel.kind === 'shot'
+      el('frame').textContent = 'F' + String(i).padStart(3, '0') + ' / ' + (panel.frames.length - 1)
+      el('time').textContent = (i / panel.hz).toFixed(3) + ' s　·　' + panel.hz + ' Hz'
+      el('pos').value = i
+      el('prev').disabled = i === 0
+      el('next').disabled = i === panel.frames.length - 1
+      const coords = (v) => v.toFixed(7)
+      const wave = panel.kind === 'wave'
+      const lines = wave
+        ? [
+            ['发射', born, fired],
+            ['本帧命中', hits, predicted],
+            ['击破架数', a.filter((v) => !v).length, b.filter((v) => !v).length],
+            ['敌方总生命', hp, hp2]
+          ]
+        : shot
+          ? [
+              ['本帧发射', born, fired],
+              ['在途弹体', a.length, b.length],
+              ['有效命中', hits, predicted],
+              ['剩余生命', hp, hp2]
+            ]
+          : [
+              ['X 坐标', coords(a[0][0]), coords(b[0][0])],
+              ['Z 坐标', coords(a[0][1]), coords(b[0][1])],
+              ['质量', panel.mass, panel.mass],
+              [
+                '吸附范围',
+                panel.fast && i >= 105 ? 99999 : panel.range,
+                panel.fast && i >= 105 ? 99999 : panel.range
+              ]
+            ]
+      el('metrics').innerHTML = lines
+        .map(([k, l, r]) => '<tr><td>' + k + '</td><td>' + l + '</td><td>' + r + '</td></tr>')
+        .join('')
+      el('error').textContent = '帧内最大位置误差　' + error.toExponential(3)
+      el('detail').textContent = shot
+        ? '以 1201 部位投影尺寸设置固定靶。按 100 点攻击和 15 点防御计算，关闭暴击、子弹派生和额外增益。仅比较 Z ≤ 10 的在途弹体。连续时间公式本帧预测 ' +
+          ideal +
+          ' 发。'
+        : '初速为（−1.2，1.6），磁力延迟 0.35 秒。' +
+          (panel.fast ? '第 105 帧触发清场，吸附半径随之扩大。' : '保持常规吸附范围。')
+      let g = ''
+      el('labels').children[1].textContent = wave ? '● 分析器' : '◎ 分析器'
+      if (wave) {
+        el('error').textContent = error ? '该帧存在差异' : '该帧发射、命中及各机生命一致'
+        el('detail').textContent =
+          '主线首波的空中批次，固定位置、单主炮、攻击 300。每架初始生命 150，未出场时保留初值。已关闭地面单位、额外技能与暴击。单独检测空中交战。'
+        g =
+          '<g font-size="13" fill="#b6c9df"><text x="14" y="20">出场顺序</text><text x="134" y="20">Unity 生命</text><text x="301" y="20">模拟生命</text>'
+        for (let k = 0; k < 10; k++) {
+          const y = 43 + k * 36
+          g += '<text x="36" y="' + (y + 12) + '">' + (k + 1) + '</text>'
+          for (const [x, h, c] of [
+            [96, a[k], '#7deada'],
+            [267, b[k], '#ffcb7a']
+          ]) {
+            g +=
+              '<rect x="' +
+              x +
+              '" y="' +
+              y +
+              '" width="105" height="14" rx="3" fill="#26394c"/><rect x="' +
+              x +
+              '" y="' +
+              y +
+              '" width="' +
+              0.7 * h +
+              '" height="14" rx="3" fill="' +
+              c +
+              '"/><text x="' +
+              (x + 114) +
+              '" y="' +
+              (y + 12) +
+              '">' +
+              h +
+              '</text>'
+          }
+        }
+        el('field').innerHTML = g + '</g>'
+        el('cursor').setAttribute('x', i)
+        return
+      }
+      const sx = shot ? 260 : 96,
+        px = (x) => 220 + x * sx,
+        py = (z) => 397 - z * 37
+      for (let z = 0; z <= 10; z++)
+        g +=
+          '<path stroke="#293f55" d="M35 ' +
+          py(z) +
+          'h390"/><text x="9" y="' +
+          (py(z) + 4) +
+          '" fill="#8ca7c0" font-size="12">' +
+          z +
+          '</text>'
+      g += '<path stroke="#42647b" stroke-dasharray="4 4" d="M220 27v370"/>'
+      if (shot)
+        g +=
+          '<rect x="169.2" y="' +
+          (py(5.43) - 6.7) +
+          '" width="101.6" height="13.4" rx="3" fill="' +
+          (hits ? '#ffce84' : '#965f4e') +
+          '"/><text x="283" y="' +
+          (py(5.43) + 4) +
+          '" fill="#ffb392" font-size="13">1201</text>'
+      else
+        g +=
+          '<path fill="none" stroke="#41566a" stroke-width="2" d="M' +
+          panel.frames
+            .slice(0, i + 1)
+            .map((f) => px(f[0][0][0]) + ',' + py(f[0][0][1]))
+            .join(' L') +
+          '"/>'
+      const x = shot ? ((Math.floor((i * 17) / panel.hz) % 9) - 4) * 0.043 : 0
+      g +=
+        '<path fill="#5e92bd" transform="translate(' +
+        px(x) +
+        ' ' +
+        py(1) +
+        ')" d="M0 -10L-10 11L0 6L10 11Z"/>'
+      for (const [x, z] of a)
+        g += '<circle cx="' + px(x) + '" cy="' + py(z) + '" r="4" fill="#7deada"/>'
+      for (const [x, z] of b)
+        g +=
+          '<circle cx="' +
+          px(x) +
+          '" cy="' +
+          py(z) +
+          '" r="7" fill="none" stroke="#ffcb7a" stroke-width="1.6"/>'
+      el('field').innerHTML = g
+      el('cursor').setAttribute('x', i)
+    }
+    function choose() {
+      stop()
+      panel = panels[+el('list').value]
+      el('pos').max = panel.frames.length - 1
+      const shot = panel.kind !== 'item'
+      el('eventTitle').textContent = shot ? '发射与命中时间线' : '吸附轨迹 · Z 坐标'
+      const events = el('events')
+      events.setAttribute('viewBox', '0 0 ' + (panel.frames.length + 1) + ' 35')
+      events.innerHTML =
+        panel.frames
+          .map((f, k) =>
+            shot
+              ? (f[3] ? '<rect x="' + k + '" width="1.5" height="14" fill="#7deada"/>' : '') +
+                (f[5] ? '<rect x="' + k + '" y="18" width="1.5" height="14" fill="#ffcb7a"/>' : '')
+              : '<rect x="' +
+                k +
+                '" width="1" y="' +
+                (32 - 4 * f[0][0][1]) +
+                '" height="2" fill="#7deada"/>'
+          )
+          .join('') + '<rect id="cursor" width="1.2" height="35" fill="#fff"/>'
+      draw(
+        panel.kind === 'wave' ? Math.floor(panel.hz * 5.8) : shot ? Math.floor(panel.hz * 0.6) : 20
+      )
+    }
+    function populate() {
+      el('list').replaceChildren()
+      panels.forEach((p, n) => {
+        if (p.kind === el('kind').value) el('list').add(new Option(p.name + '　' + p.hz + ' Hz', n))
+      })
+      el('count').textContent = el('list').length + ' 组样本'
+      choose()
+    }
+    function step(d) {
+      stop()
+      draw(i + d)
+    }
+    el('pos').oninput = (e) => step(+e.target.value - i)
+    el('prev').onclick = () => step(-1)
+    el('next').onclick = () => step(1)
+    el('play').onclick = () => {
+      if (playing) {
+        stop()
+        return
+      }
+      if (i === panel.frames.length - 1) draw(0)
+      let t = performance.now(),
+        frame = i
+      playing = true
+      el('play').textContent = '暂停'
+      function tick(now) {
+        frame += ((now - t) * panel.hz * Number(el('speed').value)) / 1000
+        t = now
+        if (Math.floor(frame) !== i) draw(Math.floor(frame))
+        if (i >= panel.frames.length - 1) stop()
+        else raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    el('list').onchange = choose
+    el('kind').onchange = populate
+    document.onkeydown = (e) => {
+      if (e.target.matches('select,input')) return
+      if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        step(e.key === 'ArrowRight' ? 1 : -1)
+      }
+    }
+    populate()
+  </script>
+</html>

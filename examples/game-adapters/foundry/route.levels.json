@@ -1,0 +1,37 @@
+{
+  "schema": "levels@1",
+  "name": "工坊合约",
+  "source": "route.levels.json",
+  "evidence": "synthetic",
+  "levels": [
+    {
+      "id": "01",
+      "name": "港口试单",
+      "goal": "通过两笔订单",
+      "simulation": {
+        "evidence": "synthetic",
+        "effects": {
+          "premium": "market",
+          "discount": "coal"
+        },
+        "steps": [
+          {
+            "id": "orderA",
+            "name": "试制",
+            "before": [
+              {
+                "source": "contract"
+              }
+            ],
+            "process": "order"
+          },
+          {
+            "id": "orderB",
+            "name": "交付",
+            "process": "order"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-import { computed, reactive, ref, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue'
+import { computed, reactive, ref, shallowRef, watch, onBeforeUnmount, nextTick, toRaw } from 'vue'
 import {
-  assertNumerical,
+  numericLimits,
   blankNumerical,
   parseNumerical,
   NumericalKernel,
@@ -8,7 +8,7 @@ import {
   isKey
 } from '@shared/gameAssets/simulation/numeric'
 import type { NumericalDocument, Quantity, Calculation } from '@shared/gameAssets/simulation/types'
-import { copy, nextId, rename, useSimText, input, downloadFile } from './editor'
+import { copy, nextId, rename, useSimText, input, downloadFile, pushHistory } from './editor'
 import NumericWorker from './numerical.worker?worker'
 
 export type Group = 'inputs' | 'formulas' | 'tables' | 'processes'
@@ -43,13 +43,18 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
   const section = computed(() =>
     groups.includes(page.value as Group) ? (page.value as Group) : undefined
   )
-  const values = computed(() => {
+  // Refresh once per document revision. Reading a reactive table inside a computed
+  // would attach the preview to every cell, up to half a million dependencies.
+  const values = shallowRef<Record<string, number>>({})
+  function preview() {
     try {
-      return new NumericalKernel(doc.value).evaluate()
-    } catch {
-      return {} as Record<string, number>
+      values.value = new NumericalKernel(toRaw(doc.value)).evaluate()
+      error.value = ''
+    } catch (err) {
+      values.value = {}
+      error.value = String(err)
     }
-  })
+  }
   const worker = shallowRef<Worker>()
   function cancel() {
     worker.value?.terminate()
@@ -67,7 +72,9 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
     openDetail.value = -1
     warning.value = ''
     modal.value = false
-    if (p === 'files') raw.value = JSON.stringify(doc.value, null, 2)
+    // The empty model is only a rendering fallback for unsupported documents.
+    // Keep the original text available for repair, including after resetting the draft.
+    if (p === 'files') raw.value = locked.value ? source() : JSON.stringify(doc.value, null, 2)
   }
   function load(src: string) {
     if (src === echo) return
@@ -83,7 +90,7 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
     doc.value = d
     past.value = []
     future.value = []
-    error.value = ''
+    preview()
     saved = serialized = JSON.stringify(d)
     echo = src
     go(locked.value ? 'files' : 'overview')
@@ -95,30 +102,25 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
   } catch {
     warning.value = l('failed')
   }
-  function save() {
-    try {
-      assertNumerical(doc.value)
-      new NumericalKernel(doc.value).evaluate()
-      error.value = ''
-    } catch (e) {
-      error.value = String(e)
-      return
-    }
+  function save(replace = false) {
+    if (locked.value && !replace) return
+    preview()
+    if (error.value) return
     if (saved === serialized && !locked.value) return
     echo = serialized
     saved = serialized
-    write(copy(doc.value))
+    write(JSON.parse(serialized))
     locked.value = ''
   }
   function commit(replace = false) {
     if (locked.value && !replace) return
-    const after = JSON.stringify(doc.value)
+    const after = JSON.stringify(toRaw(doc.value))
     if (after === serialized && !locked.value) return
-    if (!locked.value) past.value = [...past.value.slice(-39), serialized]
+    if (!locked.value) past.value = pushHistory(past.value, serialized, 40)
     future.value = []
     serialized = after
     invalidate()
-    save()
+    save(replace)
   }
   function update() {
     void nextTick(commit)
@@ -130,20 +132,21 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
     save()
     if (section.value)
       selection.value = Math.min(selection.value, Math.max(0, doc.value[section.value].length - 1))
-    if (page.value === 'files') raw.value = JSON.stringify(doc.value, null, 2)
+    if (page.value === 'files')
+      raw.value = locked.value ? source() : JSON.stringify(doc.value, null, 2)
     openDetail.value = -1
     warning.value = ''
   }
   function undo() {
     if (!canUndo.value) return
-    future.value = [...future.value, serialized]
+    future.value = pushHistory(future.value, serialized, 40)
     const next = past.value.at(-1)!
     past.value = past.value.slice(0, -1)
     restore(next)
   }
   function redo() {
     if (!canRedo.value) return
-    past.value = [...past.value, serialized]
+    past.value = pushHistory(past.value, serialized, 40)
     const next = future.value.at(-1)!
     future.value = future.value.slice(0, -1)
     restore(next)
@@ -156,7 +159,9 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
     commit(true)
     go('overview')
   }
+  const full = (g: Group) => doc.value[g].length >= numericLimits[g]
   function add(g: Group) {
+    if (full(g)) return
     const d = doc.value
     const n = d[g].length + 1
     const kind = g === 'processes' ? 'process' : g.slice(0, -1)
@@ -185,6 +190,7 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
     commit()
   }
   function duplicate(g: Group, i: number) {
+    if (full(g)) return
     const list = doc.value[g]
     const item = copy(list[i]!)
     item.name += ' · ' + l('copy')
@@ -248,6 +254,7 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
       new NumericalKernel(d).evaluate()
       replaceDocument(d)
     } catch (e) {
+      raw.value = s
       warning.value = String(e)
     }
   }
@@ -298,12 +305,13 @@ export function useNumerical(source: () => string, write: (d: NumericalDocument)
         cancel()
       }
     }
-    w.postMessage(copy(doc.value))
+    w.postMessage(JSON.parse(serialized))
   }
   return reactive({
     doc,
     l,
     groups,
+    full,
     page,
     selection,
     section,

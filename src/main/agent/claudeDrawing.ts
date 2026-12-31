@@ -8,6 +8,7 @@ import { extractSvgMarkup, resolveSvgGenSystemPrompt } from '@shared/graph/svgGe
 import { sniffImageMimeFromBytes } from '@shared/media/imageMimeSniff'
 import { dshHome } from '../services/dshPaths'
 import { renderChatDrawing } from '../services/mcpServerService'
+import { currentRequest, steeringInstruction, type LiveSteering } from './liveSteering'
 import { runExternal } from './externalTransport'
 
 const invalidDrawing = defErrSimple(
@@ -56,29 +57,36 @@ export async function drawWithClaude(
   objective: string,
   model: string | undefined,
   signal: AbortSignal,
-  onOutput: (chars: number) => void
+  onOutput: (chars: number) => void,
+  steering?: LiveSteering
 ): Promise<string> {
   signal.throwIfAborted()
   const cwd = await mkdtemp(join(tmpdir(), 'aiart-drawing-'))
   let svg: string
   try {
-    const reply = await runExternal({
-      id: 'claude',
-      model,
-      cwd,
-      signal,
-      locked: true,
-      prompt: [
-        resolveSvgGenSystemPrompt(undefined, 'en'),
-        'Draw a single static illustration. Return SVG markup directly, no JSON. Do not use tools, files, scripts, stylesheets, animation, image, use, href, or external resources. Use inline presentation attributes and local gradients. Choose a suitable original scene if no subject is specified. Use a 1024x1024 viewBox unless the brief calls for another aspect ratio.',
-        'Art brief: ' + JSON.stringify(objective)
-      ].join('\n\n'),
-      approve: async () => false,
-      onText: () => {},
-      onTool: () => {},
-      onOutput
-    })
+    const reply = await currentRequest(steering, () =>
+      runExternal({
+        id: 'claude',
+        model,
+        cwd,
+        signal,
+        locked: true,
+        prompt: [
+          resolveSvgGenSystemPrompt(undefined, 'en'),
+          'Draw a single static illustration. Return SVG markup directly, no JSON. Do not use tools, files, scripts, stylesheets, animation, image, use, href, or external resources. Use inline presentation attributes and local gradients. Choose a suitable original scene if no subject is specified. Use a 1024x1024 viewBox unless the brief calls for another aspect ratio.',
+          'Art brief: ' + JSON.stringify(objective),
+          ...(steering?.revision
+            ? [steeringInstruction, JSON.stringify({ liveSteering: steering.snapshot() })]
+            : [])
+        ].join('\n\n'),
+        approve: async () => false,
+        onText: () => {},
+        onTool: () => {},
+        onOutput
+      })
+    )
     signal.throwIfAborted()
+    steering?.close()
     svg = staticDrawing(reply.text)
   } finally {
     await rm(cwd, { recursive: true, force: true, maxRetries: 3 })

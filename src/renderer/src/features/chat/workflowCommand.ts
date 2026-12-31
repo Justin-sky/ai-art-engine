@@ -1,4 +1,5 @@
 import { createAgentWorkflow, type AgentWorkflow } from '@shared/agentWorkflow'
+import { compactWorkflowChips, stripWorkflowChips } from '@shared/canvasAgentMention'
 
 /** Structured slash input can produce a draft without credentials or a planning model. */
 export function workflowCommand(
@@ -9,13 +10,13 @@ export function workflowCommand(
   if (!command) return
   const task = command[1]?.trim()
   if (!task) return 'help'
-  const steps = task.split(/\s*(?:→|->)\s*/)
+  const steps = compactWorkflowChips(task).split(/\s*(?:→|->)\s*/)
   const prefix = /^(pi|codex|claude(?: code)?|opencode|antigravity)\s*[:：]\s*/i
   if (steps.length === 1 && !prefix.test(task)) return 'plan'
   const nodes = steps.map((step) => {
     const agent = prefix.exec(step)?.[1].toLowerCase().replace(' code', '')
     const task = step.replace(prefix, '').trim()
-    return { title: task.slice(0, 40), task, agent }
+    return { title: (stripWorkflowChips(task) || task).slice(0, 40), task, agent }
   })
   return createAgentWorkflow({ title, nodes }) ?? 'help'
 }

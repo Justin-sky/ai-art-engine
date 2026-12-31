@@ -40,8 +40,16 @@ export interface Synergy extends Quantity {
   stack: 'highest' | 'all'
   tiers: Tier[]
 }
+export interface Archetype extends Quantity {
+  /** Empty tags disable automatic assignment. Match per distinct equipped component. */
+  tags: string[]
+  match: 'any' | 'all'
+  min: number
+}
 export interface Loadout extends Quantity {
   picks: Record<string, string[]>
+  /** Explicit assignment wins over tag rules. Omit to follow rule priority. */
+  archetype?: string
   /** Extra unlocked components. These never apply their individual effects or occupy slots. */
   owned?: string[]
 }
@@ -63,6 +71,7 @@ export interface BuildDocument {
   slots: Slot[]
   components: Component[]
   synergies: Synergy[]
+  archetypes?: Archetype[]
   loadouts: Loadout[]
   active: string
   budget?: number
@@ -173,11 +182,33 @@ export interface DuelTrace {
   draw: boolean
   seed: number
 }
+export interface ArchetypeRecord {
+  wins: number
+  draws: number
+  losses: number
+  games: number
+  points?: number
+}
+export interface ArchetypeRow extends ArchetypeRecord {
+  id: string
+  name: string
+  members: string[]
+  valid: string[]
+  meanScore?: number
+  opponents: (ArchetypeRecord & { id: string })[]
+}
+export interface ArchetypeSnapshot {
+  revision: string
+  rows: ArchetypeRow[]
+  unassigned: string[]
+}
 export interface BuildReport {
   active: ResolvedBuild
   loadouts: ResolvedBuild[]
   search?: SearchResult
   matrix: DuelCell[]
+  /** Capture the grouping at simulation time so later rule edits cannot rewrite history. */
+  archetypes?: ArchetypeSnapshot
   findings: Finding[]
   seed: number
   runs: number

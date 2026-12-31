@@ -75,7 +75,7 @@
             "url": "https://justin-sky.github.io/ai-art-engine/manual-setup.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-setup.html",
             "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/model-provides.webp",
-            "dateModified": "2026-11-13",
+            "dateModified": "2026-12-31",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine",
@@ -145,6 +145,7 @@
             <a href="guide-comfyui.html"><strong>ComfyUI 教程</strong><span>API 2 与 comfy-api-proxy</span></a>
             <a href="guide-newapi.html"><strong>NewAPI 教程</strong><span>自建中转网关接入</span></a>
             <a href="guide-mcp.html"><strong>MCP 接入</strong><span>Claude Code / Codex 驱动应用</span></a>
+            <a href="guide-ssh.html"><strong>SSH 工作目录</strong><span>在 AI 对话中访问远程工程</span></a>
             <a href="guide-gameplay.html"><strong>可玩 HTML</strong><span>生成可交互的玩法原型</span></a>
             <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>B 站视频教程</strong><span>视频演示与更新解读</span></a>
           </div>
@@ -170,6 +171,7 @@
           <a href="guide-comfyui.html">ComfyUI 教程</a>
           <a href="guide-newapi.html">NewAPI 教程</a>
           <a href="guide-mcp.html">MCP 接入</a>
+          <a href="guide-ssh.html">SSH 工作目录</a>
           <a href="guide-gameplay.html">可玩 HTML</a>
           <p class="mobile-group">社区</p>
           <a href="index.html#download">下载</a>
@@ -191,6 +193,7 @@
           <li><a href="#local-vision">本地视觉（离线 ONNX）</a></li>
           <li><a href="#object-storage-s3">兼容 Amazon S3（Yandex 示例）</a></li>
           <li><a href="#web-search">4.6 联网搜索与提取</a></li>
+          <li><a href="#ssh-hosts">4.7 SSH 主机</a></li>
 
           <li class="toc-group">手册章节</li>
           <li><a href="manual.html">概述与核心概念</a></li>
@@ -243,7 +246,7 @@
 
         <section id="settings">
           <h2>4. 设置</h2>
-          <p>在首页或工作区顶栏进入「设置」。修改会自动保存。</p>
+          <p>在首页或工作区顶栏进入「设置」。常规选项会自动保存，编辑 SSH 主机时请点击「保存」。</p>
 
           <h3>4.1 通用</h3>
           <ul>
@@ -926,6 +929,14 @@
           <div class="tip">
             Mock provider 始终返回固定测试样本——仅供离线开发与 CI 验证「搜索可用」状态位；日常创作请启用真实搜索适配器并保持 Mock 关闭。
           </div>
+
+          <h3 id="ssh-hosts">4.7 SSH 主机</h3>
+          <p>打开 <strong>设置 → SSH 主机</strong>，点 <strong>手动添加主机</strong> 填写别名、地址、端口和远程用户名，或点 <strong>从 SSH 配置导入</strong> 批量选择本机 <code>~/.ssh/config</code> 中的可直连主机。也可以指定其他配置文件。导入不会连接主机或覆盖同名条目。</p>
+          <ul>
+            <li>选择 SSH Agent、私钥文件或密码。私钥只记录本机路径，密码和私钥口令需要系统加密存储。手动填写后点 <strong>保存</strong>。</li>
+            <li>点 <strong>测试连接</strong> 检查 SSH 和 SFTP。首次连接请向管理员独立核对 SHA256 指纹。指纹变化时先停止连接并核实原因。</li>
+            <li>修改地址、端口、用户名或删除主机后，原目录授权失效，历史会话仍保留。回到 AI 对话，按<a href="guide-ssh.html#directory">图文教程重新选择目录</a>。</li>
+          </ul>
         </section>
 
       </article>
@@ -957,6 +968,7 @@
             <li><a href="guide-comfyui.html">ComfyUI 教程</a></li>
             <li><a href="guide-newapi.html">NewAPI 教程</a></li>
             <li><a href="guide-mcp.html">MCP 接入</a></li>
+            <li><a href="guide-ssh.html">SSH 工作目录</a></li>
             <li><a href="guide-gameplay.html">可玩 HTML</a></li>
           </ul>
         </nav>
@@ -1127,7 +1139,7 @@
         applyTheme()
       }
     </script>
-      <script src="site-search.js?v=20261009d" defer></script>
-    <script src="site-enhance.js?v=20261009d" defer></script>
+      <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
   </body>
 </html>

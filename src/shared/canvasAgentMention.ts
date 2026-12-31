@@ -36,6 +36,19 @@ export function workflowSkillIds(task: string): string[] {
   return Array.from(task.matchAll(workflowChip), (match) => match[1] ?? match[2])
 }
 
+/** Keep the user-selected skill visible in an editable workflow draft without
+ * interpreting its catalog description as canvas operations or step separators. */
+export function compactWorkflowChips(task: string): string {
+  return task.replace(workflowChip, (text, zh, en) => {
+    const suffix = zh ? '（' + zh + '）' : '(' + en + ')'
+    return text.slice(0, text.indexOf(suffix) + suffix.length)
+  })
+}
+
+export function selectedWorkflowChips(task: string): string[] {
+  return Array.from(task.matchAll(workflowChip), (match) => compactWorkflowChips(match[0]))
+}
+
 export function stripWorkflowChips(task: string): string {
   return task.replace(workflowChip, ' ').trim()
 }

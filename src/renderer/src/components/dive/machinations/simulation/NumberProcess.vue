@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import FormulaEditor from './FormulaEditor.vue'
-import { computed, ref } from 'vue'
+import ProcessReplay from './ProcessReplay.vue'
+import { computed, nextTick, ref } from 'vue'
+import type { ProcessResult, Values } from '@shared/gameAssets/simulation/numeric'
 import { useBuildText } from '../build/labels'
 import type {
   NumericalDocument,
@@ -9,12 +11,26 @@ import type {
   Quantity
 } from '@shared/gameAssets/simulation/types'
 import { useSimText, copy, nextId, move, rename, input } from './editor'
-const props = defineProps<{ doc: NumericalDocument; process: NumberProcess }>()
-const emit = defineEmits<{ change: [] }>()
+const props = defineProps<{
+  doc: NumericalDocument
+  process: NumberProcess
+  values: Values
+  result?: ProcessResult
+}>()
+const emit = defineEmits<{ change: []; patch: [fields: Partial<NumberProcess>] }>()
 const l = useSimText()
 const message = ref('')
 const bt = useBuildText()
 const query = ref('')
+const strip = ref<HTMLElement>()
+async function locate(index: number) {
+  query.value = ''
+  await nextTick()
+  const owner = strip.value?.closest('.sim-card')
+  const el = owner?.querySelector<HTMLElement>('[data-process-step="' + index + '"]')
+  el?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  el?.querySelector('input')?.focus({ preventScroll: true })
+}
 const keyword = computed(() => query.value.trim().toLowerCase())
 const locals = computed(() =>
   props.process.locals
@@ -54,9 +70,22 @@ function local() {
   emit('change')
 }
 function remove(i: number) {
-  const [q] = props.process.locals.splice(i, 1)
-  for (const s of props.process.steps) delete s.set[q!.id]
-  emit('change')
+  const id = props.process.locals[i]!.id
+  emit('patch', {
+    locals: props.process.locals.filter((_, j) => i !== j),
+    steps: props.process.steps.map((s) => {
+      if (!Object.hasOwn(s.set, id)) return s
+      const set = { ...s.set }
+      delete set[id]
+      return { ...s, set }
+    })
+  })
+}
+function changeStep(i: number, duplicate: boolean) {
+  const steps = props.process.steps.slice()
+  if (duplicate) steps.splice(i + 1, 0, copy(steps[i]!))
+  else steps.splice(i, 1)
+  emit('patch', { steps })
 }
 function addStep() {
   query.value = ''
@@ -69,52 +98,69 @@ function write(step: ProcessStep, old?: string, ev?: Event) {
   const key = ev ? input(ev) : props.process.locals.find((q) => !Object.hasOwn(step.set, q.id))?.id
   if (!key) return
   if (old && key !== old) {
-    step.set[key] = step.set[old]!
-    delete step.set[old]
+    step.set = Object.fromEntries(
+      Object.entries(step.set).map(([k, v]) => [k === old ? key : k, v])
+    )
   } else if (!old) step.set[key] = key
   emit('change')
 }
 </script>
 <template>
+  <nav class="sim-line process-order" ref="strip" :aria-label="l('executionOrder')">
+    <strong>{{ l('executionOrder') }}</strong>
+    <template v-for="(s, i) in process.steps" :key="i">
+      <span v-if="i">→</span>
+      <button @click="locate(i)" :title="s.name">{{ i + 1 }} · {{ s.name }}</button>
+    </template>
+    <button @click="addStep">＋ {{ l('step') }}</button>
+  </nav>
+  <ProcessReplay
+    :doc="doc"
+    :process="process"
+    :values="values"
+    :result="result"
+    editable
+    @change="emit('change')"
+    @locate="locate"
+  />
   <div class="sim-fields">
     <label
       >{{ l('maxIterations')
       }}<input
-        v-model.lazy.number="process.maxIterations"
+        :value="process.maxIterations"
         type="number"
         min="1"
         max="4096"
-        @change="emit('change')"
+        @change="emit('patch', { maxIterations: Number(input($event)) })"
     /></label>
     <label
-      >{{ l('until') }}<input v-model.lazy="process.until" class="mono" @change="emit('change')" />
+      >{{ l('until')
+      }}<input
+        :value="process.until"
+        class="mono"
+        @change="emit('patch', { until: input($event) })"
+      />
       <FormulaEditor
         :value="process.until"
         :title="l('until')"
         :doc="doc"
         :process="process"
-        @apply="
-          (v) => {
-            process.until = v
-            emit('change')
-          }
-        "
+        @apply="emit('patch', { until: $event })"
       />
     </label>
     <label
       >{{ l('success')
-      }}<input v-model.lazy="process.success" class="mono" @change="emit('change')" />
+      }}<input
+        :value="process.success"
+        class="mono"
+        @change="emit('patch', { success: input($event) })"
+      />
       <FormulaEditor
         :value="process.success"
         :title="l('success')"
         :doc="doc"
         :process="process"
-        @apply="
-          (v) => {
-            process.success = v
-            emit('change')
-          }
-        "
+        @apply="emit('patch', { success: $event })"
       />
     </label>
   </div>
@@ -210,7 +256,7 @@ function write(step: ProcessStep, old?: string, ev?: Event) {
     <h3>{{ l('step') }}</h3>
     <button @click="addStep">＋ {{ l('step') }}</button>
   </div>
-  <div v-for="{ s, i } in steps" :key="i" class="sim-step sim-stack">
+  <div v-for="{ s, i } in steps" :key="i" :data-process-step="i" class="sim-step sim-stack">
     <div class="sim-line">
       <strong>{{ i + 1 }}</strong>
       <input v-model.lazy="s.name" :title="l('name')" @change="emit('change')" />
@@ -267,29 +313,10 @@ function write(step: ProcessStep, old?: string, ev?: Event) {
       >
         ↓
       </button>
-      <button
-        :title="l('duplicate')"
-        @click="
-          () => {
-            process.steps.splice(i + 1, 0, copy(s))
-            emit('change')
-          }
-        "
-      >
+      <button :title="l('duplicate')" @click="changeStep(i, true)">
         {{ l('duplicate') }}
       </button>
-      <button
-        :title="l('remove')"
-        class="danger"
-        @click="
-          () => {
-            process.steps.splice(i, 1)
-            emit('change')
-          }
-        "
-      >
-        ×
-      </button>
+      <button :title="l('remove')" class="danger" @click="changeStep(i, false)">×</button>
     </div>
     <div v-for="key in Object.keys(s.set)" :key="key" class="sim-line">
       <select :value="key" @change="write(s, key, $event)">
@@ -344,3 +371,21 @@ function write(step: ProcessStep, old?: string, ev?: Event) {
     </div>
   </div>
 </template>
+<style scoped>
+.process-order {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-block: 4px;
+}
+.process-order > * {
+  flex: none;
+}
+.process-order button {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sim-step:focus-within {
+  border-color: var(--sim-accent);
+}
+</style>

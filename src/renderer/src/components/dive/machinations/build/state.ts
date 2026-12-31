@@ -6,12 +6,15 @@ import {
   proxyRefs,
   ref,
   shallowRef,
+  toRaw,
   watch,
   type InjectionKey
 } from 'vue'
 import {
   blankBuild,
+  buildLimits,
   BuildKernel,
+  isAttributeId,
   parseBuild,
   validateBindings,
   selectLoadout
@@ -28,11 +31,44 @@ import type {
 import type { NumericalDocument, Quantity } from '@shared/gameAssets/simulation/types'
 import type { Formula } from '@shared/gameAssets/economy/model'
 import { isKey } from '@shared/gameAssets/simulation/numeric'
-import { copy, input, nextId } from '../simulation/editor'
+import { copy, input, nextId, pushHistory } from '../simulation/editor'
 import { useBuildText } from './labels'
+import { analyzeArchetypes } from '@shared/gameAssets/build/archetypes'
+
+// Regroup real games when only labels/rules or the selected row changed. Never carry
+// a matrix across an equipment, formula or simulation edit. Preserve any pinned object.
+export function regroupReport(previous: BuildDocument, next: BuildDocument, current: BuildReport) {
+  const settings = (d: BuildDocument) =>
+    JSON.stringify({
+      ...d,
+      active: undefined,
+      archetypes: undefined,
+      revision: undefined,
+      notes: undefined,
+      title: undefined,
+      loadouts: d.loadouts.map((p) => ({ ...p, archetype: undefined, name: undefined }))
+    })
+  if (settings(previous) !== settings(next)) return
+  const loadouts = current.loadouts.map((row, i) => ({ ...row, name: next.loadouts[i]!.name }))
+  const active = loadouts.find((r) => r.id === next.active)!
+  const result: BuildReport = { ...current, active, loadouts }
+  // Locked slots and the collection used by search depend on the active loadout.
+  if (previous.active !== next.active) {
+    delete result.search
+    result.findings = result.findings.filter(
+      (f) => !['empty', 'common', 'inactive', 'capped', 'flat'].includes(f.code)
+    )
+  }
+  if (next.archetypes?.length) result.archetypes = analyzeArchetypes(next, result)
+  else delete result.archetypes
+  return result
+}
 
 export const pages = [
   'board',
+  'impact',
+  'archetypes',
+  'network',
   'attributes',
   'slots',
   'components',
@@ -47,7 +83,7 @@ export type Page = (typeof pages)[number]
 export type Group = 'attributes' | 'slots' | 'components' | 'synergies' | 'loadouts'
 const clean = (s: string) => s.trim().toLowerCase()
 const editKey = (f: Formula, from: string, to: string) =>
-  typeof f === 'number' ? f : f.replace(new RegExp('\\b' + from + '\\b', 'g'), to)
+  typeof f === 'number' ? f : f.replace(new RegExp('\\b' + from + '\\b(?!\\s*\\()', 'g'), to)
 function allEffects(d: BuildDocument) {
   return [
     ...d.components.flatMap((c) => c.effects),
@@ -56,7 +92,12 @@ function allEffects(d: BuildDocument) {
 }
 export function renameBuildId(d: BuildDocument, group: Group, old: string, id: string) {
   if (id === old) return
-  if (!isKey(id) || d[group].some((i) => i.id === id)) throw new Error('invalidId')
+  if (
+    !isKey(id) ||
+    (group === 'attributes' && !isAttributeId(id)) ||
+    d[group].some((i) => i.id === id)
+  )
+    throw new Error('invalidId')
   const item = d[group].find((i) => i.id === old)!
   const change = (v: string[]) => v.map((x) => (x === old ? id : x))
   if (group === 'attributes') {
@@ -107,6 +148,25 @@ export function setupBuild(
   const l = useBuildText()
   const blank = () => blankBuild(l('build'), l('loadouts') + ' 1')
   const doc = ref<BuildDocument>(blank())
+  // A slot edit must not traverse 4096 reactive components and 1024 rules. Keep the
+  // two largest subtrees independently reactive, including nested effect changes.
+  const componentsJson = computed(() => JSON.stringify(doc.value.components))
+  const synergiesJson = computed(() => JSON.stringify(doc.value.synergies))
+  const view = computed(() => {
+    const source = doc.value
+    const entries: string[] = []
+    for (const key of Object.keys(source) as (keyof BuildDocument)[]) {
+      const value =
+        key === 'components'
+          ? componentsJson.value
+          : key === 'synergies'
+            ? synergiesJson.value
+            : JSON.stringify(source[key])
+      if (value !== undefined) entries.push(JSON.stringify(key) + ':' + value)
+    }
+    return { raw: '{' + entries.join(',') + '}', source: toRaw(source) }
+  })
+  const serialized = computed(() => view.value.raw)
   const numerical = computed(numbers)
   const page = ref<Page>('board'),
     selection = ref(''),
@@ -125,10 +185,20 @@ export function setupBuild(
     replacing = false,
     worker: Worker | undefined
   const active = computed(() => selectLoadout(doc.value))
+  const selectedOpponent = ref('')
+  const opponent = computed({
+    get() {
+      const options = doc.value.loadouts.filter((p) => p.id !== doc.value.active)
+      return (options.find((p) => p.id === selectedOpponent.value) ?? options[0])?.id ?? ''
+    },
+    set(id: string) {
+      selectedOpponent.value = id
+    }
+  })
   const check = computed(() => {
     try {
-      const k = new BuildKernel(doc.value)
-      return { resolved: k.resolve(active.value), kernel: k, error: '' }
+      const k = new BuildKernel(view.value.source)
+      return { resolved: k.resolve(), kernel: k, error: '' }
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
       return {
@@ -164,19 +234,20 @@ export function setupBuild(
     { id: 'spent', name: l('spent'), value: resolved.value?.spent ?? 0 },
     { id: 'pieces', name: l('pieces'), value: resolved.value?.selected.length ?? 0 }
   ])
-  const index = computed(
-    () =>
-      new Map<string, string>(
-        [
-          ...doc.value.attributes,
-          ...doc.value.slots,
-          ...doc.value.components,
-          ...doc.value.synergies,
-          ...doc.value.loadouts
-        ].map((a) => [a.id, a.name])
-      )
-  )
-  const name = (id?: string) => (id ? (index.value.get(id) ?? id) : '—')
+  // Identifiers are unique within a catalog, never across catalogs.
+  const index = computed(() => {
+    const catalog = (items: Quantity[]) => new Map(items.map((a) => [a.id, a.name]))
+    const d = doc.value
+    return {
+      attributes: catalog(d.attributes),
+      slots: catalog(d.slots),
+      components: catalog(d.components),
+      synergies: catalog(d.synergies),
+      loadouts: catalog(d.loadouts)
+    }
+  })
+  const name = (id: string | undefined, group: Group) =>
+    id ? (index.value[group].get(id) ?? id) : '—'
   function go(id: Page, selected = '') {
     page.value = id
     selection.value = selected
@@ -194,14 +265,17 @@ export function setupBuild(
     message.value = ''
   }
   onBeforeUnmount(cancel)
-  watch(numbers, invalidate)
+  watch(numbers, invalidate, { deep: true })
   watch(
     source,
     (src) => {
-      if (src === saved && last) return
+      if (src === saved && last && !locked.value) return
       try {
         const d = src ? parseBuild(src) : blank()
-        if (!src || d.id !== doc.value.id) go('board')
+        if (!src || d.id !== doc.value.id) {
+          go('board')
+          selectedOpponent.value = ''
+        }
         locked.value = ''
         last = JSON.stringify(d)
         saved = src
@@ -211,6 +285,10 @@ export function setupBuild(
         invalidate()
         baseline.value = undefined
       } catch (err) {
+        invalidate()
+        history.value = []
+        future.value = []
+        baseline.value = undefined
         locked.value = l('importProblem') + ' ' + String(err)
         go('files')
       }
@@ -218,21 +296,26 @@ export function setupBuild(
     { immediate: true }
   )
   function commit() {
-    const raw = JSON.stringify(doc.value)
+    const raw = serialized.value
     if (last === raw) return
     if (!replacing) {
-      if (last) history.value = [...history.value.slice(-59), last]
+      if (last) history.value = pushHistory(history.value, last, 60)
       future.value = []
     }
     replacing = false
+    const nextReport =
+      report.value && last && !error.value
+        ? regroupReport(JSON.parse(last), view.value.source, report.value)
+        : undefined
     last = raw
     invalidate()
+    report.value = nextReport
     if (!error.value && saved !== raw) {
       saved = raw
       persist(JSON.parse(raw))
     }
   }
-  watch(doc, commit, { deep: true })
+  watch(serialized, commit)
   function restore(src: string[], dest: string[]) {
     if (!src.length) return
     dest.push(last)
@@ -241,7 +324,9 @@ export function setupBuild(
     commit()
   }
   function install(d: BuildDocument) {
+    if (locked.value) last = saved = ''
     locked.value = ''
+    selectedOpponent.value = ''
     baseline.value = undefined
     doc.value = d
     commit()
@@ -262,14 +347,27 @@ export function setupBuild(
   function rename(group: Group, item: Quantity, ev: Event) {
     try {
       const k = input(ev).trim()
+      const isOpponent = group === 'loadouts' && item.id === opponent.value
       renameBuildId(doc.value, group, item.id, k)
+      if (isOpponent) opponent.value = k
       selection.value = k
     } catch {
       message.value = l('invalidId')
       ;(ev.target as HTMLInputElement).value = item.id
     }
   }
+  function canAdd(group: Group, duplicate?: Quantity) {
+    const d = doc.value
+    if (d[group].length >= buildLimits[group]) return false
+    if (group !== 'slots') return true
+    const capacity = duplicate && 'capacity' in duplicate ? Number(duplicate.capacity) : 1
+    return d.slots.reduce((sum, slot) => sum + slot.capacity, capacity) <= buildLimits.capacity
+  }
   function add(group: Group, duplicate?: Quantity) {
+    if (!canAdd(group, duplicate)) {
+      message.value = l(group) + ' · ' + l('catalogFull')
+      return
+    }
     const d = doc.value
     const ids = {
       attributes: 'attr',
@@ -278,9 +376,10 @@ export function setupBuild(
       slots: 'slot',
       loadouts: 'set'
     }
+    const suffix = ' · ' + l('copy')
     const id = nextId(ids[group], d[group]),
       name = duplicate
-        ? duplicate.name + ' · ' + l('copy')
+        ? duplicate.name.slice(0, 256 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
         : l(group) + ' ' + id.slice(ids[group].length)
     const fresh = { id, name }
     const seed = duplicate ? { ...copy(duplicate), id, name } : undefined
@@ -386,7 +485,7 @@ export function setupBuild(
     p[s.id] = items
   }
   function saveCandidate(row: Candidate) {
-    add('loadouts', active.value)
+    if (!add('loadouts', active.value)) return
     active.value.picks = copy(row.picks)
     go('board')
   }
@@ -416,6 +515,7 @@ export function setupBuild(
         const next: BuildReport = data.report
         if (mode === 'search' && report.value) {
           next.matrix = report.value.matrix
+          next.archetypes = report.value.archetypes
           next.findings.push(
             ...report.value.findings.filter((f) =>
               ['dominant', 'weak', 'draws', 'timeout', 'stalemate'].includes(f.code)
@@ -430,7 +530,11 @@ export function setupBuild(
           )
         }
         report.value = next
-        if (!stay && mode === 'all' && !['matrix', 'search', 'findings'].includes(page.value))
+        if (
+          !stay &&
+          mode === 'all' &&
+          !['matrix', 'search', 'findings', 'archetypes', 'impact', 'network'].includes(page.value)
+        )
           go(next.matrix.length ? 'matrix' : 'search')
       }
       job.onerror = (e) => {
@@ -439,14 +543,17 @@ export function setupBuild(
           message.value = e.message
         }
       }
-      job.postMessage(
-        copy({
-          doc: doc.value,
-          numerical: mode === 'search' ? undefined : numerical.value,
-          search: mode !== 'matrix',
-          matrix: mode !== 'search'
-        })
-      )
+      job.onmessageerror = () => {
+        if (job !== worker) return
+        cancel()
+        message.value = l('workerError')
+      }
+      job.postMessage({
+        doc: JSON.parse(serialized.value),
+        numerical: mode === 'search' || !numerical.value ? undefined : copy(numerical.value),
+        search: mode !== 'matrix',
+        matrix: mode !== 'search'
+      })
     } catch (err) {
       cancel()
       message.value = String(err)
@@ -455,12 +562,14 @@ export function setupBuild(
   const api = proxyRefs({
     l,
     doc,
+    serialized,
     numerical,
     page,
     selection,
     query,
     message,
     active,
+    opponent,
     tags,
     variables,
     report,
@@ -480,6 +589,7 @@ export function setupBuild(
     redo: () => restore(future.value, history.value),
     go,
     commit,
+    canAdd,
     add,
     remove,
     insert,

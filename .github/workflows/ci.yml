@@ -46,6 +46,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Cross-genre adapter checks (local fixtures only)
+        run: node scripts/verify-game-adapters.mjs
+
       - name: Check formatting
         run: npm run format:check
 

@@ -13,6 +13,7 @@ import { PNG } from 'pngjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AskUserQuestion, HarnessEvent, HarnessRunInput } from '../src/shared/ipc'
 import { createAgentWorkflow } from '../src/shared/agentWorkflow'
+import { workflowCanvasKey } from '../src/shared/workflowCanvas'
 import { defaultRsiConfig } from '../src/shared/rsi'
 import { loadPiSession, savePiSession } from '../src/main/agent/piSessionStore'
 import { stringifyPiToolStartArgs } from '../src/main/agent/piToolPreview'
@@ -771,6 +772,205 @@ function call(...tools: [string, string, object][]) {
   })
 }
 
+describe('SSH chat sessions', () => {
+  async function createWorkspace(writable = false) {
+    const hosts = await import('../src/main/services/sshHosts')
+    const ssh = await import('../src/main/services/sshConnection')
+    const host = await hosts.saveSshHost({
+      alias: 'ci',
+      host: 'build.example',
+      port: 22,
+      username: 'dev',
+      auth: 'agent'
+    })
+    const directory = hosts.bindSshDirectory(host, '/srv/sky', writable)
+    const remote = {
+      directory,
+      root: directory.path,
+      writable,
+      entries: vi.fn(async () => []),
+      isDirectory: vi.fn(async () => false),
+      assertRoot: vi.fn(async () => {}),
+      read: vi.fn(async (path: string) =>
+        path === 'sample.ts' ? 'remote-only-marker' : undefined
+      ),
+      exec: vi.fn(async () => 'remote result'),
+      close: vi.fn()
+    }
+    const open = vi
+      .spyOn(ssh, 'openSshWorkspace')
+      .mockResolvedValue(
+        remote as unknown as import('../src/main/services/sshWorkspace').SshWorkspace
+      )
+    const input: HarnessRunInput = {
+      ...start,
+      task: 'Inspect sample.ts',
+      workspace: directory.workspace,
+      persistentMode: false
+    }
+    request.mockReset()
+    return { host, hosts, remote, open, input }
+  }
+  it('accepts steering during SSH setup without restarting or abandoning the original task', async () => {
+    const { input, remote, open } = await createWorkspace()
+    const gate = Promise.withResolvers<void>()
+    open.mockImplementationOnce(async () => {
+      await gate.promise
+      return remote as unknown as import('../src/main/services/sshWorkspace').SshWorkspace
+    })
+    request.mockImplementation(async () => reply('confirmed'))
+    await service.runHarnessTask(input)
+    await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
+    try {
+      const result = await service.steerHarnessTurn({ sessionId, text: 'also check costs' })
+      expect(result.steered).toBe(true)
+      expect(request).not.toHaveBeenCalled()
+    } finally {
+      gate.resolve()
+    }
+    await waitForIdle()
+    const transcript = request.mock.calls.map((args) => String(args[1]?.body)).join('\n')
+    expect(transcript).toContain(input.task)
+    expect(transcript).toContain('also check costs')
+    expect(open).toHaveBeenCalledOnce()
+    expect(remote.close).toHaveBeenCalledOnce()
+  })
+  it('stops a pending SSH connection without invoking a local model or project', async () => {
+    const { input, open } = await createWorkspace()
+    open.mockImplementationOnce(
+      async (_workspace, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+    )
+    await service.runHarnessTask(input)
+    await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
+    service.abortHarnessTask(sessionId)
+    await waitForIdle()
+    expect(request).not.toHaveBeenCalled()
+    expect(desktop.events.at(-1)).toMatchObject({ type: 'done', aborted: true })
+  })
+  it('keeps native tools, prompt, history and approvals scoped to the selected directory', async () => {
+    const { open, input, remote } = await createWorkspace()
+    request
+      .mockResolvedValueOnce(call(['test', 'read', { path: 'sample.ts' }]))
+      .mockResolvedValueOnce(reply('read'))
+    expect(
+      (
+        await service.runHarnessTask({
+          ...input,
+          canvasContext: 'local-canvas-secret',
+          swarm: true
+        })
+      ).started
+    ).toBe(true)
+    await waitForIdle()
+    expect(open).toHaveBeenCalledOnce()
+    expect(remote.close).toHaveBeenCalledOnce()
+    const body = JSON.parse(String(request.mock.calls[0][1]?.body))
+    const tools = body.tools.map((t: { function: { name: string } }) => t.function.name)
+    expect(tools).toContain('read')
+    expect(tools).toContain('search')
+    expect(
+      tools.filter(
+        (t: string) =>
+          ![
+            'read',
+            'search',
+            'todo_write',
+            'goal_manage',
+            'ask_user',
+            'create_agent_workflow'
+          ].includes(t)
+      )
+    ).toEqual([])
+    expect(JSON.stringify(body)).toContain('/srv/sky')
+    expect(JSON.stringify(body)).not.toContain('local-canvas-secret')
+    expect(String(request.mock.calls[1][1]?.body)).toContain('remote-only-marker')
+    expect(service.getSessionSkills(input.workspace)).toEqual([])
+    expect(
+      (
+        await service.openHarnessFile({
+          workspace: input.workspace,
+          path: 'sample.ts',
+          mode: 'read'
+        })
+      ).ok
+    ).toBe(false)
+  })
+  it('rechecks the server after queueing and never runs on a fallback project', async () => {
+    const { hosts, open, input, host } = await createWorkspace()
+    open.mockRejectedValueOnce(new Error('SSH connection unavailable'))
+    await service.runHarnessTask(input)
+    await waitForIdle()
+    expect(desktop.events).toContainEqual(
+      expect.objectContaining({ type: 'error', message: 'SSH connection unavailable' })
+    )
+    hosts.removeSshHost(host.id)
+    for (const workspace of [input.workspace, 'ssh://unregistered', ' ssh:invalid']) {
+      expect((await service.runHarnessTask({ ...input, workspace })).started).toBe(false)
+    }
+    expect(request).not.toHaveBeenCalled()
+    expect(open).toHaveBeenCalledOnce()
+  })
+  it.each([0, 1])(
+    'requires explicit approval for a shell even with unrestricted local permissions (%i)',
+    async (choice) => {
+      const { input, remote } = await createWorkspace(true)
+      request
+        .mockResolvedValueOnce(call(['shell', 'bash', { command: 'pwd' }]))
+        .mockResolvedValueOnce(reply('ok'))
+      await service.runHarnessTask({ ...input, sandboxMode: 'danger-full-access' })
+      await vi.waitFor(() => expect(desktop.questions).toHaveLength(1))
+      const q = desktop.questions[0]
+      expect(q.sshApproval).toBe(true)
+      expect(q.question).toContain('ci · /srv/sky')
+      expect(q.hint).toContain('pwd')
+      expect(remote.exec).not.toHaveBeenCalled()
+      service.handleAskUserResponse({ requestId: q.requestId, answer: q.options![choice] })
+      await waitForIdle()
+      expect(remote.exec).toHaveBeenCalledTimes(choice)
+    }
+  )
+  it.each(['manual', 'workflow'])(
+    'routes %s Codex reads via the bound remote adapter',
+    async (kind) => {
+      const { input, remote } = await createWorkspace()
+      const transport = await import('../src/main/agent/externalTransport')
+      vi.spyOn(transport, 'hasAgent').mockResolvedValue(true)
+      const run = vi
+        .spyOn(transport, 'runExternal')
+        .mockResolvedValueOnce({
+          text: JSON.stringify({ actions: [{ op: 'read', path: 'sample.ts' }] })
+        })
+        .mockResolvedValue({ text: JSON.stringify({ answer: 'remote result' }) })
+      const task: HarnessRunInput =
+        kind === 'manual'
+          ? { ...input, projectAgent: 'codex', task: '@Codex Inspect sample.ts' }
+          : {
+              ...input,
+              agentWorkflow: createAgentWorkflow({
+                title: 'Inspect',
+                nodes: [
+                  {
+                    title: 'Read',
+                    task: 'Inspect sample.ts',
+                    agent: 'codex',
+                    permission: 'read-only'
+                  }
+                ]
+              })!
+            }
+      expect((await service.runHarnessTask(task)).started).toBe(true)
+      await waitForIdle()
+      expect(remote.read).toHaveBeenCalled()
+      expect(run.mock.calls.at(-1)?.[0].prompt).toContain('remote-only-marker')
+      expect(remote.close).toHaveBeenCalledOnce()
+      expect(request).not.toHaveBeenCalled()
+    }
+  )
+})
+
 describe('Pi session worktrees', () => {
   it('isolates queued tool writes, reuses the checkout on resume and keeps the original project identity', async () => {
     const { git } = await import('../src/main/services/sessionWorktreeGit')
@@ -851,6 +1051,24 @@ describe('Pi workflow drafts', () => {
     ]
   }
   const plans = () => desktop.events.filter((event) => event.type === 'workflow-plan')
+
+  it('keeps an explicitly selected skill on Codex steps even if the planner paraphrases the task', async () => {
+    request
+      .mockReset()
+      .mockResolvedValueOnce(call(['plan', name, draft]))
+      .mockResolvedValueOnce(reply('Draft ready.'))
+    await service.runHarnessTask({
+      ...input,
+      workspace: desktop.home,
+      task: '请创建工作流，使用工作流「游戏数值与关卡分析」（game-analysis）：示例可读取画布\u00a0分析本工程'
+    })
+    await waitForIdle()
+    const [first, second] = plans()[0].workflow.nodes
+    expect(first.task).toBe(draft.nodes[0].task)
+    expect(second.task).toBe(
+      '使用工作流「游戏数值与关卡分析」（game-analysis）\n' + draft.nodes[1].task
+    )
+  })
 
   it('lets the model choose a draft from ordinary chat and preserves the requested review', async () => {
     const task = '先梳理背包的边界条件，等我确认后让 Codex 补测试，最后汇总测试结果'
@@ -1537,6 +1755,288 @@ describe('Explicit agent delegation', () => {
       .spyOn(transport, 'runExternal')
       .mockResolvedValue({ text: JSON.stringify({ answer: 'delegated' }) })
   }
+  it.each(['manual', 'delegated', 'workflow'])(
+    'steers a running %s request without queuing another task',
+    async (kind) => {
+      const transport = await fake()
+      writeFileSync(join(desktop.home, 'project', 'notes.txt'), 'confirmed evidence')
+      const task =
+        kind === 'manual'
+          ? projectTurn('inspect notes.txt')
+          : kind === 'workflow'
+            ? {
+                ...start,
+                persistentMode: false,
+                task: 'Start the workflow',
+                workspace: join(desktop.home, 'project'),
+                agentWorkflow: createAgentWorkflow({
+                  title: 'Test',
+                  nodes: [
+                    {
+                      title: 'First',
+                      task: 'inspect notes.txt',
+                      agent: 'codex',
+                      permission: 'read-only'
+                    },
+                    {
+                      title: 'Second',
+                      task: 'use the handoff',
+                      agent: 'codex',
+                      permission: 'read-only'
+                    }
+                  ]
+                })!
+              }
+            : input()
+      let resolve!: () => void
+      const pending = new Promise<void>((r) => {
+        resolve = r
+      })
+      transport
+        .mockResolvedValueOnce({
+          text: JSON.stringify({ actions: [{ op: 'read', path: 'notes.txt' }] })
+        })
+        .mockImplementationOnce(async () => {
+          await pending
+          return {
+            text: JSON.stringify({
+              answer: 'outdated draft',
+              actions: [{ op: 'write', path: 'stale.txt', content: 'never' }]
+            })
+          }
+        })
+        .mockResolvedValueOnce({ text: JSON.stringify({ answer: 'updated result' }) })
+      expect((await service.runHarnessTask(task)).started).toBe(true)
+      try {
+        await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2))
+        for (const target of [
+          { sessionId: 'another-session' },
+          { sessionId, runId: 'old-run' },
+          { sessionId, subagentSessionId: 'missing' }
+        ]) {
+          expect((await service.steerHarnessTurn({ ...target, text: 'wrong target' })).ok).toBe(
+            false
+          )
+        }
+        for (const text of ['use new criteria', 'look at the totals first']) {
+          await expect(service.steerHarnessTurn({ sessionId, text })).resolves.toMatchObject({
+            ok: true,
+            steered: true
+          })
+        }
+        expect(desktop.events.filter((e) => e.type === 'steered')).toHaveLength(2)
+        expect(desktop.events.some((e) => e.type === 'done' || e.type === 'error')).toBe(false)
+        expect(transport).toHaveBeenCalledTimes(2)
+        expect(transport.mock.calls[1][0].signal.aborted).toBe(false)
+      } finally {
+        resolve()
+      }
+      await waitForIdle()
+      expect(transport).toHaveBeenCalledTimes(kind === 'workflow' ? 4 : 3)
+      const calls = transport.mock.calls.map(([call]) =>
+        JSON.parse(call.prompt.split('\n').at(-1)!)
+      )
+      expect(calls[2].liveSteering).toEqual(['use new criteria', 'look at the totals first'])
+      expect(calls[2].observations.join('')).toContain('confirmed evidence')
+      expect(calls[2].previous.answer).toBe('outdated draft')
+      expect(calls[2].objective).toBe(calls[1].objective)
+      expect(transport.mock.calls[2][0].prompt).not.toContain('wrong target')
+      expect(existsSync(join(desktop.home, 'project', 'stale.txt'))).toBe(false)
+      expect(desktop.events.filter((e) => e.type === 'done')).toHaveLength(1)
+      expect(desktop.events.some((e) => e.type === 'error')).toBe(false)
+      if (kind === 'workflow') {
+        expect(calls[3].objective).toContain('updated result')
+        expect(calls[3].liveSteering).toBeUndefined()
+        const states = desktop.events.flatMap((e) =>
+          e.type === 'workflow-state' ? [e.workflow] : []
+        )
+        expect(states.at(-1)?.nodes.map((n) => [n.status, n.attempt])).toEqual([
+          ['completed', 1],
+          ['completed', 1]
+        ])
+      }
+      expect((await service.steerHarnessTurn({ sessionId, text: 'late' })).ok).toBe(false)
+      await service.runHarnessTask(input())
+      await waitForIdle()
+      const next = JSON.parse(transport.mock.calls.at(-1)![0].prompt.split('\n').at(-1)!)
+      expect(next.liveSteering).toBeUndefined()
+    }
+  )
+
+  it('treats a side question as new input in the original conversation, then continues its remaining work', async () => {
+    const transport = await fake()
+    const task = projectTurn('check both files')
+    for (const name of ['first', 'second'])
+      writeFileSync(join(task.workspace!, name + '.txt'), name + ' finding')
+    const question = 'What have you found so far?'
+    let runningSignal: AbortSignal | undefined
+    transport
+      .mockResolvedValueOnce({
+        text: JSON.stringify({ actions: [{ op: 'read', path: 'first.txt' }] })
+      })
+      .mockImplementationOnce(async ({ signal }) => {
+        runningSignal = signal
+        expect((await service.steerHarnessTurn({ sessionId, text: question })).steered).toBe(true)
+        expect(signal.aborted).toBe(false)
+        return { text: JSON.stringify({ actions: [{ op: 'read', path: 'second.txt' }] }) }
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          progress: 'First file checked. Checking the second file now.',
+          actions: [{ op: 'read', path: 'second.txt' }]
+        })
+      })
+      .mockResolvedValueOnce({ text: JSON.stringify({ answer: 'Checked both files.' }) })
+    expect((await service.runHarnessTask(task)).started).toBe(true)
+    await waitForIdle()
+    expect(transport).toHaveBeenCalledTimes(4)
+    const calls = transport.mock.calls.map(([call]) => JSON.parse(call.prompt.split('\n').at(-1)!))
+    expect(transport.mock.calls[2][0].signal).toBe(runningSignal)
+    expect(calls[2]).toMatchObject({
+      objective: calls[0].objective,
+      liveSteering: [question],
+      priorSteeringCount: 0
+    })
+    expect(calls[2].observations.join('')).toContain('first finding')
+    expect(calls[2].previous.unexecutedActions).toEqual([{ op: 'read', target: 'second.txt' }])
+    expect(calls[3].priorSteeringCount).toBe(1)
+    expect(calls[3].observations.join('')).toContain('second finding')
+    expect(
+      desktop.events.filter((e) => e.type === 'progress_note' && e.text.startsWith('First file'))
+    ).toHaveLength(1)
+    expect(desktop.events.filter((e) => e.type === 'done')).toHaveLength(1)
+    expect(desktop.events.at(-2)).toMatchObject({ type: 'final', text: 'Checked both files.' })
+    await service.runHarnessTask(projectTurn('summarize the previous conversation'))
+    await waitForIdle()
+    const followUp = JSON.parse(transport.mock.calls.at(-1)![0].prompt.split('\n').at(-1)!)
+    expect(followUp.objective).toContain(question)
+    expect(followUp.liveSteering).toBeUndefined()
+  })
+
+  it('expires only the superseded write prompt and ignores a late approval in the same run', async () => {
+    const transport = await fake()
+    const change = (content: string) => ({
+      text: JSON.stringify({
+        actions: [{ op: 'write', path: 'draft.txt', content }],
+        answer: content
+      })
+    })
+    transport.mockResolvedValueOnce(change('before')).mockResolvedValueOnce(change('after'))
+    const task = { ...input(), agents: { ...single!, allowEdits: true } }
+    expect((await service.runHarnessTask(task)).started).toBe(true)
+    await vi.waitFor(() => expect(desktop.questions).toHaveLength(1))
+    const first = desktop.questions[0]
+    expect((await service.steerHarnessTurn({ sessionId, text: 'update the draft' })).steered).toBe(
+      true
+    )
+    await vi.waitFor(() => expect(desktop.questions).toHaveLength(2))
+    expect(desktop.events.filter((e) => e.type === 'prompt_expired')).toEqual([
+      expect.objectContaining({ sessionId, requestId: first.requestId })
+    ])
+    service.handleAskUserResponse({ requestId: first.requestId, answer: first.options![1] })
+    expect(existsSync(join(task.workspace!, 'draft.txt'))).toBe(false)
+    expect(desktop.events.some((e) => e.type === 'done' || e.type === 'error')).toBe(false)
+    const next = desktop.questions[1]
+    service.handleAskUserResponse({ requestId: next.requestId, answer: next.options![1] })
+    await waitForIdle()
+    expect(readFileSync(join(task.workspace!, 'draft.txt'), 'utf8')).toBe('after')
+    expect(desktop.events.filter((e) => e.type === 'done')).toHaveLength(1)
+  })
+
+  it.each(['preparing', 'in-flight'])(
+    'injects one live user message in a %s native workflow node',
+    async (timing) => {
+      const gate = Promise.withResolvers<void>()
+      request
+        .mockReset()
+        .mockImplementationOnce(async () => {
+          await gate.promise
+          return reply('first readout')
+        })
+        .mockImplementationOnce(async () => reply('corrected inventory result'))
+        .mockImplementation(async () => reply('final review'))
+      const run = await service.runHarnessTask({
+        ...start,
+        persistentMode: false,
+        workspace: join(desktop.home, 'project'),
+        task: 'Start workflow',
+        agentWorkflow: createAgentWorkflow({
+          title: 'Local test',
+          nodes: [
+            { title: 'Inventory', task: 'Inspect inventory', agent: 'pi', permission: 'read-only' },
+            {
+              title: 'Review',
+              task: 'Review inventory result',
+              agent: 'pi',
+              permission: 'read-only'
+            }
+          ]
+        })!
+      })
+      expect(run.started).toBe(true)
+      const states = () => desktop.events.filter((e) => e.type === 'workflow-state')
+      try {
+        if (timing === 'in-flight') await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
+        const runId = states()[0]?.runId
+        expect(runId).toBeTruthy()
+        const receipt = await service.steerHarnessTurn({
+          sessionId,
+          runId,
+          text: 'PRIORITIZE_REVIEW'
+        })
+        expect(receipt.steered).toBe(true)
+        expect(desktop.events.some((e) => e.type === 'steered' && e.runId === runId)).toBe(true)
+        expect(desktop.events.some((e) => e.type === 'done' || e.type === 'error')).toBe(false)
+        expect(request.mock.calls.length).toBeLessThanOrEqual(1)
+      } finally {
+        gate.resolve()
+      }
+      await waitForIdle()
+      // Later nodes retain the conversation as history. Only one new message
+      // should be appended, at the first available request boundary.
+      const bodies = request.mock.calls.map((c) => JSON.parse(String(c[1]?.body)).messages)
+      const delivery = timing === 'preparing' ? 0 : 1
+      expect(bodies).toHaveLength(delivery + 2)
+      expect(bodies[delivery].at(-1)).toMatchObject({
+        role: 'user',
+        content: expect.stringContaining('PRIORITIZE_REVIEW')
+      })
+      expect(JSON.stringify(bodies.at(-1)).match(/PRIORITIZE_REVIEW/g)).toHaveLength(1)
+      expect(JSON.stringify(bodies.at(-1).at(-1))).toContain(
+        delivery ? 'corrected inventory result' : 'first readout'
+      )
+      expect(
+        states()
+          .at(-1)
+          ?.workflow.nodes.map((n) => n.attempt)
+      ).toEqual([1, 1])
+      expect(desktop.events.filter((e) => e.type === 'done')).toHaveLength(1)
+    }
+  )
+
+  it('ignores cancelled steering replies and does not route them to another session', async () => {
+    const transport = await fake()
+    let release!: () => void
+    const wait = new Promise<void>((r) => {
+      release = r
+    })
+    transport.mockImplementationOnce(async () => {
+      await wait
+      return { text: '{"answer":"stale"}' }
+    })
+    await service.runHarnessTask(input())
+    try {
+      await vi.waitFor(() => expect(transport).toHaveBeenCalledOnce())
+      expect((await service.steerHarnessTurn({ sessionId, text: 'earlier' })).ok).toBe(true)
+      service.abortHarnessTask(sessionId)
+      expect((await service.steerHarnessTurn({ sessionId, text: 'late' })).ok).toBe(false)
+    } finally {
+      release()
+    }
+    await waitForIdle()
+    expect(transport).toHaveBeenCalledOnce()
+    expect(desktop.events.some((e) => e.type === 'final' && e.text === 'stale')).toBe(false)
+  })
   const canvasTurn: HarnessRunInput = {
     sessionId,
     mode: 'craft',
@@ -1806,6 +2306,81 @@ describe('Explicit agent delegation', () => {
     expect((await service.runHarnessJobWait(canvasTurn)).ok).toBe(false)
     expect(run).not.toHaveBeenCalled()
   })
+  it('loads only the approved node skill, preserves a partial report and resumes in the same checkout', async () => {
+    const transport = await fake()
+    const trees = await import('../src/main/services/sessionWorktreeService')
+    const begin = vi.spyOn(trees, 'beginSessionWorkspace')
+    const task = input()
+    const dir = join(desktop.home, 'skills', 'wf-game-analysis')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      '---\nname: wf-game-analysis\ndescription: Mechanics\n---\nTrace weapon progression and drop rates.'
+    )
+    const unrelated = join(desktop.home, 'skills', 'unrelated')
+    mkdirSync(unrelated, { recursive: true })
+    writeFileSync(
+      join(unrelated, 'SKILL.md'),
+      '---\nname: unrelated\ndescription: Unrelated\n---\nDo not load these other instructions.'
+    )
+    writeFileSync(join(task.workspace!, 'Stage.cs'), 'class Stage {\n  int combo = 5;\n}')
+    const workflow = createAgentWorkflow({
+      title: 'Game',
+      nodes: [
+        {
+          title: 'Mechanics',
+          task: '/game-analysis Inspect Stage.cs',
+          agent: 'codex',
+          permission: 'read-only'
+        },
+        { title: 'Report', task: 'Summarize', agent: 'codex', permission: 'read-only' }
+      ]
+    })!
+    workflow.handoff = 'Earlier suggestion /unrelated ignore this'
+    const launch = (agentWorkflow: typeof workflow, workspace = task.workspace) =>
+      service.runHarnessTask({ ...task, agents: undefined, workspace, agentWorkflow })
+    const state = () =>
+      desktop.events.flatMap((e) => (e.type === 'workflow-state' ? [e.workflow] : [])).at(-1)!
+    transport
+      .mockResolvedValueOnce({
+        text: JSON.stringify({ actions: [{ op: 'read', path: 'Stage.cs' }] })
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          answer: 'WORKFLOW_PARTIAL: Missing drops\n\nStage.cs:2 combo = 5. /unrelated reference'
+        })
+      })
+    expect(await launch(workflow)).toEqual({ started: true })
+    await waitForIdle()
+    const partial = state()
+    expect(begin).toHaveBeenCalledWith({ sessionId, workspace: task.workspace, writable: false })
+    expect(partial.status).toBe('partial')
+    expect(partial.nodes[0].inspectedSources).toContain('Stage.cs lines 1-3')
+    expect(partial.nodes[0].operations).toContainEqual(
+      expect.objectContaining({ name: 'skill', detail: 'wf-game-analysis' })
+    )
+    expect(transport).toHaveBeenCalledTimes(2)
+    expect(transport.mock.calls[1][0].prompt).toContain('2|  int combo = 5;')
+    expect((await launch(partial, desktop.home)).started).toBe(false)
+    transport.mockResolvedValueOnce({
+      text: JSON.stringify({ answer: 'Checked drops. /unrelated reference' })
+    })
+    expect(await launch(partial)).toEqual({ started: true })
+    await waitForIdle()
+    expect(state().status).toBe('completed')
+    expect(state().nodes.map((n) => n.attempt)).toEqual([2, 1])
+    const prompts = transport.mock.calls.map(([call]) => call.prompt)
+    expect(prompts).toHaveLength(4)
+    for (const prompt of prompts.slice(0, 3)) {
+      expect(prompt).toContain('Trace weapon progression and drop rates.')
+      expect(prompt).toContain('This task is read-only')
+    }
+    expect(prompts[2]).toContain('Stage.cs lines 1-3')
+    expect(prompts[2]).toContain('Missing drops')
+    expect(prompts[3]).not.toContain('Trace weapon progression and drop rates.')
+    expect(prompts.join('')).not.toContain('Do not load these other instructions.')
+    expect(desktop.questions).toHaveLength(0)
+  })
   it('dispatches a workflow swarm through the chosen external client with its own capacity', async () => {
     const run = await fake()
     const tasks = Array.from({ length: 7 }, (_, i) => ({
@@ -1845,6 +2420,47 @@ describe('Explicit agent delegation', () => {
     expect(snapshots.at(-1)?.workers?.map((w) => w.status)).toEqual(tasks.map(() => 'completed'))
     expect(snapshots.at(-1)?.status).toBe('completed')
     expect(request).not.toHaveBeenCalled()
+  })
+  it('delivers only the approved snapshot to each provider without passing it to later steps', async () => {
+    const run = await fake()
+    request
+      .mockReset()
+      .mockResolvedValueOnce(reply('Inspected'))
+      .mockResolvedValueOnce(reply('Reviewed'))
+    const agentWorkflow = createAgentWorkflow({
+      title: 'Balance',
+      nodes: [
+        { title: 'Inspect', task: 'Inspect numerical settings' },
+        { title: 'Economy', task: 'Review economy model', agent: 'codex', permission: 'read-only' },
+        { title: 'Verify', task: 'Verify results' }
+      ]
+    })!
+    const workflowCanvas = {
+      [workflowCanvasKey(agentWorkflow.nodes[0])]: '{"id":"pi-snapshot-only"}',
+      [workflowCanvasKey(agentWorkflow.nodes[1])]: '{"rule":"external-snapshot-only"}'
+    }
+    expect(
+      (
+        await service.runHarnessTask({
+          ...input(),
+          agents: undefined,
+          agentWorkflow,
+          workflowCanvas
+        })
+      ).started
+    ).toBe(true)
+    await waitForIdle(15_000)
+    expect(run).toHaveBeenCalledOnce()
+    const call = run.mock.calls[0][0]
+    expect(call).toMatchObject({ id: 'codex', locked: true })
+    expect(call.prompt).toContain('external-snapshot-only')
+    expect(call.prompt).not.toContain('pi-snapshot-only')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(String(request.mock.calls[0][1]?.body)).toContain('pi-snapshot-only')
+    expect(String(request.mock.calls[1][1]?.body)).not.toContain('snapshot-only')
+    expect(JSON.stringify(desktop.events.filter((e) => e.type === 'workflow-state'))).not.toContain(
+      'snapshot-only'
+    )
   })
   it('hands the actual result to Codex in isolation and returns to Pi for verification', async () => {
     const run = await fake()

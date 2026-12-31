@@ -10,6 +10,19 @@ const { l } = e
 const rows = computed(() =>
   e.doc[props.group].map((q, index) => ({ q, index })).filter((r) => e.search(r.q))
 )
+const size = 48
+const offset = computed(() => {
+  const selected = rows.value.findIndex((row) => row.index === e.selection)
+  return Math.floor(Math.max(0, selected) / size) * size
+})
+const page = computed(() => rows.value.slice(offset.value, offset.value + size))
+function turn(delta: number) {
+  const row = rows.value[offset.value + delta * size]
+  if (row) {
+    e.selection = row.index
+    e.openDetail = -1
+  }
+}
 function optional(item: NumberInput, key: 'min' | 'max', ev: Event) {
   item[key] = number(ev)
   e.commit()
@@ -19,6 +32,7 @@ function cols(q: Calculation) {
 }
 function reorder(i: number, delta: number) {
   move<NumberInput | Calculation>(e.doc[props.group], i, delta)
+  e.selection = i + delta
   e.openDetail = -1
   e.commit()
 }
@@ -26,10 +40,20 @@ function reorder(i: number, delta: number) {
 <template>
   <div v-if="e.doc[group].length" class="sim-stack">
     <div class="sim-line">
-      <input v-model="e.query" class="sim-search" type="search" :placeholder="l('filter')" /><small
-        class="sim-note"
-        >{{ l('changeId') }}</small
-      >
+      <input
+        v-model="e.query"
+        class="sim-search"
+        type="search"
+        :placeholder="l('filter')"
+        @input="e.selection = 0"
+      /><small class="sim-note">{{ l('changeId') }}</small>
+      <template v-if="rows.length > size">
+        <button :disabled="!offset" :aria-label="l('previous')" @click="turn(-1)">‹</button>
+        <span>{{ offset + 1 }}–{{ offset + page.length }} / {{ rows.length }}</span>
+        <button :disabled="offset + size >= rows.length" :aria-label="l('next')" @click="turn(1)">
+          ›
+        </button>
+      </template>
     </div>
     <div class="sim-scroll">
       <table class="sim-table">
@@ -45,8 +69,8 @@ function reorder(i: number, delta: number) {
           </tr>
         </thead>
         <tbody>
-          <template v-for="{ q, index: i } in rows" :key="q.id">
-            <tr>
+          <template v-for="{ q, index: i } in page" :key="q.id">
+            <tr :data-number-index="i">
               <td>{{ i + 1 }}</td>
               <td><input v-model.lazy="q.name" :aria-label="l('name')" @change="e.update" /></td>
               <td>
@@ -119,7 +143,13 @@ function reorder(i: number, delta: number) {
                   >
                     ↓
                   </button>
-                  <button :title="l('duplicate')" @click="e.duplicate(group, i)">⧉</button>
+                  <button
+                    :disabled="e.full(group)"
+                    :title="l('duplicate')"
+                    @click="e.duplicate(group, i)"
+                  >
+                    ⧉
+                  </button>
                   <button class="danger" :title="l('remove')" @click="e.remove(group, i)">×</button>
                 </div>
               </td>

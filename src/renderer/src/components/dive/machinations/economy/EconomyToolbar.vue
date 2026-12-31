@@ -74,6 +74,7 @@ function publish() {
       <button v-if="canvas && !canvas.target" type="button" @click="canvas.close">
         ← {{ l('back') }}
       </button>
+      <slot name="analysis" />
       <button
         v-if="ready"
         type="button"

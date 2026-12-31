@@ -73,6 +73,72 @@ export const buildLabels: Record<string, [string, string]> = {
   build: ['构筑系统', 'Build system'],
   invalidBuild: ['构筑文档无效', 'Invalid build document'],
   board: ['构筑总览', 'Loadout'],
+  network: ['羁绊网络', 'Synergy map'],
+  archetypes: ['流派分析', 'Archetypes'],
+  impact: ['联动试算', 'Live matchup'],
+  loadArena: ['载入三流派对战示例', 'Load sample builds and battle formulas'],
+  linkEconomy: ['使用当前构筑', 'Use live build'],
+  repairBuild: [
+    '原始构筑 JSON。修正错误后应用。',
+    'Original build JSON. Correct the errors and apply.'
+  ],
+  showMore: ['显示更多', 'Show more'],
+  catalogFull: ['已达到数量或容量上限', 'Item or slot capacity limit reached'],
+  workerError: [
+    '无法读取计算结果，请减小计算规模后重试。',
+    'Unable to read results. Reduce the workload and retry.'
+  ],
+  page: ['页码', 'Page'],
+  prevPage: ['上一页', 'Previous page'],
+  nextPage: ['下一页', 'Next page'],
+  unclassified: ['未归类', 'Unclassified'],
+  live: ['自动试算', 'Live updates'],
+  paused: ['试算已暂停', 'Updates paused'],
+  retry: ['重试', 'Retry'],
+  firstDuel: ['首局结算', 'First game'],
+  firstDuelHint: [
+    '回放按当前双方位置和首个种子计算。胜率包含双方换位后的全部场次。',
+    'Replay uses the first seed in the original seat order. Win rate includes both seat orders.'
+  ],
+  pinDuel: ['固定本次试算', 'Pin this matchup'],
+  unpinDuel: ['清除试算基准', 'Clear matchup pin'],
+  differentDuel: [
+    '方案、对手、数值流程或采样设置与基准不同，已暂停差值比较。',
+    'Loadouts, process or sampling settings differ. Deltas are hidden.'
+  ],
+  pinDuelHint: [
+    '固定试算后，修改装配或效果即可比较属性、公式值与胜率。',
+    'Pin a matchup to compare stats, formula values and win rate as you edit.'
+  ],
+  flow: ['结算链路', 'Resolution path'],
+  mapped: ['双方输入', 'Mapped inputs'],
+  duelNeedsPlans: ['在构筑总览中创建至少两套有效方案。', 'Create at least two valid loadouts.'],
+  duelNeedsBindings: [
+    '请选择结算流程，并为双方各绑定至少一个输入量。',
+    'Choose a process and bind at least one input for each side.'
+  ],
+  duelInvalid: [
+    '当前方案未满足装配条件。请在构筑总览中检查提示。',
+    'Resolve the active loadout issues before simulating.'
+  ],
+  rivalInvalid: [
+    '对手方案无效，请更换对手或检查装配条件。',
+    'Choose a valid opponent or fix its loadout.'
+  ],
+  workLimit: [
+    '对战计算量超过限制，请减少每侧次数或流程轮数。',
+    'Work limit exceeded. Reduce runs or process iterations.'
+  ],
+  swapSides: ['交换方案', 'Swap loadouts'],
+  editSlot: ['调整当前装配', 'Edit equipped items'],
+  trialChanges: ['首局数值对比', 'First-game comparison'],
+  trialChangesHint: [
+    '仅列出相同编号的输入量、公式和局部变量。',
+    'Only matching input, formula and local IDs are compared.'
+  ],
+  previousValue: ['基准值', 'Pinned value'],
+  currentValue: ['当前值', 'Current value'],
+  emptySlot: ['空位', 'Empty'],
   catalog: ['组件与槽位', 'Components & slots'],
   attributes: ['属性', 'Attributes'],
   slots: ['槽位', 'Slots'],

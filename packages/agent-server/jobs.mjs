@@ -247,6 +247,35 @@ export class Jobs {
     active.answer(body.allow)
   }
 
+  async steer(account, id, body) {
+    fields(body, ['text'])
+    requireInput(size(body.text, 32000) && body.text.trim() && !body.text.includes('\0'))
+    const job = findJob(account, id)
+    const active = this.active.get(account)
+    if (
+      active?.job !== job ||
+      job.status !== 'running' ||
+      active.controller.signal.aborted ||
+      !active.steerable ||
+      !active.send
+    )
+      throw new RequestError(409, 'Steering unavailable')
+    // A successful POST must mean the worker accepted this exact correction.
+    // Keep messages in the worker stream, never in public progress or job logs.
+    const requestId = randomUUID()
+    const accepted = await new Promise((resolve) => {
+      const finish = (ok) => {
+        clearTimeout(timeout)
+        active.receipts.delete(requestId)
+        resolve(ok)
+      }
+      const timeout = setTimeout(() => finish(false), 10000)
+      active.receipts.set(requestId, finish)
+      active.send({ type: 'steer', id: requestId, text: body.text.trim() })
+    })
+    return { ok: accepted, steered: accepted }
+  }
+
   cancel(account, id) {
     const job = findJob(account, id)
     if (terminal(job)) return
@@ -274,7 +303,7 @@ export class Jobs {
       if (this.active.has(account)) continue
       const job = account.data.jobs.findLast((j) => j.status === 'queued')
       if (!job) continue
-      const active = { job, controller: new AbortController() }
+      const active = { job, controller: new AbortController(), receipts: new Map() }
       this.active.set(account, active)
       active.done = this.run(account, active)
         .catch(() => {
@@ -344,6 +373,18 @@ export class Jobs {
       arm()
       const receive = async (frame) => {
         signal.throwIfAborted()
+        if (frame?.type === 'steering-ready') {
+          active.steerable = true
+          return
+        }
+        if (frame?.type === 'steered') {
+          const finish = active.receipts.get(frame.id)
+          if (finish) {
+            if (frame.ok === true) active.answer?.(false)
+            finish(frame.ok === true)
+          }
+          return
+        }
         if (frame?.type === 'approval') {
           if (
             !writable ||
@@ -417,6 +458,9 @@ export class Jobs {
         writable,
         signal,
         receive,
+        attachInput: (send) => {
+          active.send = send
+        },
         // /workspace is identical across containers. Namespace RSI memories by project too.
         start: {
           type: 'start',
@@ -424,6 +468,7 @@ export class Jobs {
           task,
           agents,
           progressNotes: true,
+          liveSteering: true,
           rsi: structuredClone(rsi),
           workspace,
           home: home + '/.ai-art-engine/' + tokenHash(project),
@@ -453,6 +498,7 @@ export class Jobs {
       job.status = signal.aborted && !failure ? 'cancelled' : 'failed'
       if (job.status === 'failed') job.error = failure || 'Worker unavailable or invalid response'
     } finally {
+      for (const finish of active.receipts.values()) finish(false)
       active.answer?.(false)
       clearTimeout(timer)
       job.runtimeMs = (job.runtimeMs ?? 0) + Math.max(0, Date.now() - started)

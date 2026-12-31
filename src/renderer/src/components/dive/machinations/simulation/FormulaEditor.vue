@@ -5,6 +5,11 @@ import type { NumericalDocument, NumberProcess } from '@shared/gameAssets/simula
 import {
   formulaText,
   formulaPreview,
+  formulaOperation,
+  arities,
+  binaryOperators as binary,
+  variadicFunctions,
+  type FormulaFrame,
   children,
   withTerms,
   replaceTerm,
@@ -15,7 +20,7 @@ import {
 } from '@shared/gameAssets/simulation/formulaTree'
 import { parseMxExpression } from '@shared/gameAssets/machinationsV2'
 import TermBranch from './TermBranch.vue'
-import { fmt, input } from './editor'
+import { fmt, input, useSimText } from './editor'
 import { useBuildText } from '../build/labels'
 const props = defineProps<{
   value?: Formula
@@ -24,6 +29,7 @@ const props = defineProps<{
   variables?: FormulaVariable[]
   index?: number
   process?: NumberProcess
+  frame?: FormulaFrame
   local?: number
   step?: number
   assignment?: string
@@ -34,6 +40,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ apply: [value: string] }>()
 const l = useBuildText()
+const sim = useSimText()
 const dialog = ref<HTMLDialogElement>()
 const shown = ref(false)
 const draft = ref('')
@@ -85,25 +92,7 @@ const current = computed(() => {
   return node
 })
 const args = computed(() => (current.value ? children(current.value) : []))
-const binary = ['+', '-', '*', '/', '%', '^', '>', '>=', '<', '<=', '==', '!=', '&&', '||']
-const arities: Record<string, number> = {
-  if: 3,
-  min: 2,
-  max: 2,
-  clamp: 3,
-  abs: 1,
-  round: 1,
-  floor: 1,
-  ceil: 1,
-  sqrt: 1,
-  pow: 2,
-  log: 1,
-  sum: 2,
-  mean: 2,
-  lerp: 3,
-  unary: 1,
-  not: 1
-}
+const replacement = computed(() => formulaOperation(selectedOp.value, current.value, false))
 const operators = computed(() => [
   ...binary,
   ...Object.keys(arities),
@@ -112,8 +101,7 @@ const operators = computed(() => [
 const variadic = computed(
   () =>
     current.value?.t === 'arr' ||
-    (current.value?.t === 'call' &&
-      ['min', 'max', 'sum', 'mean', 'avg', 'median', 'std', 'variance'].includes(current.value.fn))
+    (current.value?.t === 'call' && variadicFunctions.has(current.value.fn))
 )
 const display = (key: string) =>
   (({ '*': '×', '/': '÷', '&&': l('and'), '||': l('or') }) as Record<string, string>)[key] ?? l(key)
@@ -128,7 +116,8 @@ function readScope() {
             props.process,
             props.local,
             props.step,
-            props.assignment
+            props.assignment,
+            props.frame
           )
         : undefined
     preview.value = {
@@ -252,28 +241,8 @@ function placeNumber() {
   insert(parseMxExpression(decimal(constant.value))!)
 }
 function operate(wrap: boolean) {
-  const op = selectedOp.value
-  const count = arities[op] ?? 2
-  const init = wrap || !args.value.length ? [current.value] : args.value
-  const params: Term[] = Array.from(
-    { length: count },
-    (_, i) =>
-      init[i] ?? {
-        t: 'num',
-        v:
-          i === 0 ||
-          op === '+' ||
-          op === '-' ||
-          (op === 'if' && i === 2) ||
-          (op === 'clamp' && i === 1)
-            ? 0
-            : 1
-      }
-  )
-  if (binary.includes(op)) insert({ t: 'bin', op, a: params[0]!, b: params[1]! })
-  else if (op === 'unary' || op === 'not')
-    insert({ t: 'un', op: op === 'unary' ? '-' : '!', a: params[0]! })
-  else insert({ t: 'call', fn: op, args: params })
+  const next = wrap ? formulaOperation(selectedOp.value, current.value, true) : replacement.value
+  if (next) insert(next)
 }
 function editArgs(kind: 'swap' | 'add' | 'remove') {
   if (!current.value) return
@@ -382,7 +351,10 @@ function apply() {
             <div class="fx-expression">
               <div class="fx-line">
                 <b>{{ l('expression') }}</b
-                ><small v-if="process || random">{{
+                ><small v-if="frame && !preview.inactive"
+                  >{{ sim('iteration') }} {{ frame.iteration }}</small
+                >
+                <small v-else-if="process || random">{{
                   l(preview.inactive ? 'skipPreview' : 'first')
                 }}</small>
                 <div class="fx-gap" />
@@ -419,10 +391,11 @@ function apply() {
               </div>
               <div class="fx-line">
                 <button class="fx-grow" @click="operate(true)">＋ {{ l('wrap') }}</button
-                ><button :disabled="!args.length" @click="operate(false)">
+                ><button :disabled="!args.length || !replacement" @click="operate(false)">
                   {{ l('replace') }}
                 </button>
               </div>
+              <small v-if="!replacement">{{ sim('keepOperands') }}</small>
               <div class="fx-line" v-if="path.length || args.length === 2 || variadic">
                 <button v-if="path.length && current" @click="insert(current, path.slice(0, -1))">
                   ↰ {{ l('useChild') }}

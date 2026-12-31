@@ -107,6 +107,7 @@ export async function runDocker(context) {
   let finished = false
   try {
     send(start)
+    context.attachInput?.(send)
     let terminal
     for await (const frame of messages(child.stdout)) {
       if (signal.aborted) continue

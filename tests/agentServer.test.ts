@@ -24,6 +24,7 @@ const diff = '--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-a\n+b'
 type Run = {
   start: Record<string, unknown>
   owner: string
+  attachInput: (send: (frame: { type: string; id: string; text: string }) => void) => void
   signal: AbortSignal
   receive: (frame: object) => Promise<unknown>
 }
@@ -362,4 +363,39 @@ describe('Self-hosted agent server', () => {
     expect(cleanup).toHaveBeenCalledWith(id)
     expect(runner).toHaveBeenCalledOnce()
   })
+})
+
+it('limits steering to the active job owner and waits for worker acceptance', async () => {
+  let finish!: () => void
+  const hold = new Promise<void>((r) => {
+    finish = r
+  })
+  const delivery = vi.fn()
+  runner.mockImplementationOnce(async ({ start, receive, attachInput }) => {
+    expect(start.liveSteering).toBe(true)
+    attachInput((frame) => {
+      delivery(frame.text)
+      void receive({ type: 'steered', id: frame.id, ok: frame.text === 'priority' })
+    })
+    await receive({ type: 'steering-ready' })
+    await hold
+    return result
+  })
+  await open()
+  const { id } = await api('jobs', task)
+  const route = 'jobs/' + id + '/steer'
+  try {
+    await waitJob(id, 'running')
+    expect((await call(route, { text: 'other account' }, bob)).status).toBe(404)
+    expect((await call(route, { text: ' ' })).ok).toBe(false)
+    expect((await call(route, { text: 'wrong', allowEdits: true })).ok).toBe(false)
+    expect(await api(route, { text: 'priority' })).toMatchObject({ ok: true, steered: true })
+    expect(await api(route, { text: 'unavailable' })).toMatchObject({ ok: false, steered: false })
+    expect(delivery.mock.calls).toEqual([['priority'], ['unavailable']])
+    expect(JSON.stringify(await api('jobs/' + id))).not.toContain('priority')
+  } finally {
+    finish()
+  }
+  await waitJob(id, 'completed')
+  expect((await call(route, { text: 'late' })).status).toBe(409)
 })

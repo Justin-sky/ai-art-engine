@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { type Term, children, formulaText } from '@shared/gameAssets/simulation/formulaTree'
+import {
+  type Term,
+  type TraceValue,
+  children,
+  formulaText
+} from '@shared/gameAssets/simulation/formulaTree'
 import { fmt } from './editor'
 import { useBuildText } from '../build/labels'
 
@@ -8,12 +13,19 @@ const props = defineProps<{
   term: Term
   path: number[]
   selected: string
-  trace: Map<Readonly<Term>, number>
+  trace: Map<Readonly<Term>, TraceValue>
   names: Record<string, string>
   prefix?: string
 }>()
 const emit = defineEmits<{ select: [path: number[]]; place: [path: number[], key: string] }>()
 const l = useBuildText()
+const result = computed(() => {
+  const value = props.trace.get(props.term)
+  if (value === undefined) return l('skipped')
+  if (typeof value === 'number') return fmt(value)
+  const list = JSON.stringify(value)
+  return list.length > 40 ? list.slice(0, 36) + '…]' : list
+})
 const args = computed(() => children(props.term))
 const label = computed(() => {
   const t = props.term
@@ -69,9 +81,7 @@ const zero = computed(
     >
       <small v-if="prefix">{{ prefix }}</small
       ><b>{{ label }}</b>
-      <strong v-if="term.t !== 'num'"
-        >{{ zero ? '⚠ ' : '' }}{{ trace.has(term) ? fmt(trace.get(term)) : l('skipped') }}</strong
-      >
+      <strong v-if="term.t !== 'num'">{{ zero ? '⚠ ' : '' }}{{ result }}</strong>
     </button>
     <div class="branches" v-if="args.length">
       <div class="connector" v-for="(v, i) in args" :key="i">

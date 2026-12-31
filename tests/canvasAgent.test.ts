@@ -1,3 +1,4 @@
+import { LiveSteering } from '../src/main/agent/liveSteering'
 import { existsSync, readdirSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { runCanvasAgent } from '../src/main/agent/canvasAgent'
@@ -171,4 +172,20 @@ describe('external canvas agent', () => {
     ])
     expect(existsSync(external.mock.calls[1][0].cwd)).toBe(false)
   })
+})
+
+it('retains canvas edits and does not dispatch a stale generation when steered', async () => {
+  const steering = new LiveSteering()
+  const { input, call } = setup()
+  external
+    .mockResolvedValueOnce(reply(edit))
+    .mockImplementationOnce(async () => {
+      steering.receive('stop after editing')
+      return reply(run)
+    })
+    .mockResolvedValueOnce(done)
+  await runCanvasAgent({ ...input, steering })
+  expect(call.mock.calls.map(([name]) => name)).toEqual(['graph_read', 'graph_edit'])
+  expect(external.mock.calls[2][0].prompt).toContain('stop after editing')
+  expect(external.mock.calls[2][0].prompt).toContain('graph_edit result')
 })

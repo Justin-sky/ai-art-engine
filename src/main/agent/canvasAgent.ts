@@ -7,12 +7,14 @@ import { externalIds, type ExternalAgentId } from '@shared/agents'
 import { canvasAgentLabel } from '@shared/canvasAgentMention'
 import { defErrSimple, fail, formatBi } from '@shared/errors/appError'
 import { estimateTokenCount } from '@shared/textTokens'
+import { currentRequest, steeringInstruction, type LiveSteering } from './liveSteering'
 import { runExternal } from './externalTransport'
 import { publicPiText } from './piPublicText'
 import { parseRsiResponse } from './rsiQuery'
 import type { TeamEvent } from './teamTasks'
 
 interface CanvasAgentInput {
+  steering?: LiveSteering
   id: ExternalAgentId
   objective: string
   signal: AbortSignal
@@ -160,15 +162,26 @@ export async function runCanvasAgent(input: CanvasAgentInput): Promise<string> {
     const observations = history.map((entry, i) =>
       i === 0 || i === history.length - 1 ? entry : { ...entry, result: clip(entry.result, 1600) }
     )
-    const prompt = [
-      instructions,
-      feedback,
-      round === maxRounds ? 'Final turn. Return only {"answer":"..."}.' : '',
-      JSON.stringify({ objective, tools, observations })
-    ].join('\n')
     let next: Action | string | undefined
     try {
-      next = decision(await infer(input, prompt), tools)
+      const response = await currentRequest(input.steering, () => {
+        signal.throwIfAborted()
+        const liveSteering = input.steering?.snapshot()
+        const prompt = [
+          instructions,
+          liveSteering?.length ? steeringInstruction : '',
+          feedback,
+          round === maxRounds ? 'Final turn. Return only {"answer":"..."}.' : '',
+          JSON.stringify({
+            objective,
+            tools,
+            observations,
+            ...(liveSteering?.length ? { liveSteering } : {})
+          })
+        ].join('\n')
+        return infer(input, prompt)
+      })
+      next = decision(response, tools)
       signal.throwIfAborted()
       if (typeof next === 'string') return next
       if (round === maxRounds) throw fail(limit)

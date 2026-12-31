@@ -13,6 +13,7 @@ import {
 import type { AssetInfo } from '@shared/domain'
 import { editorPreferences } from '../editor/preferences'
 import { useComposerDrafts, vComposerDraft } from '../features/chat/composerDrafts'
+import { ComposerHistory } from '../features/chat/composerHistory'
 import { suggestedDraft, type ComposerSuggestion } from '../features/chat/composerSuggestion'
 import {
   isClaudeDrawing,
@@ -23,16 +24,19 @@ import {
 import {
   canvasAgentLabel,
   parseCanvasAgentMention,
+  workflowSkillIds,
   type AgentMention
 } from '@shared/canvasAgentMention'
 import { agentMentionTarget, type AgentMentionTarget } from '../features/chat/agentMentionTarget'
 import { agentRunOptions, needsPi, swarmCommand } from '../features/chat/agents'
 import {
+  acceptWorkflowPartial,
   canStartWorkflow,
   editWorkflowNode,
   reopenWorkflow,
   stopWorkflow,
   type AgentWorkflow,
+  type WorkflowAction,
   type WorkflowPatch
 } from '@shared/agentWorkflow'
 import type {
@@ -83,6 +87,9 @@ import {
   shouldAppendAlwaysAllowOption
 } from '@shared/dshApproval'
 import { useStudioI18n } from '../composables/useStudioI18n'
+import { isSshWorkspace, sshFolderLabel, type SshDirectory } from '@shared/sshWorkspace'
+import { useSshWorkspaces } from '../composables/useSshWorkspaces'
+import SshWorkspaceDialog from './chat/SshWorkspaceDialog.vue'
 import { useWorkspaceFullscreen } from '../composables/useWorkspaceFullscreen'
 import { useChatColumns } from '../features/chat/chatColumns'
 import { fileKey, type ChatPreviewFile } from '../features/chat/previewTabs'
@@ -120,6 +127,8 @@ import {
 } from '../features/chat/chatAssetDrop'
 import { buildActiveWorkspaceContext } from '../features/mcp/buildActiveWorkspaceContext'
 import { activeAgentCanvas } from '../features/mcp/activeAgentCanvas'
+import { openWorkflowCanvas } from '../features/chat/openWorkflowCanvas'
+import { selectWorkflowCanvas } from '@shared/workflowCanvas'
 import { abortPendingMcpTasks, settleSessionMcpTasks } from '../features/mcp/mcpTaskRunner'
 import { botCommandHandler } from '../features/chat/botCommands'
 import { promptConfirm } from '../composables/useStudioPrompt'
@@ -250,6 +259,35 @@ function onComposerResizePointerUp(event: PointerEvent): void {
 }
 
 const { t, locale } = useStudioI18n()
+const { labels: sshText, directories: sshDirectories, refresh: refreshSsh } = useSshWorkspaces()
+const sshDialog = ref(false)
+const addFolderMenu = ref<HTMLElement>()
+function toggleAddFolderMenu(event: MouseEvent) {
+  const menu = addFolderMenu.value
+  if (!menu) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  menu.style.left = Math.max(8, Math.min(rect.right - 212, window.innerWidth - 236)) + 'px'
+  menu.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 98)) + 'px'
+  menu.togglePopover()
+}
+function projectPath(root: string) {
+  if (!isSshWorkspace(root)) return root
+  return sshDirectories.value.get(root)?.path ?? ''
+}
+function remoteName(group: ChatProjectTreeGroup) {
+  if (group.customName) return group.name
+  return projectPath(group.rootPath).split('/').at(-1) || group.name
+}
+function remoteAccess(root: string) {
+  const dir = sshDirectories.value.get(root)
+  if (!dir) return sshText.value.unavailableShort
+  return dir.writable ? sshText.value.writable : sshText.value.readonly
+}
+function projectHint(root: string) {
+  if (!isSshWorkspace(root)) return root
+  const dir = sshDirectories.value.get(root)
+  return dir ? ['SSH', dir.alias, remoteAccess(root), dir.path].join(' · ') : sshText.value.missing
+}
 const isEnChat = computed(() => /^en/i.test(locale.value))
 const trees = createSessionWorktrees((input) => window.studio.sessionWorktree(input))
 const treeLabels = computed(() => worktreeLabels(locale.value))
@@ -365,7 +403,8 @@ const filteredChatProjectTree = computed(() => {
   return chatProjectTree.value
     .map((group) => {
       const nameHit =
-        group.name.toLowerCase().includes(q) || group.rootPath.toLowerCase().includes(q)
+        group.name.toLowerCase().includes(q) ||
+        projectHint(group.rootPath).toLowerCase().includes(q)
       if (nameHit) return group
       const matchedSessions = group.sessions.filter((s) =>
         (s.title || t('studio.chat.untitledConversation')).toLowerCase().includes(q)
@@ -447,6 +486,7 @@ const latestUserPromptText = computed(() => {
 const mentionOpen = ref(false)
 let mentionTrigger: Range | undefined
 
+const composerHistory = new ComposerHistory()
 const { composer, draft, referenced, clearDraft, discardDraft } = useComposerDrafts(
   activeChatScope,
   activeId
@@ -489,7 +529,7 @@ function hasUnansweredPromptOrApproval(list: ReadonlyArray<ChatMsg>): boolean {
   for (let i = list.length - 1; i >= 0; i--) {
     const m = list[i]
     if (!m) continue
-    if (m.kind === 'user') break
+    if (m.kind === 'user' && !m.steered) break
     if (m.kind === 'prompt' && !m.expired && (m.answered === null || m.answered === undefined))
       return true
     if (m.kind === 'approval' && !m.expired && (m.decision === null || m.decision === undefined)) {
@@ -586,21 +626,35 @@ function onNewWorkspaceSession(): void {
 }
 
 /** Codex 风格：添加本地项目文件夹（如 clientdev_2021 / ai-art-engine）到 Projects 树并绑定为 AI 分析工作区 */
-async function onAddChatProjectFolder(): Promise<void> {
+function openChatFolder(root: string, name?: string) {
+  saveCurrentActiveSessionState()
+  persistHistory()
+  const entry = addExternalChatProject(root, name)
+  if (!entry) return
+  automationsViewOpen.value = false
+  projectsFilterQuery.value = ''
+  setProjectCollapsed(entry.scope, false)
+  loadActiveMessages()
+  composing.value = false
+  scrollToBottom()
+  pushStatus(t('studio.chat.projectAddedStatus', { name: entry.name }), 'waiting')
+  void nextTick(() => inputRef.value?.focus())
+}
+function onBindSshDirectory(dir: SshDirectory) {
+  sshDialog.value = false
+  openChatFolder(dir.workspace, sshFolderLabel(dir))
+}
+async function onAddChatProjectFolder(remote = false): Promise<void> {
+  addFolderMenu.value?.hidePopover()
+  if (remote) {
+    sshDialog.value = true
+    return
+  }
   try {
     const dir = await window.studio?.selectDirectory?.()
-    if (!dir?.trim()) return
-    saveCurrentActiveSessionState()
-    persistHistory()
-    const entry = addExternalChatProject(dir.trim())
-    if (!entry) return
-    loadActiveMessages()
-    composing.value = false
-    scrollToBottom()
-    pushStatus(t('studio.chat.projectAddedStatus', { name: entry.name }), 'waiting')
-    void nextTick(() => inputRef.value?.focus())
+    if (dir?.trim()) openChatFolder(dir.trim())
   } catch {
-    // ignore cancel
+    // Native dialog cancelled.
   }
 }
 
@@ -743,7 +797,9 @@ async function onCopyProjectPath(rootPath: string): Promise<void> {
   projectCtxMenu.value = null
   const cleaned = String(rootPath ?? '').trim()
   if (!cleaned) return
-  const ok = await copyTextToClipboard(cleaned)
+  const path = projectPath(cleaned)
+  if (!path) return pushStatus(sshText.value.missing, 'warn')
+  const ok = await copyTextToClipboard(path)
   if (ok) {
     pushStatus(t('studio.chat.copiedProjectPath'), 'waiting')
   }
@@ -788,7 +844,7 @@ async function onAnalyzeChatProject(
 
   const initialGroup = chatProjectTree.value.find((g) => g.scope === targetScope.trim())
   const resolvedName = initialGroup?.name || projectName
-  const resolvedRoot = (rootPath ?? initialGroup?.rootPath ?? '').trim()
+  const resolvedRoot = projectPath((rootPath ?? initialGroup?.rootPath ?? '').trim())
   const promptBase = t('studio.chat.analyzeProjectPrompt', { name: resolvedName })
   const promptText = resolvedRoot ? `${promptBase}\n(${resolvedRoot})` : promptBase
 
@@ -815,7 +871,7 @@ async function onAnalyzeChatProject(
 /** The history entry is how the user returns to the isolated directory. */
 async function unmergedWarning(sessionId: string): Promise<string> {
   const workspace = getSessionWorkspace(sessionId)
-  if (!workspace) return ''
+  if (!workspace || isSshWorkspace(workspace)) return ''
   const tree = await trees.request({ action: 'preview', workspace, sessionId })
   if (tree.status === 'error') return treeLabels.value.unchecked
   if (!tree.files.length && !tree.conflicts.length) return ''
@@ -1138,13 +1194,21 @@ function onSlashNav(delta: number): void {
   slashIndex.value = (slashIndex.value + delta + n) % n
 }
 
-function onSlashArrowKey(event: KeyboardEvent, delta: number): void {
-  if (!slashOpen.value) return
-  event.preventDefault()
-  onSlashNav(delta)
+function onComposerArrowKey(event: KeyboardEvent, delta: -1 | 1): void {
+  if (event.defaultPrevented || event.isComposing || composing.value || event.keyCode === 229)
+    return
+  if (slashOpen.value) {
+    event.preventDefault()
+    onSlashNav(delta)
+    return
+  }
+  const editor = inputRef.value
+  if (mentionOpen.value || !editor) return
+  if (composerHistory.move(editor, composer.value, messages.value, delta)) event.preventDefault()
 }
 
 function onComposerEnter(): void {
+  if (agentRuntime.value.steering) return
   if (slashOpen.value) {
     const item = slashItems.value[slashIndex.value]
     if (item) void applySlashCommand(item)
@@ -1357,18 +1421,22 @@ function editorText(el: HTMLElement | DocumentFragment | null = inputRef.value):
 
 /** 编辑区 → draft 同步（编辑区是唯一数据源，发送/构建任务以 draft 文本为准） */
 function syncDraftFromEditor(): void {
+  composerHistory.reset(composer.value)
   composer.value.text = editorText()
 }
 
-function hasAgentAttachments(): boolean {
+function hasAgentAttachments(allowSkills = false): boolean {
   return (
     !!referenced.value.length ||
-    !!inputRef.value?.querySelector('.editor-mention, .editor-workflow-chip, img')
+    !!inputRef.value?.querySelector(
+      allowSkills ? '.editor-mention, img' : '.editor-mention, .editor-workflow-chip, img'
+    )
   )
 }
 
 /** 清空编辑区与草稿 */
 function resetEditor(): void {
+  composerHistory.reset(composer.value)
   inputRef.value?.replaceChildren()
   clearDraft()
   mentionOpen.value = false
@@ -2023,6 +2091,7 @@ const vChatImg: Directive = {
  * 时，按正则切分会把整段误判为路径导致“看似未引用”而重复追加，子串判断可避免。
  */
 function buildTask(text: string): string {
+  if (isRemoteFolder.value) return text
   const extra = referenced.value.map((r) => r.path).filter((p) => !text.includes(`@${p}`))
   if (!extra.length) return text
   return text + '\n\n' + extra.map((p) => `@${p}`).join('\n')
@@ -2198,6 +2267,14 @@ const skillsOpen = ref(false)
 const skillsDropdownRef = ref<HTMLElement | null>(null)
 const sessionSkills = ref<SessionSkill[]>([])
 const installedWorkflows = ref<InstalledWorkflowRecordView[]>([])
+const workflowSkills = computed(() =>
+  sessionSkills.value
+    .filter((s) => s.kind === 'custom' && s.userInvocable !== false)
+    .map(({ name }) => ({
+      name,
+      title: installedWorkflows.value.find((item) => 'wf-' + item.id === name)?.title
+    }))
+)
 const workflowsLoading = ref(false)
 
 /** 已加载技能 → 命中次数：skill 工具调用时累加，作为「命中依据」可视化 */
@@ -2222,6 +2299,10 @@ function workflowLoadedHits(workflow: InstalledWorkflowRecordView): number {
 
 async function refreshSessionSkills(): Promise<void> {
   const root = skillWorkspace.value
+  if (isSshWorkspace(root)) {
+    sessionSkills.value = []
+    return
+  }
   try {
     const skills = await window.studio.getSessionSkills(root)
     if (root === skillWorkspace.value) sessionSkills.value = skills
@@ -2346,11 +2427,14 @@ interface QueueItem {
   runModel: ChatRunModel
   /** 用户点了「立即发送」：等当前轮真正停下来后必须发出去，不再回队 */
   forcing: boolean
+  steering?: boolean
 }
 
 /** 每个会话独立的并行执行运行时状态，跨工程切换会话时互不覆盖、互不阻塞 */
 interface SessionRuntime {
   running: boolean
+  runId?: string
+  steering?: boolean
   suggestion?: ComposerSuggestion
   readingPosition?: number
   preparingTask: boolean
@@ -2580,7 +2664,11 @@ watch(
   { flush: 'sync' }
 )
 const swarmEnabled = computed(
-  () => mode.value === 'craft' && execution.value === 'normal' && !!agentRuntime.value.swarm
+  () =>
+    !isRemoteFolder.value &&
+    mode.value === 'craft' &&
+    execution.value === 'normal' &&
+    !!agentRuntime.value.swarm
 )
 const agentRun = computed(() => {
   const rt = agentRuntime.value
@@ -2604,8 +2692,11 @@ const activeWorkflow = computed((): AgentWorkflow | undefined => {
     nodes: workflow.nodes.map((n) => (n.status === 'running' ? { ...n, status: 'waiting' } : n))
   }
 })
+const preparingWorkflows = ref(new Set<string>())
 const workflowBusy = computed(
-  () => running.value && !['running', 'pausing'].includes(activeWorkflow.value?.status ?? '')
+  () =>
+    preparingWorkflows.value.has(activeId.value) ||
+    (running.value && !['running', 'pausing'].includes(activeWorkflow.value?.status ?? ''))
 )
 // Keep the card beside the planning reply even as tools and streaming text collapse into rows.
 const workflowRow = computed(() => {
@@ -2730,10 +2821,7 @@ async function editWorkflow(id: string, patch: WorkflowPatch) {
   }
   if (!changed && sid === activeId.value) pushStatus(t('studio.chat.agentFlowInvalid'), 'warn')
 }
-async function controlWorkflow(
-  action: 'start' | 'resume' | 'pause' | 'stop' | 'retry' | 'redo',
-  nodeId?: string
-) {
+async function controlWorkflow(action: WorkflowAction | 'redo', nodeId?: string) {
   const sid = activeId.value
   const workflow = activeSession.value?.workflow
   if (!workflow) return
@@ -2744,7 +2832,8 @@ async function controlWorkflow(
     return
   }
   if (action === 'stop') {
-    if (workflow.status === 'paused') receiveWorkflow(sid, stopWorkflow(workflow))
+    if (workflow.status === 'paused' || workflow.status === 'partial')
+      receiveWorkflow(sid, stopWorkflow(workflow))
     else if (workflow.status === 'running' || workflow.status === 'pausing') await onAbort()
     return
   }
@@ -2755,7 +2844,13 @@ async function controlWorkflow(
     if (!ok) await refreshStatus()
     return
   }
-  if (!canStartWorkflow(workflow) || running.value || preparingTask) return
+  if (
+    !canStartWorkflow(workflow) ||
+    running.value ||
+    preparingTask ||
+    preparingWorkflows.value.has(sid)
+  )
+    return
   showWorkflow()
   const labels = workflowLabels(locale.value)
   if (previewPane.value?.workflowDirty) return pushStatus(labels.dirty, 'warn')
@@ -2767,9 +2862,57 @@ async function controlWorkflow(
     pushStatus(t('studio.chat.agents.needWorkspace'), 'warn')
     return
   }
-  await runTask(labels[action] + ' · ' + workflow.title, {
-    workflow: JSON.parse(JSON.stringify(workflow))
-  })
+  const root = project.rootPath ?? ''
+  const workspace = getSessionWorkspace(sid)
+  const sameWorkspace = fileKey({ path: '', workspace }) === fileKey({ path: '', workspace: root })
+  const epoch = project.sessionEpoch
+  const before = JSON.stringify(workflow)
+  const draft: AgentWorkflow = JSON.parse(before)
+  if (action === 'acceptPartial' && !acceptWorkflowPartial(draft)) return
+  const current = () =>
+    !disposed &&
+    sid === activeId.value &&
+    epoch === project.sessionEpoch &&
+    workspace === getSessionWorkspace(sid) &&
+    root === (project.rootPath ?? '') &&
+    mode.value === 'craft' &&
+    !running.value &&
+    !preparingTask &&
+    !previewPane.value?.workflowDirty &&
+    before === JSON.stringify(activeSession.value?.workflow)
+  preparingWorkflows.value.add(sid)
+  try {
+    const canvas = isSshWorkspace(workspace)
+      ? undefined
+      : await openWorkflowCanvas(draft, sameWorkspace, current)
+    if (!current()) return
+    if (typeof canvas === 'string') return pushStatus(labels[canvas], 'warn')
+    const selection = selectWorkflowCanvas(draft, canvas)
+    if (typeof selection === 'string') return pushStatus(labels[selection], 'warn')
+    if (selection && canvas) {
+      const confirmed = await promptConfirm({
+        title: canvas.requestedAssetId ? labels.useCanvasCopy : labels.shareCanvas,
+        message: [
+          ...(canvas.requestedAssetId ? [labels.canvasCopyNotice] : []),
+          labels.canvasNotice,
+          canvas.name + ' · ' + selection.nodes.join(', '),
+          ...(!sameWorkspace ? [root + ' → ' + workspace] : []),
+          ...selection.recipients
+        ].join('\n'),
+        confirmLabel: canvas.requestedAssetId ? labels.shareCopyAndRun : labels.shareAndRun
+      })
+      if (!confirmed || !current()) return
+      if (canvas.assetId !== activeAgentCanvas()?.assetId)
+        return pushStatus(labels.canvasChanged, 'warn')
+    }
+    await runTask(labels[action] + ' · ' + workflow.title, {
+      sessionId: sid,
+      workflow: draft,
+      workflowCanvas: selection?.data
+    })
+  } finally {
+    preparingWorkflows.value.delete(sid)
+  }
 }
 
 function onCompositionEnd(): void {
@@ -2901,6 +3044,16 @@ const modelDropdownRef = ref<HTMLElement | null>(null)
 /** 会话选择下拉的开合状态 */
 const sessionOpen = ref(false)
 const sessionDropdownRef = ref<HTMLElement | null>(null)
+// Focus only the conversation buttons. Enter opens the focused chat via its normal click handler.
+function onSessionArrowKey(event: KeyboardEvent, delta: -1 | 1): void {
+  const current = event.currentTarget as HTMLButtonElement
+  const list = current.closest('ul')
+  if (!list) return
+  event.preventDefault()
+  const items = [...list.querySelectorAll<HTMLButtonElement>('.codex-session-btn')]
+  items[items.indexOf(current) + delta]?.focus()
+}
+
 function selectSession(id: string): void {
   onSessionChange(id)
   sessionOpen.value = false
@@ -2999,7 +3152,14 @@ const statusWarn = computed(() => !!status.value && !ready.value)
 const agentWorkspace = computed(() => getSessionWorkspace(activeId.value))
 const activeTree = computed(() => trees.state(activeId.value, agentWorkspace.value))
 const checkingTree = computed(() => trees.busy(activeId.value, agentWorkspace.value))
+const isRemoteFolder = computed(() => isSshWorkspace(agentWorkspace.value))
+const sshHelp = computed(() => {
+  const dir = sshDirectories.value.get(agentWorkspace.value)
+  if (!dir) return sshText.value.missing
+  return dir.writable ? sshText.value.writeHint : sshText.value.readHint
+})
 const fileWorkspace = computed(() => {
+  if (isRemoteFolder.value) return ''
   if (!agentWorkspace.value || execution.value === 'rsi') return agentWorkspace.value
   const tree = activeTree.value
   if (!tree || (tree.status === 'error' && tree.workspace === tree.source)) return ''
@@ -3016,7 +3176,7 @@ watch(skillWorkspace, () => {
 watch(
   [activeId, agentWorkspace],
   ([sessionId, root]) => {
-    if (!sessionId || !root) return
+    if (!sessionId || !root || isSshWorkspace(root)) return
     void trees.request({ action: 'status', sessionId, workspace: root })
   },
   { immediate: true }
@@ -3024,7 +3184,8 @@ watch(
 
 function inspectTree(sessionId = activeId.value): void {
   const root = getSessionWorkspace(sessionId)
-  if (sessionId && root) void trees.request({ action: 'preview', sessionId, workspace: root })
+  if (sessionId && root && !isSshWorkspace(root))
+    void trees.request({ action: 'preview', sessionId, workspace: root })
 }
 
 async function mergeTree(revision: string): Promise<void> {
@@ -3069,7 +3230,7 @@ watch(previewScope, async () => {
 async function prepareInteractiveWorkspace() {
   const sessionId = activeId.value
   const root = agentWorkspace.value
-  if (!sessionId || !root) return
+  if (!sessionId || !root || isSshWorkspace(root)) return
   const tree = await trees.request({ action: 'prepare', sessionId, workspace: root })
   await nextTick()
   if (sessionId !== activeId.value || root !== agentWorkspace.value) return
@@ -3505,13 +3666,31 @@ function handleBackgroundHarnessEvent(targetSid: string, event: HarnessEvent): v
 
 function onHarnessEvent(event: HarnessEvent): void {
   const targetSid = (event.sessionId ?? '').trim()
+  const owner = getSessionRuntime(targetSid || activeId.value)
+  if (event.type === 'prompt_expired') {
+    const expire = (list: ChatMsg[]) => {
+      const prompt = list.find((m) => m.kind === 'prompt' && m.requestId === event.requestId)
+      if (prompt?.kind === 'prompt' && prompt.answered == null) prompt.expired = true
+      owner.waitingInput = hasUnansweredPromptOrApproval(list)
+    }
+    if (targetSid && targetSid !== activeId.value)
+      updateSessionById(targetSid, (session) => expire(session.messages))
+    else {
+      expire(messages.value)
+      scheduleHistoryPersist()
+    }
+    return
+  }
+  if (event.type === 'done' || event.type === 'error') owner.runId = undefined
+  else if (event.runId && event.type !== 'steered' && event.type !== 'status')
+    owner.runId = event.runId
   if (event.type === 'workflow-plan' || event.type === 'workflow-state') {
     if (targetSid && event.type === 'workflow-plan')
       getSessionRuntime(targetSid).suggestion = undefined
     if (targetSid) receiveWorkflow(targetSid, event.workflow, event.type === 'workflow-plan')
     return
   }
-  const rt = getSessionRuntime(targetSid || activeId.value)
+  const rt = owner
   if ((event.type === 'done' || event.type === 'error') && !rt.preparingTask && !rt.rsi)
     inspectTree(targetSid || activeId.value)
   if (rt.running && !rt.rsi && (!rt.agents || rt.canvasAgent)) canvasEffects.onEvent(event)
@@ -3882,6 +4061,7 @@ async function onOpenPresentFile(
   inWorkbench = false,
   worktreeRoot?: string
 ): Promise<void> {
+  if (isRemoteFolder.value) return pushStatus(sshText.value.unavailable, 'warn')
   const cleanedPath = String(filePath ?? '').trim()
   if (!cleanedPath || typeof window.studio?.openHarnessFile !== 'function') return
   if (!revealInFolder && !inWorkbench) {
@@ -4298,6 +4478,7 @@ async function captureGitChanges(sid: string, rt: SessionRuntime): Promise<void>
 async function refreshGitChanges(target: Extract<ChatMsg, { kind: 'changes' }>): Promise<void> {
   const sid = activeId.value
   try {
+    if (isRemoteFolder.value) return
     const status = await window.studio.getGitStatus(workspace.value)
     if (!status.isRepo || status.reason || activeId.value !== sid) return
     const current = new Map(status.files.map((file) => [file.path, file]))
@@ -4876,6 +5057,7 @@ function handleAskUser(question: AskUserQuestion): void {
         requestId: question.requestId,
         question: question.question,
         canvasApproval: question.canvasApproval,
+        sshApproval: question.sshApproval,
         ...(question.options && question.options.length ? { options: question.options } : {}),
         ...(question.hint ? { hint: question.hint } : {}),
         answered: null
@@ -4890,6 +5072,7 @@ function handleAskUser(question: AskUserQuestion): void {
     requestId: question.requestId,
     question: question.question,
     canvasApproval: question.canvasApproval,
+    sshApproval: question.sshApproval,
     ...(question.options && question.options.length ? { options: question.options } : {}),
     ...(question.hint ? { hint: question.hint } : {}),
     answered: null
@@ -4902,7 +5085,7 @@ function handleAskUser(question: AskUserQuestion): void {
 /** prompt 卡的候选选项：缺省时提供默认按钮（继续 / 取消） */
 function promptOptions(msg: ChatMsg & { kind: 'prompt' }): string[] {
   // RSI write-back accepts only a single, explicit decision from the host's choices.
-  if (msg.canvasApproval || isRsiApproval(msg)) return msg.options ?? []
+  if (msg.canvasApproval || msg.sshApproval || isRsiApproval(msg)) return msg.options ?? []
   const base = msg.options?.length
     ? [...msg.options]
     : [t('studio.chat.promptContinue'), t('studio.chat.promptCancel')]
@@ -4927,7 +5110,7 @@ async function answerPrompt(
   msg.answered = option
   getSessionRuntime(activeId.value).waitingInput = hasUnansweredPromptOrApproval(messages.value)
   const sandboxIntent =
-    msg.canvasApproval || isRsiApproval(msg)
+    msg.canvasApproval || msg.sshApproval || isRsiApproval(msg)
       ? null
       : resolvePromptSandboxModeIntent(msg.question, option)
   if (sandboxIntent) {
@@ -5126,7 +5309,8 @@ function expirePendingApprovals(): void {
     if (msg.kind === 'approval' && (msg.decision === null || msg.decision === undefined)) {
       msg.expired = true
     }
-    if (msg.kind === 'prompt' && msg.canvasApproval && msg.answered == null) msg.expired = true
+    if (msg.kind === 'prompt' && (msg.canvasApproval || msg.sshApproval) && msg.answered == null)
+      msg.expired = true
   }
 }
 
@@ -5339,6 +5523,7 @@ async function runTask(
   options: {
     bot?: { scope: string; workspace: string; expiresAt: number }
     workflow?: AgentWorkflow
+    workflowCanvas?: Record<string, string>
     agentTarget?: AgentMentionTarget
     sourceIndex?: number
     sessionId?: string
@@ -5384,13 +5569,26 @@ async function runTask(
   // Pin the owning session's project before preflight. An empty path intentionally
   // keeps standalone runs in the default chat directory, even after a tab switch.
   const effectiveWorkspace = team?.remote ? '' : getSessionWorkspace(targetSessionId)
+  const ssh = isSshWorkspace(effectiveWorkspace)
+  if (
+    ssh &&
+    (agentTarget?.kind === 'canvas' || options.bot || options.automation || options.swarmFollowUp)
+  ) {
+    if (isForeground()) pushStatus(sshText.value.unavailable, 'warn')
+    return
+  }
   if (agentTarget?.kind === 'project' && agentTarget.workspace !== effectiveWorkspace) {
     if (isForeground()) pushStatus(agentLabels.value.local, 'warn')
     return
   }
   let executionWorkspace = effectiveWorkspace
   if (team?.remote) {
-    pushStatus(t('studio.chat.agents.remoteUnavailable'), 'warn')
+    pushStatus(
+      isSshWorkspace(getSessionWorkspace(targetSessionId))
+        ? sshText.value.localOnly
+        : t('studio.chat.agents.remoteUnavailable'),
+      'warn'
+    )
     return
   }
   if (team && !team.remote && !effectiveWorkspace && !isClaudeDrawing(team, text)) return
@@ -5458,6 +5656,7 @@ async function runTask(
       )
     : undefined
   const gameSelection =
+    !ssh &&
     !workflow &&
     !planning &&
     isForeground() &&
@@ -5527,6 +5726,7 @@ async function runTask(
     rt.rsi = !!executionInput.rsi
     rt.subagents = []
     rt.swarmRound =
+      !ssh &&
       !workflow &&
       !planning &&
       !!rt.swarm &&
@@ -5538,6 +5738,7 @@ async function runTask(
     const slashSkillMatch = /^\/([a-zA-Z0-9._-]+)(?:\s|$)/.exec(task.trim())
     if (!planning && !team && !rt.rsi && slashSkillMatch?.[1]) markSkillLoaded(slashSkillMatch[1])
     rt.stageTitle = undefined
+    rt.runId = undefined
     rt.roundStartAt = Date.now()
     if (isForeground()) {
       rt.mode = effectiveMode
@@ -5564,7 +5765,7 @@ async function runTask(
     }
     // The harness takes the original project as identity. Snapshot, preview and
     // prompt paths must use the same checkout that will receive tool writes.
-    if (effectiveWorkspace && !rt.rsi && !rt.canvasAgent && !isClaudeDrawing(team, text)) {
+    if (effectiveWorkspace && !ssh && !rt.rsi && !rt.canvasAgent && !isClaudeDrawing(team, text)) {
       const writable = effectiveMode !== 'ask' && agentTarget?.kind !== 'project'
       const tree = await trees.request({
         action: writable ? 'prepare' : 'status',
@@ -5588,6 +5789,7 @@ async function runTask(
       !options.swarmFollowUp &&
       !external &&
       !rt.rsi &&
+      !ssh &&
       !options.bot
     )
       taskForHarness = await preprocessChatOnlineSkillIntent(task, targetSessionId)
@@ -5604,7 +5806,7 @@ async function runTask(
     return
   }
   rt.gitRound =
-    !executionWorkspace || agentTarget || isClaudeDrawing(team, text)
+    ssh || !executionWorkspace || agentTarget || isClaudeDrawing(team, text)
       ? undefined
       : {
           workspace: executionWorkspace,
@@ -5616,7 +5818,13 @@ async function runTask(
     : sessionSandboxRestricted(targetSessionId)
   const effectiveSandboxMode = restricted || options.bot ? 'workspace-write' : 'danger-full-access'
   const canvasContext =
-    options.resume || external || rt.rsi || continuing || options.bot
+    ssh ||
+    options.workflowCanvas ||
+    options.resume ||
+    external ||
+    rt.rsi ||
+    continuing ||
+    options.bot
       ? undefined
       : buildActiveCanvasContext(targetSessionId, executionWorkspace)
   let gameDevelopment: GameBinding | undefined
@@ -5681,7 +5889,7 @@ async function runTask(
       task: taskForHarness,
       ...(suppressWorkflowDraft ? { suppressWorkflowDraft: true } : {}),
       ...(rt.suggestion ? { suggestNextPrompt: true } : {}),
-      ...(workflow ? { agentWorkflow: workflow } : {}),
+      ...(workflow ? { agentWorkflow: workflow, workflowCanvas: options.workflowCanvas } : {}),
       ...(continuation ? { continuation } : {}),
       // 会话 id：dsh 据此恢复/创建持久化 session，并由主进程路由到专属常驻 worker 槽位并行执行
       sessionId: targetSessionId || activeSession.value?.id,
@@ -5704,7 +5912,7 @@ async function runTask(
       ...(options.bot ? { botScope: options.bot.scope, workspace: options.bot.workspace } : {}),
       // 当前会话的 agent 模式：main 进程按槽位隔离 craft/ask/plan 的权限与 system-prompt
       mode: effectiveMode,
-      sandboxMode: external ? 'workspace-write' : effectiveSandboxMode,
+      sandboxMode: external || ssh ? 'workspace-write' : effectiveSandboxMode,
       ...(canvasContext ? { canvasContext } : {})
     })
     if (result.started && gameDevelopment?.feedbackId && isForeground()) {
@@ -5762,6 +5970,10 @@ async function runTask(
 }
 
 function setSwarm(enable: boolean): boolean {
+  if (enable && isRemoteFolder.value) {
+    pushStatus(sshText.value.unavailable, 'warn')
+    return false
+  }
   if (running.value || preparingTask || sendQueue.value.length) {
     pushStatus(t('studio.chat.swarm.busy'), 'warn')
     return false
@@ -5801,6 +6013,8 @@ async function sendManualTask(text: string, sourceIndex?: number): Promise<void>
 
 async function onSend(): Promise<void> {
   if (composing.value) return
+  if (isRemoteFolder.value && hasAgentAttachments())
+    return pushStatus(sshText.value.unavailable, 'warn')
   if (!draft.value.trim()) syncDraftFromEditor()
   let raw = draft.value.trim()
   if (!raw) return
@@ -5813,7 +6027,12 @@ async function onSend(): Promise<void> {
     if (flow !== 'plan') {
       if (running.value || preparingTask)
         return pushStatus(workflowLabels(locale.value).busy, 'warn')
-      if (hasAgentAttachments()) return pushStatus(t('studio.chat.agents.textOnly'), 'warn')
+      const chips = workflowSkillIds(raw)
+      const codexChips = flow.nodes.flatMap((n) =>
+        n.agent === 'codex' ? workflowSkillIds(n.task) : []
+      )
+      if (hasAgentAttachments(chips.length > 0 && chips.length === codexChips.length))
+        return pushStatus(t('studio.chat.agents.textOnly'), 'warn')
       resetEditor()
       getSessionRuntime(activeId.value).sessionStart = messages.value.length
       messages.value.push(
@@ -5991,11 +6210,12 @@ async function drainSessionQueue(targetSessionId?: string): Promise<void> {
   const fg = !sid || sid === activeId.value
   if (rt.draining || rt.running || rt.preparingTask || (fg && preparingTask)) return
   const item = rt.sendQueue[0]
-  if (!item) return
+  if (!item || item.forcing || item.steering) return
   rt.draining = true
   let dequeued: QueueItem | undefined
   try {
     await refreshStatus()
+    if (rt.sendQueue[0] !== item || item.steering || item.forcing) return
     if (rt.running || rt.preparingTask || (fg && preparingTask)) return
     if (!ready.value && !item.agentTarget) {
       pushStatus(status.value?.message ?? t('studio.chat.unavailable'), 'error')
@@ -6040,7 +6260,7 @@ async function startQueuedSend(item: QueueItem, force: boolean): Promise<void> {
   const targetSid = activeId.value
   const rt = getSessionRuntime(targetSid)
   if (rt.draining) return
-  if (!rt.sendQueue.some((q) => q.id === item.id)) return
+  if (item.steering || !rt.sendQueue.some((q) => q.id === item.id)) return
   if (!rt.running && !rt.preparingTask && !preparingTask) {
     rt.draining = true
     try {
@@ -6142,44 +6362,58 @@ async function onSteerNow(): Promise<void> {
   closePreviewOverlay()
   const task = buildTask(raw)
   const sessionId = activeId.value
-  resetEditor()
-  if (typeof window.studio?.steerHarnessTurn === 'function') {
+  const rt = getSessionRuntime(sessionId)
+  if (rt.steering) return
+  const owner = composer.value
+  const revision = owner.revision
+  const text = owner.text
+  rt.steering = true
+  try {
     const res = await window.studio
-      .steerHarnessTurn({
-        text: task,
-        sessionId
-      })
-      .catch(() => ({ ok: false }))
-    if (res?.ok) {
-      recordSteeredMessage(sessionId, task)
+      ?.steerHarnessTurn?.({ text: task, sessionId, runId: rt.runId })
+      .catch(() => undefined)
+    if (!res?.ok || !res.steered) {
+      if (activeId.value === sessionId) pushStatus(t('studio.chat.steerFailed'), 'warn')
       return
     }
+    // An IPC reply may arrive after the user edited this draft or switched chats.
+    if (owner.revision === revision && owner.text === text) {
+      if (owner === composer.value) resetEditor()
+      else {
+        owner.revision++
+        owner.content.replaceChildren()
+        owner.references = []
+        owner.text = ''
+        composerHistory.reset(owner)
+      }
+    }
+    recordSteeredMessage(sessionId, task)
+  } finally {
+    rt.steering = false
   }
-  enqueueSend(task, null, sessionId)
 }
 
-/**
- * 将发送队列中的一条消息立即提升为盘中实时转向（不中断当前轮次，直接注入）。
- */
+/** A failed steering attempt never authorizes aborting the running task. */
 async function onSteerQueued(id: number): Promise<void> {
   const sessionId = activeId.value
-  const item = sendQueue.value.find((q) => q.id === id)
-  if (!item || item.agentTarget) return
-  if (running.value && typeof window.studio?.steerHarnessTurn === 'function') {
+  const rt = getSessionRuntime(sessionId)
+  const item = rt.sendQueue.find((q) => q.id === id)
+  if (!rt.running || !item || item.agentTarget || item.forcing || item.steering) return
+  item.steering = true
+  try {
     const res = await window.studio
-      .steerHarnessTurn({
-        text: item.text,
-        sessionId
-      })
-      .catch(() => ({ ok: false }))
-    if (res?.ok) {
-      const rt = getSessionRuntime(sessionId)
-      rt.sendQueue = rt.sendQueue.filter((q) => q.id !== id)
-      recordSteeredMessage(sessionId, item.text)
+      ?.steerHarnessTurn?.({ text: item.text, sessionId, runId: rt.runId })
+      .catch(() => undefined)
+    if (!res?.ok || !res.steered) {
+      if (activeId.value === sessionId) pushStatus(t('studio.chat.queueSteerFailed'), 'warn')
       return
     }
+    rt.sendQueue = rt.sendQueue.filter((q) => q.id !== id)
+    recordSteeredMessage(sessionId, item.text)
+  } finally {
+    item.steering = false
+    if (!rt.running) void drainSessionQueue(sessionId)
   }
-  if (activeId.value === sessionId) void startQueuedSend(item, true)
 }
 
 /**
@@ -6197,11 +6431,12 @@ async function onSteerSubagent(sub: HarnessSubagentView, text: string): Promise<
       .steerHarnessTurn({
         text,
         subagentSessionId: sub.sessionId,
+        runId: agentRuntime.value.runId,
         ...(activeId.value ? { sessionId: activeId.value } : {})
       })
-      .catch(() => ({ ok: false }))
+      .catch(() => undefined)
     if (activeId.value !== sid) return
-    if (res?.ok) {
+    if (res?.ok && res.steered) {
       messages.value.push({
         kind: 'user',
         text: `[@${sub.agentType} (${sub.sessionId})] ${text}`,
@@ -6239,22 +6474,18 @@ async function onHandleCanvasEvent(action: 'diagnose' | 'review'): Promise<void>
       : `[Reactive Canvas Hook — Director Visual Review] Canvas workflow finished: ${ev.summary}${
           refs ? `\nGenerated outputs: ${refs}` : ''
         }\nPlease visually inspect the outputs for composition, character consistency, and quality, then advise or execute the next production step.`
-  if (running.value && typeof window.studio?.steerHarnessTurn === 'function') {
+  if (running.value) {
+    const sessionId = activeId.value
+    const rt = getSessionRuntime(sessionId)
     const res = await window.studio
-      .steerHarnessTurn({
-        text: prompt,
-        ...(activeId.value ? { sessionId: activeId.value } : {})
-      })
-      .catch(() => ({ ok: false }))
-    if (res?.ok) {
-      messages.value.push({ kind: 'user', text: prompt, steered: true })
-      scrollToBottom()
-      commitMessages([...messages.value])
-      persistHistory()
-      pushStatus(t('studio.chat.steeredStatus'), 'waiting')
-      return
+      ?.steerHarnessTurn?.({ text: prompt, sessionId, runId: rt.runId })
+      .catch(() => undefined)
+    if (res?.ok && res.steered) recordSteeredMessage(sessionId, prompt)
+    else {
+      enqueueSend(prompt, null, sessionId)
+      if (activeId.value === sessionId) pushStatus(t('studio.chat.queueSteerFailed'), 'warn')
+      if (!rt.running) void drainSessionQueue(sessionId)
     }
-    enqueueSend(prompt)
     return
   }
   await runTask(prompt)
@@ -6272,6 +6503,7 @@ watch(running, (isRunning) => {
 
 let disposed = false
 onMounted(async () => {
+  void refreshSsh()
   setWorkspaceScope(currentProjectChatScope.value, project.rootPath)
   loadWorkspaceHistory()
   loadActiveMessages()
@@ -6547,10 +6779,11 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="codex-header-icon-btn"
             :title="t('studio.chat.addProjectFolder')"
             :aria-label="t('studio.chat.addProjectFolder')"
-            @click.stop="onAddChatProjectFolder"
+            aria-haspopup="menu"
+            class="codex-header-icon-btn ssh-add-folder"
+            @click.stop="toggleAddFolderMenu"
           >
             <svg
               viewBox="0 0 16 16"
@@ -6572,6 +6805,53 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <div
+        ref="addFolderMenu"
+        popover="auto"
+        role="menu"
+        class="chat-project-ctx-menu ssh-add-menu"
+      >
+        <button
+          type="button"
+          class="chat-project-ctx-item ssh-local"
+          role="menuitem"
+          @click="onAddChatProjectFolder()"
+        >
+          <svg
+            viewBox="0 0 18 18"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            aria-hidden="true"
+          >
+            <path d="M2 5V3h6l2 2h6v10H2zm0 2h14" />
+          </svg>
+          {{ sshText.local }}
+        </button>
+        <button
+          type="button"
+          class="chat-project-ctx-item ssh-remote"
+          role="menuitem"
+          @click="onAddChatProjectFolder(true)"
+        >
+          <svg
+            viewBox="0 0 18 18"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            aria-hidden="true"
+          >
+            <rect x="1.5" y="3" width="15" height="12" rx="2" />
+            <path d="m5 7 2 2-2 2m4 0h4" />
+          </svg>
+          {{ sshText.remote }}
+        </button>
+      </div>
+      <SshWorkspaceDialog v-if="sshDialog" @bind="onBindSshDirectory" @close="sshDialog = false" />
       <div v-if="projectsFilterOpen" class="codex-projects-filter-row">
         <input
           v-model="projectsFilterQuery"
@@ -6585,7 +6865,7 @@ onBeforeUnmount(() => {
       <!-- 滚动内容区：上半部分为 Projects 树，紧接其下方为重构后的 Conversations 历史会话 -->
       <div class="codex-sidebar-scroll" @scroll="closeProjectCtxMenu">
         <div v-if="!filteredChatProjectTree.length" class="codex-projects-empty">
-          <span>{{ t('studio.chat.projectsEmptyHint') }}</span>
+          <span>{{ sshText.newProjectHint }}</span>
         </div>
 
         <div v-else class="codex-projects-tree">
@@ -6601,7 +6881,8 @@ onBeforeUnmount(() => {
           >
             <div
               class="codex-project-folder-row"
-              :title="`${group.rootPath}\n${t('studio.chat.doubleClickRenameHint')}`"
+              :class="{ 'ssh-project-row': isSshWorkspace(group.rootPath) }"
+              :title="`${projectHint(group.rootPath)}\n${t('studio.chat.doubleClickRenameHint')}`"
               @contextmenu.prevent.stop="onProjectContextMenu($event, group)"
             >
               <div
@@ -6682,7 +6963,14 @@ onBeforeUnmount(() => {
                     />
                   </template>
                 </svg>
-                <span class="codex-project-name">{{ group.name }}</span>
+                <span v-if="isSshWorkspace(group.rootPath)" class="ssh-project-info">
+                  <span class="codex-project-name">{{ remoteName(group) }}</span>
+                  <small class="ssh-tag"
+                    >SSH · {{ remoteAccess(group.rootPath) }} ·
+                    {{ sshDirectories.get(group.rootPath)?.alias || group.name }}</small
+                  >
+                </span>
+                <span v-else class="codex-project-name">{{ group.name }}</span>
               </button>
               <div class="codex-project-folder-actions">
                 <button
@@ -6745,6 +7033,8 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="codex-session-btn"
+                  @keydown.arrow-up.exact="onSessionArrowKey($event, -1)"
+                  @keydown.arrow-down.exact="onSessionArrowKey($event, 1)"
                   @click.stop="onSelectProjectSession(group.scope, s.id)"
                 >
                   <span class="codex-session-title">
@@ -6899,6 +7189,8 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="codex-session-btn"
+                @keydown.arrow-up.exact="onSessionArrowKey($event, -1)"
+                @keydown.arrow-down.exact="onSessionArrowKey($event, 1)"
                 @click.stop="onSelectProjectSession(currentProjectChatScope, s.id)"
               >
                 <span class="codex-session-title">
@@ -7039,7 +7331,15 @@ onBeforeUnmount(() => {
         >
           {{ activity }}
         </span>
-        <span v-if="workspace" class="chat-workspace" :title="workspace">{{ workspaceLabel }}</span>
+        <span
+          v-if="isRemoteFolder"
+          class="chat-workspace ssh-workspace"
+          :title="projectHint(agentWorkspace)"
+          >{{ projectHint(agentWorkspace) }}</span
+        >
+        <span v-else-if="workspace" class="chat-workspace" :title="workspace">{{
+          workspaceLabel
+        }}</span>
         <ChatWorktree
           v-if="activeTree && execution !== 'rsi'"
           :key="JSON.stringify([activeId, agentWorkspace])"
@@ -7450,7 +7750,13 @@ onBeforeUnmount(() => {
           @scroll="onChatScroll"
         >
           <div v-if="!messages.length" class="chat-empty">
-            <div class="chat-empty-title">{{ t('studio.chat.empty') }}</div>
+            <template v-if="isRemoteFolder">
+              <div class="chat-empty-title ssh-empty-path">
+                {{ projectPath(agentWorkspace) || workspaceLabel }}
+              </div>
+              <div class="ssh-empty-note">{{ sshHelp }}</div>
+            </template>
+            <div v-else class="chat-empty-title">{{ t('studio.chat.empty') }}</div>
             <div v-if="statusWarn && status?.message" class="chat-empty-hint">
               {{ status.message }}
             </div>
@@ -7810,9 +8116,17 @@ onBeforeUnmount(() => {
               <div class="bubble-text" v-chat-img v-html="renderInlineChatRefs(msg.text)" />
             </div>
             <div v-else-if="msg.kind === 'prompt'" class="msg-prompt">
-              <div class="prompt-question" v-chat-img v-html="renderInlineChatRefs(msg.question)" />
+              <div v-if="msg.sshApproval" class="prompt-question ssh-question">
+                {{ msg.question }}
+              </div>
+              <div
+                v-else
+                class="prompt-question"
+                v-chat-img
+                v-html="renderInlineChatRefs(msg.question)"
+              />
               <pre
-                v-if="msg.canvasApproval || isApprovalDiff(msg.hint)"
+                v-if="msg.canvasApproval || msg.sshApproval || isApprovalDiff(msg.hint)"
                 class="prompt-diff"
                 :class="{ 'canvas-approval': msg.canvasApproval }"
                 tabindex="0"
@@ -7854,6 +8168,7 @@ onBeforeUnmount(() => {
               <div
                 v-if="
                   !msg.canvasApproval &&
+                  !msg.sshApproval &&
                   !isRsiApproval(msg) &&
                   (msg.answered === null || msg.answered === undefined)
                 "
@@ -7996,7 +8311,7 @@ onBeforeUnmount(() => {
             <ChatWorkflowCard
               v-if="activeWorkflow && rowIndex === workflowRow"
               :workflow="activeWorkflow"
-              :busy="running || !!previewPane?.workflowDirty"
+              :busy="running || preparingWorkflows.has(activeId) || !!previewPane?.workflowDirty"
               @open="showWorkflow"
               @favorites="agentHub = 'favorites'"
               @control="controlWorkflow"
@@ -8055,7 +8370,10 @@ onBeforeUnmount(() => {
               :class="{ forcing: item.forcing }"
             >
               <span class="send-queue-text" :title="item.text">{{ queuePreview(item.text) }}</span>
-              <span v-if="item.forcing" class="send-queue-forcing">
+              <span v-if="item.steering" class="send-queue-forcing">
+                {{ t('studio.chat.queueSteering') }}
+              </span>
+              <span v-else-if="item.forcing" class="send-queue-forcing">
                 {{ t('studio.chat.queueForcing') }}
               </span>
               <span class="send-queue-actions">
@@ -8064,7 +8382,7 @@ onBeforeUnmount(() => {
                   v-if="running && !item.agentTarget"
                   type="button"
                   class="queue-btn steer"
-                  :disabled="item.forcing"
+                  :disabled="item.forcing || item.steering"
                   :title="t('studio.chat.queueSteerNowTitle')"
                   @click.stop="onSteerQueued(item.id)"
                 >
@@ -8074,7 +8392,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="queue-btn"
-                  :disabled="item.forcing"
+                  :disabled="item.forcing || item.steering"
                   :title="t('studio.chat.queueSendNowTitle')"
                   @click.stop="forceQueuedSend(item.id)"
                 >
@@ -8096,6 +8414,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="queue-btn danger"
+                  :disabled="item.steering"
                   :title="t('studio.chat.queueRemoveTitle')"
                   @click.stop="removeQueued(item.id)"
                 >
@@ -8359,8 +8678,11 @@ onBeforeUnmount(() => {
               </li>
             </ul>
           </div>
+          <span v-if="isRemoteFolder" class="ssh-access" :title="sshHelp"
+            >SSH · {{ remoteAccess(agentWorkspace) }}</span
+          >
           <button
-            v-if="mode !== 'ask'"
+            v-else-if="mode !== 'ask'"
             type="button"
             class="sandbox-mode-btn"
             :class="{ unrestricted: !sandboxRestricted, 'just-switched': sandboxJustSwitched }"
@@ -8568,11 +8890,13 @@ onBeforeUnmount(() => {
             :data-placeholder="
               composerSuggestion
                 ? undefined
-                : t(
-                    mode === 'craft'
-                      ? 'studio.chat.craftPlaceholder'
-                      : 'studio.chat.composerPlaceholder'
-                  )
+                : isRemoteFolder
+                  ? sshText.remotePlaceholder
+                  : t(
+                      mode === 'craft'
+                        ? 'studio.chat.craftPlaceholder'
+                        : 'studio.chat.composerPlaceholder'
+                    )
             "
             @input="onComposerInput"
             @paste="onComposerPaste"
@@ -8580,8 +8904,8 @@ onBeforeUnmount(() => {
             @compositionend="onCompositionEnd"
             @keydown.enter.exact.prevent="onComposerEnter"
             @keydown.escape.prevent="onComposerEscape"
-            @keydown.arrow-down.exact="onSlashArrowKey($event, 1)"
-            @keydown.arrow-up.exact="onSlashArrowKey($event, -1)"
+            @keydown.arrow-down.exact="onComposerArrowKey($event, 1)"
+            @keydown.arrow-up.exact="onComposerArrowKey($event, -1)"
             @keydown.tab.exact="onComposerTabKey"
           />
           <div v-if="composerSuggestion" class="composer-suggestion" aria-hidden="true">
@@ -8753,6 +9077,7 @@ onBeforeUnmount(() => {
             v-if="running && draft.trim() && !agentMention"
             type="button"
             class="btn steer-btn"
+            :disabled="agentRuntime.steering"
             :title="t('studio.chat.steerNowTitle')"
             @click="onSteerNow"
           >
@@ -8761,7 +9086,7 @@ onBeforeUnmount(() => {
           <button
             v-if="!running || draft.trim()"
             class="btn icon-btn send"
-            :disabled="!draft.trim()"
+            :disabled="!draft.trim() || agentRuntime.steering"
             :title="t('studio.chat.send')"
             @click="onSend"
           >
@@ -8825,6 +9150,7 @@ onBeforeUnmount(() => {
       :session-id="activeId"
       :workflow="activeWorkflow"
       :workflow-models="modelOptions"
+      :workflow-skills="workflowSkills"
       :agent-models="agentModels"
       :workflow-busy="workflowBusy"
       @workflow-control="controlWorkflow"
@@ -8873,7 +9199,7 @@ onBeforeUnmount(() => {
         @click.stop
         @contextmenu.prevent.stop
       >
-        <div class="chat-project-ctx-head" :title="projectCtxMenu.group.rootPath">
+        <div class="chat-project-ctx-head" :title="projectHint(projectCtxMenu.group.rootPath)">
           <span class="chat-project-ctx-title">{{ projectCtxMenu.group.name }}</span>
         </div>
         <div class="chat-project-ctx-divider" />
@@ -8921,6 +9247,7 @@ onBeforeUnmount(() => {
         <div class="chat-project-ctx-divider" />
 
         <button
+          v-if="!isSshWorkspace(projectCtxMenu.group.rootPath)"
           type="button"
           class="chat-project-ctx-item"
           role="menuitem"
@@ -9509,6 +9836,49 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
+.ssh-add-menu {
+  inset: auto;
+  margin: 0;
+}
+.ssh-project-info {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.ssh-tag,
+.ssh-access {
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ssh-project-row:not(:hover):not(:focus-within) .codex-project-folder-actions {
+  width: 0;
+  overflow: hidden;
+}
+.ssh-access {
+  flex: none;
+  color: var(--accent, #529eff);
+}
+.ssh-empty-path {
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ssh-question {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ssh-empty-note {
+  max-width: 440px;
+  margin: 6px auto 0;
+  line-height: 1.7;
+}
+.chat-status .chat-workspace.ssh-workspace {
+  max-width: 45%;
+  color: var(--accent, #529eff);
+}
 .chat-project-ctx-menu {
   position: fixed;
   z-index: 9600;
@@ -9666,6 +10036,11 @@ onBeforeUnmount(() => {
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
+}
+
+.codex-session-btn:focus-visible {
+  outline: 2px solid var(--accent-45);
+  outline-offset: -2px;
 }
 
 .codex-conv-entry.active .codex-session-btn,

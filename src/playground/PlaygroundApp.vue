@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch
+} from 'vue'
+import { analysisText } from '@renderer/i18n/locales/analysisStudio'
 import { useI18n } from 'vue-i18n'
 import {
   MX_TEMPLATES,
@@ -24,6 +33,12 @@ import {
   provideModelStore
 } from '@renderer/components/dive/machinations/economy/modelStore'
 import NumericalEditor from '@renderer/components/dive/machinations/simulation/NumericalEditor.vue'
+import BuildEditor from '@renderer/components/dive/machinations/build/BuildEditor.vue'
+import arenaBuild from '../../examples/game-build/arena.build.json?raw'
+import arenaNumbers from '../../examples/game-build/arena.numerical.json?raw'
+import { useBuildText } from '@renderer/components/dive/machinations/build/labels'
+import { parseBuild } from '@shared/gameAssets/build/kernel'
+import type { BuildDocument } from '@shared/gameAssets/build/types'
 import { parseNumerical } from '@shared/gameAssets/simulation/numeric'
 import type { NumericalDocument } from '@shared/gameAssets/simulation/types'
 import MxEconomyStudio from '@renderer/components/dive/machinations/economy/MxEconomyStudio.vue'
@@ -37,6 +52,7 @@ import FullVersionPromptModal, { type FullAppPromptReason } from './FullVersionP
 import { setPlaygroundLocale, type PlaygroundLocale } from './i18n'
 
 const { t, locale } = useI18n()
+const buildText = useBuildText()
 
 const isEn = computed(() =>
   String(locale.value || '')
@@ -104,9 +120,34 @@ if (store.complexityMode.value === 'simple') {
 provideMxStudioStore(store)
 const modelKey = DOC_STORAGE_KEY + '.model'
 const viewKey = DOC_STORAGE_KEY + '.view'
-const economyOpen = ref(false)
-const numericalOpen = ref(false)
-const mechanicsOpen = computed(() => !economyOpen.value && !numericalOpen.value)
+const AnalysisStudio = defineAsyncComponent(
+  () => import('@renderer/components/dive/machinations/analysis/AnalysisStudio.vue')
+)
+const analysisTitle = computed(() => analysisText('analysis', isEn.value ? 'en' : 'zh'))
+type Studio = 'mechanics' | 'model' | 'build' | 'numerical' | 'analysis'
+const studio = ref<Studio>('mechanics')
+const economyOpen = computed(() => studio.value === 'model')
+const numericalOpen = computed(() => studio.value === 'numerical')
+const buildOpen = computed(() => studio.value === 'build')
+const mechanicsOpen = computed(() => studio.value === 'mechanics')
+const linkBuild = ref(false)
+const buildKey = DOC_STORAGE_KEY + '.build@1'
+const buildSource = ref('')
+const build = computed(() => {
+  try {
+    return { doc: buildSource.value ? parseBuild(buildSource.value) : undefined, error: '' }
+  } catch (err) {
+    return { doc: undefined, error: String(err) }
+  }
+})
+function saveBuild(d: BuildDocument) {
+  buildSource.value = JSON.stringify(d)
+  try {
+    localStorage.setItem(buildKey, buildSource.value)
+  } catch {
+    showToast({ title: t('mx.eco.persistFailed') })
+  }
+}
 const numericalKey = DOC_STORAGE_KEY + '.numerical@1'
 const numberSource = ref('')
 const numerical = computed(() => {
@@ -124,12 +165,24 @@ function saveNumerical(d: NumericalDocument) {
     showToast({ title: t('mx.eco.persistFailed') })
   }
 }
+function loadArena() {
+  if (buildSource.value || numberSource.value) return
+  const model = parseBuild(arenaBuild)
+  const numbers = parseNumerical(arenaNumbers)
+  saveNumerical(numbers)
+  saveBuild(model)
+}
 let initialModel = ''
 try {
   initialModel = localStorage.getItem(modelKey) ?? ''
   numberSource.value = localStorage.getItem(numericalKey) ?? ''
-  numericalOpen.value = !initialState.fromUrl && localStorage.getItem(viewKey) === 'numerical'
-  economyOpen.value = !initialState.fromUrl && localStorage.getItem(viewKey) === 'model'
+  buildSource.value = localStorage.getItem(buildKey) ?? ''
+  const view = localStorage.getItem(viewKey)
+  if (
+    !initialState.fromUrl &&
+    (view === 'build' || view === 'numerical' || view === 'model' || view === 'analysis')
+  )
+    studio.value = view
 } catch {
   // Storage may be disabled by the browser.
 }
@@ -144,23 +197,23 @@ const modelStore = createModelStore(
     }
   },
   computed(() => numerical.value.doc),
-  computed(() => numerical.value.error)
+  computed(() => numerical.value.error || (linkBuild.value ? build.value.error : '')),
+  computed(() => (linkBuild.value ? build.value.doc : undefined))
 )
 provideModelStore(modelStore)
-function setEconomyOpen(open: boolean, numeric = false) {
-  if (open || numeric) {
+function openStudio(view: Studio) {
+  if (view !== 'mechanics') {
     store.stopTimer()
     store.drawer.value = ''
     store.closeFormulaModal()
   }
-  economyOpen.value = open
-  numericalOpen.value = numeric
+  studio.value = view
   try {
-    localStorage.setItem(viewKey, open ? 'model' : numeric ? 'numerical' : 'mechanics')
+    localStorage.setItem(viewKey, view)
   } catch {
     // Keep the current selection in memory.
   }
-  if (!open) void nextTick(() => canvasRef.value?.fitToScreen())
+  if (mechanicsOpen.value) void nextTick(() => canvasRef.value?.fitToScreen())
 }
 const canvasRef = ref<InstanceType<typeof MxCanvas> | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -235,7 +288,7 @@ function toggleSiteTheme(): void {
 function selectQuickPreset(tplId: MxTemplateId): void {
   activePresetId.value = tplId
   const nextDoc = createMxFromTemplate(tplId)
-  setEconomyOpen(false)
+  openStudio('mechanics')
   store.replaceDoc(nextDoc)
   store.playAgain()
   try {
@@ -553,7 +606,11 @@ const downstreamItems = computed(() => [
               ? (modelStore.model.value?.title ?? t('mx.eco.title'))
               : numericalOpen
                 ? (numerical.doc?.title ?? t('mx.sim.model'))
-                : store.doc.value.title
+                : buildOpen
+                  ? (build.doc?.title ?? buildText('build'))
+                  : studio === 'analysis'
+                    ? analysisTitle
+                    : store.doc.value.title
           "
           :readonly="!mechanicsOpen"
           @input="
@@ -572,7 +629,7 @@ const downstreamItems = computed(() => [
             :class="{ 'is-active': store.complexityMode.value === 'simple' }"
             @click="
               () => {
-                setEconomyOpen(false)
+                openStudio('mechanics')
                 store.switchComplexityMode('simple', true)
               }
             "
@@ -585,7 +642,7 @@ const downstreamItems = computed(() => [
             :class="{ 'is-active': store.complexityMode.value === 'pro' }"
             @click="
               () => {
-                setEconomyOpen(false)
+                openStudio('mechanics')
                 store.switchComplexityMode('pro', true)
               }
             "
@@ -601,7 +658,7 @@ const downstreamItems = computed(() => [
           :class="{ 'is-active': store.resultsOpen.value && store.resultsTab.value === 'playable' }"
           @click="
             () => {
-              setEconomyOpen(false)
+              openStudio('mechanics')
               openPlayableHudTab()
             }
           "
@@ -613,10 +670,20 @@ const downstreamItems = computed(() => [
           <button
             type="button"
             class="mx-mode-btn"
+            data-open-analysis
+            :class="{ 'is-active': studio === 'analysis' }"
+            :aria-pressed="studio === 'analysis'"
+            @click="openStudio('analysis')"
+          >
+            {{ analysisTitle }}
+          </button>
+          <button
+            type="button"
+            class="mx-mode-btn"
             data-open-mechanics
             :class="{ 'is-active': mechanicsOpen }"
             :aria-pressed="mechanicsOpen"
-            @click="setEconomyOpen(false)"
+            @click="openStudio('mechanics')"
           >
             {{ t('mx.eco.mechanics') }}
           </button>
@@ -626,9 +693,19 @@ const downstreamItems = computed(() => [
             data-open-numerical
             :class="{ 'is-active': numericalOpen }"
             :aria-pressed="numericalOpen"
-            @click="setEconomyOpen(false, true)"
+            @click="openStudio('numerical')"
           >
             {{ t('mx.sim.model') }}
+          </button>
+          <button
+            type="button"
+            class="mx-mode-btn"
+            data-open-build
+            :class="{ 'is-active': buildOpen }"
+            :aria-pressed="buildOpen"
+            @click="openStudio('build')"
+          >
+            {{ buildText('build') }}
           </button>
           <button
             type="button"
@@ -636,11 +713,14 @@ const downstreamItems = computed(() => [
             data-open-economy
             :class="{ 'is-active': economyOpen }"
             :aria-pressed="economyOpen"
-            @click="setEconomyOpen(true)"
+            @click="openStudio('model')"
           >
             {{ t('mx.eco.title') }}
           </button>
         </div>
+        <label v-if="economyOpen && buildSource" class="mx-mode-pill">
+          <input v-model="linkBuild" type="checkbox" />{{ buildText('linkEconomy') }}
+        </label>
         <div v-if="mechanicsOpen" class="mx-mode-pill pg-hide-narrow">
           <button
             type="button"
@@ -648,7 +728,7 @@ const downstreamItems = computed(() => [
             :class="{ 'is-active': mechanicsOpen && store.mode.value === 'build' }"
             @click="
               () => {
-                setEconomyOpen(false)
+                openStudio('mechanics')
                 store.enterBuildMode()
               }
             "
@@ -661,7 +741,7 @@ const downstreamItems = computed(() => [
             :class="{ 'is-active': mechanicsOpen && store.mode.value === 'scenarios' }"
             @click="
               () => {
-                setEconomyOpen(false)
+                openStudio('mechanics')
                 store.enterScenariosMode()
               }
             "
@@ -839,9 +919,27 @@ const downstreamItems = computed(() => [
     </div>
 
     <!-- ═════════════ 主工作区（左栏 + 抽屉 + 画布/结果 + 右侧检查器） ═════════════ -->
+    <KeepAlive><AnalysisStudio v-if="studio === 'analysis'" /></KeepAlive>
     <KeepAlive
       ><NumericalEditor v-if="numericalOpen" :source="numberSource" @change="saveNumerical"
     /></KeepAlive>
+    <KeepAlive>
+      <BuildEditor
+        v-if="buildOpen"
+        :source="buildSource"
+        :numerical="numerical.doc"
+        :source-error="numerical.error"
+        session-key="playground"
+        @change="saveBuild"
+        @numbers="openStudio('numerical')"
+      >
+        <template #empty>
+          <button v-if="!buildSource && !numberSource" data-open-arena @click="loadArena">
+            {{ buildText('loadArena') }}
+          </button>
+        </template>
+      </BuildEditor>
+    </KeepAlive>
     <KeepAlive><MxEconomyStudio v-if="economyOpen" /></KeepAlive>
     <div v-show="mechanicsOpen" class="mx-main">
       <nav class="mx-left-rail">

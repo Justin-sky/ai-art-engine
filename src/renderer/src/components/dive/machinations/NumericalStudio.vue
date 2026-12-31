@@ -8,6 +8,7 @@ import { graphEditorHosts } from '../../../features/graph/model/graphEditorHosts
 import { diveEditorHistory } from '../../../features/graph/ui/diveEditorHistory'
 import { useGraphNodeRun } from '../../../composables/useGraphNodeRun'
 import NumericalEditor from './simulation/NumericalEditor.vue'
+import AnalysisLauncher from './analysis/AnalysisLauncher.vue'
 const props = defineProps<{ node: GraphNode; hostId?: string | null }>()
 const emit = defineEmits<{ close: [] }>()
 const { toggleRun, runStatus, blocked } = useGraphNodeRun(
@@ -60,5 +61,7 @@ onBeforeUnmount(() => {
     @change="write"
     @close="emit('close')"
     @publish="toggleRun()"
-  />
+  >
+    <template #analysis><AnalysisLauncher :host-id="hostId" :node-id="node.id" /></template>
+  </NumericalEditor>
 </template>

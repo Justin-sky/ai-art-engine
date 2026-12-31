@@ -1,0 +1,314 @@
+.ga {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  container: gameanalysis/inline-size;
+  background: var(--bg);
+}
+.ga .ga-top,
+.ga .ga-tabs,
+.ga .ga-banner,
+.ga .ga-row,
+.ga .ga-fields {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.ga .ga-top,
+.ga .ga-tabs,
+.ga .ga-banner {
+  flex: none;
+  overflow-x: auto;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  white-space: nowrap;
+}
+.ga .ga-top button,
+.ga .ga-tabs button {
+  flex-shrink: 0;
+}
+.ga .ga-top strong {
+  color: var(--sim-accent);
+  font-size: 15px;
+  margin-right: 6px;
+}
+.ga .ga-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 5em;
+  max-width: 320px;
+}
+.ga .ga-fill {
+  flex: 1;
+}
+.ga .ga-banner {
+  justify-content: space-between;
+  white-space: normal;
+  background: var(--sim-tint);
+  overflow-wrap: anywhere;
+}
+.ga .ga-tabs {
+  gap: 5px;
+  padding-block: 5px;
+}
+.ga .ga-tabs button {
+  border-color: transparent;
+  background: transparent;
+}
+.ga .ga-tabs button.active {
+  border-color: transparent;
+  background: var(--sim-tint);
+  font-weight: 650;
+}
+.ga .ga-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.ga .ga-scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+.ga .ga-scroll > :is(.world, .repository, .calibration) {
+  padding: 16px;
+}
+.ga .ga-welcome,
+.ga .ga-dash {
+  width: min(100%, 1180px);
+  margin: 0 auto;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ga .ga-welcome {
+  max-width: 1050px;
+  padding-top: clamp(30px, 7vh, 85px);
+}
+.ga .ga-kicker,
+.ga .ga-box h3 i {
+  font-style: normal;
+  color: var(--sim-accent);
+  margin-inline-end: 8px;
+  font-weight: 650;
+  letter-spacing: 1px;
+}
+.ga .ga-lead h2 {
+  font-size: clamp(22px, 3cqw, 32px);
+  margin: 8px 0;
+  font-weight: 650;
+}
+.ga :is(.ga-dash, .ga-welcome) p,
+.ga .ga-top small,
+.ga :is(.ga-dash, .ga-welcome) small {
+  color: var(--sim-dim);
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.ga :is(.ga-dash, .ga-welcome) small {
+  font-size: 12px;
+}
+.ga .ga-choices,
+.ga .ga-columns {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+  margin-top: 10px;
+}
+.ga .ga-choices > *,
+.ga .ga-columns > * {
+  min-width: 0;
+}
+.ga .ga-box,
+.ga .ga-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.ga .ga-box {
+  padding: 18px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.ga .ga-choices > .ga-box {
+  gap: 17px;
+  padding: 22px;
+}
+.ga .ga-choices :is(input, select, button) {
+  min-height: 38px;
+}
+.ga .ga-choices :is(form > button, .ga-source .ga-fields) {
+  margin-top: auto;
+}
+.ga .ga-source {
+  background: linear-gradient(140deg, var(--sim-tint), var(--bg-panel) 70%);
+}
+.ga .ga-fields {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ga .ga-fields > * {
+  flex: 1 1 125px;
+}
+.ga .ga-row {
+  flex-wrap: wrap;
+}
+.ga .ga-seed,
+.ga .ga-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.ga .ga-seed input {
+  width: 104px;
+}
+.ga .ga-recent {
+  flex: 1;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ga .ga-tag {
+  display: inline-block;
+  padding: 3px 9px;
+  background: var(--sim-tint);
+  color: var(--sim-accent);
+  border-radius: 5px;
+  font-size: 12px;
+  margin: 0 5px 2px 0;
+}
+.ga .ga-intro {
+  gap: 5px;
+}
+.ga .ga-intro h2 {
+  overflow-wrap: anywhere;
+}
+.ga .ga-inventory {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.ga .ga-flow {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 12px;
+}
+.ga .ga-flow button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  white-space: normal;
+  padding: 14px 16px;
+  border-radius: 10px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.ga .ga-flow strong {
+  color: var(--sim-accent);
+  font-size: 23px;
+  letter-spacing: -0.25px;
+}
+.ga .ga-columns {
+  grid-template-columns: 1fr 1.3fr;
+  align-items: start;
+  margin: 0;
+}
+.ga .ga-list {
+  overflow: auto;
+  max-height: 530px;
+}
+.ga :is(.ga-input, .ga-map, .ga-output, .ga-point) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto minmax(86px, 26%);
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.ga :is(.ga-map, .ga-output) {
+  grid-template-columns: 1fr 1.65fr minmax(60px, 0.7fr);
+}
+.ga :is(.ga-map, .ga-output) b {
+  text-align: end;
+  color: var(--sim-accent);
+}
+.ga .ga-output code {
+  font-size: 11px;
+  color: var(--sim-dim);
+}
+.ga .ga-point {
+  grid-template-columns: repeat(5, 1fr);
+}
+.ga .ga-chart {
+  position: relative;
+  color: var(--sim-accent);
+  padding-left: 65px;
+  font-size: 12px;
+}
+.ga .ga-chart > span {
+  position: absolute;
+  left: 0;
+  top: 6%;
+}
+.ga .ga-chart > span + span {
+  top: 79%;
+}
+.ga .ga-chart svg {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  background: var(--sim-tint);
+  border-radius: 8px;
+}
+.ga .linked {
+  color: var(--sim-accent) !important;
+  font-weight: 600;
+}
+.ga .warning {
+  color: var(--sim-warn) !important;
+}
+@container gameanalysis (max-width:830px) {
+  .ga .ga-choices,
+  .ga .ga-columns {
+    grid-template-columns: 1fr;
+  }
+  .ga .ga-flow {
+    grid-template-columns: 1fr 1fr;
+    grid-auto-flow: row;
+  }
+  .ga .ga-welcome,
+  .ga .ga-dash {
+    padding: 12px;
+  }
+  .ga .ga-box,
+  .ga .ga-choices > .ga-box {
+    padding: 13px;
+  }
+  .ga .ga-flow button {
+    padding: 10px;
+  }
+  .ga .ga-flow strong {
+    font-size: 19px;
+  }
+  .ga .ga-top,
+  .ga .ga-tabs {
+    padding-inline: 8px;
+  }
+}

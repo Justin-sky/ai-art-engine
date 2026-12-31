@@ -278,6 +278,9 @@ export function registerIpcHandlers(): void {
     return result
   })
   handle(IpcChannels.CHAT_PROJECT_IS_DIRECTORY, isChatProjectDirectory)
+  handle(IpcChannels.SSH_WORKSPACE, async (input: import('@shared/sshWorkspace').SshRequest) =>
+    (await import('./services/sshConnection')).manageSsh(input)
+  )
   handle(IpcChannels.PROJECT_SAVE, (config: ProjectConfig) => {
     projectService.saveConfig(config)
   })

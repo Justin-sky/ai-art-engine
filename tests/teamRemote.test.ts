@@ -156,3 +156,35 @@ describe('desktop remote job client and actual loopback server', () => {
     }
   )
 })
+
+it('sends steering to the same active remote job without waiting for the next poll', async () => {
+  let finish!: () => void
+  const hold = new Promise<void>((r) => {
+    finish = r
+  })
+  let send: ((text: string) => Promise<boolean>) | undefined
+  const delivered: string[] = []
+  runner.mockImplementationOnce(async ({ attachInput, receive }) => {
+    attachInput((frame: { id: string; text: string }) => {
+      delivered.push(frame.text)
+      void receive({ type: 'steered', id: frame.id, ok: true })
+    })
+    await receive({ type: 'steering-ready' })
+    await hold
+    return { type: 'result', text: 'adjusted', usage: { input: 100, output: 10 } }
+  })
+  task.bindSteering = (handler) => {
+    send = handler
+  }
+  const execution = runRemote(credentials, task)
+  try {
+    await vi.waitFor(() => expect(send).toBeTypeOf('function'))
+    await expect(send!('keep completed work')).resolves.toBe(true)
+    expect(delivered).toEqual(['keep completed work'])
+    expect(runner).toHaveBeenCalledOnce()
+  } finally {
+    finish()
+  }
+  await expect(execution).resolves.toBe('adjusted')
+  expect(send).toBeUndefined()
+})

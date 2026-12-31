@@ -1,3 +1,4 @@
+import { currentRequest } from './liveSteering'
 import { randomUUID } from 'node:crypto'
 import type { WorkflowWorker } from '@shared/agentWorkflow'
 import type { AgentMember } from '@shared/agents'
@@ -62,7 +63,9 @@ async function planAssignments({ objective, query }: Input) {
       ' characters total.'
   ].join('\n')
   try {
-    return await query('propose', instructions, { objective }, 4096)
+    return await currentRequest(query.steering, () =>
+      query('propose', instructions, { objective }, 4096)
+    )
   } catch (error) {
     if (error instanceof InvalidRsiResponse) throw fail(malformed)
     throw error

@@ -1,9 +1,93 @@
 import { parseMxExpression, evaluateMxExpression, createMxRng } from '../machinationsV2'
-import { expression, NumericalKernel, valueOf, type Values } from './numeric'
+import { expression, NumericalKernel, processSeed, valueOf, type Values } from './numeric'
 import type { NumericalDocument, NumberProcess } from './types'
 
 export type Term = NonNullable<ReturnType<typeof parseMxExpression>>
 export type FormulaVariable = { id: string; name: string; value: number }
+export type TraceValue = number | number[] | number[][]
+
+export const binaryOperators = [
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '^',
+  '>',
+  '>=',
+  '<',
+  '<=',
+  '==',
+  '!=',
+  '&&',
+  '||'
+]
+export const arities: Record<string, number> = {
+  if: 3,
+  min: 2,
+  max: 2,
+  clamp: 3,
+  abs: 1,
+  round: 1,
+  floor: 1,
+  f32: 1,
+  ceil: 1,
+  sqrt: 1,
+  pow: 2,
+  log: 1,
+  sum: 2,
+  mean: 2,
+  lerp: 3,
+  unary: 1,
+  not: 1
+}
+export const variadicFunctions = new Set([
+  'min',
+  'max',
+  'sum',
+  'mean',
+  'avg',
+  'median',
+  'std',
+  'variance',
+  'hypot',
+  'pickrandom',
+  'and',
+  'or'
+])
+
+/** Return undefined if converting to a fixed arity would discard any operands. */
+export function formulaOperation(
+  op: string,
+  current: Term | null,
+  wrap: boolean
+): Term | undefined {
+  const args = current ? children(current) : []
+  const init = wrap || !args.length ? [current] : args
+  let count = arities[op] ?? 2
+  if (variadicFunctions.has(op) && !wrap && args.length) count = args.length
+  if ((op === 'round' || op === 'log') && init.length === 2) count = 2
+  if (init.length > count) return undefined
+  const params: Term[] = Array.from(
+    { length: count },
+    (_, i) =>
+      init[i] ?? {
+        t: 'num',
+        v:
+          i === 0 ||
+          op === '+' ||
+          op === '-' ||
+          (op === 'if' && i === 2) ||
+          (op === 'clamp' && i === 1)
+            ? 0
+            : 1
+      }
+  )
+  if (binaryOperators.includes(op)) return { t: 'bin', op, a: params[0]!, b: params[1]! }
+  if (op === 'unary' || op === 'not')
+    return { t: 'un', op: op === 'unary' ? '-' : '!', a: params[0]! }
+  return { t: 'call', fn: op, args: params }
+}
 
 export function children(term: Term): Term[] {
   switch (term.t) {
@@ -90,13 +174,16 @@ export function replaceTerm(root: Term, path: number[], next: Term): Term {
   return withTerms(root, args)
 }
 export function inspectFormula(src: string, vars: Values, random = false, seed = 2026, offset = 0) {
-  const trace = new Map<Readonly<Term>, number>()
+  const trace = new Map<Readonly<Term>, TraceValue>()
   const root = src.length <= 512 ? parseMxExpression(src) : null
   try {
     expression(src, new Set(Object.keys(vars)), 'ƒ', random)
     const rng = createMxRng(seed)
     for (let i = 0; i < offset; i++) rng()
-    const value = evaluateMxExpression(src, { vars, rng, observe: (n, v) => trace.set(n, v) }, NaN)
+    const observe = (n: Readonly<Term>, v: TraceValue) => {
+      trace.set(n, v)
+    }
+    const value = evaluateMxExpression(src, { vars, rng, observe, observeArray: observe }, NaN)
     if (!Number.isFinite(value)) throw new Error('Non-finite result')
     if (root) trace.set(root, value)
     return { root, value, trace, error: '' }
@@ -109,6 +196,7 @@ export function inspectFormula(src: string, vars: Values, random = false, seed =
     }
   }
 }
+export type FormulaFrame = { values: Values; iteration: number; seed: number; offset: number }
 /** Evaluate only the already-defined prefix. A broken expression must still be editable. */
 export function formulaPreview(
   doc: NumericalDocument,
@@ -116,7 +204,8 @@ export function formulaPreview(
   p?: NumberProcess,
   local?: number,
   step?: number,
-  assignment?: string
+  assignment?: string,
+  frame?: FormulaFrame
 ) {
   const formulas = doc.formulas.slice(0, index ?? doc.formulas.length)
   const prefix = p
@@ -129,28 +218,30 @@ export function formulaPreview(
         maxIterations: 1
       }
     : undefined
-  const kernel = new NumericalKernel({
-    ...doc,
-    formulas,
-    runs: 1,
-    processes: prefix ? [prefix] : []
-  })
-  const vars = kernel.evaluate()
-  let seed = doc.seed,
-    offset = 0,
+  const kernel = frame
+    ? undefined
+    : new NumericalKernel({
+        ...doc,
+        formulas,
+        runs: 1,
+        processes: prefix ? [prefix] : []
+      })
+  const vars = frame ? { ...frame.values, iteration: frame.iteration } : kernel!.evaluate()
+  let seed = frame?.seed ?? doc.seed,
+    offset = frame?.offset ?? 0,
     inactive = false
   if (prefix) {
-    let stream = doc.seed | 0
-    for (const c of prefix.id) stream = Math.imul(stream ^ c.charCodeAt(0), 16777619)
-    seed = stream >>> 0
+    if (!frame) seed = processSeed(doc.seed, prefix.id)
     const next = createMxRng(seed)
+    for (let i = 0; i < offset; i++) next()
     const rng = () => {
       offset++
       return next()
     }
-    Object.assign(vars, kernel.run(prefix.id, vars, rng).values, {
-      iteration: local == null ? 1 : 0
-    })
+    if (kernel)
+      Object.assign(vars, kernel.run(prefix.id, vars, rng).values, {
+        iteration: local == null ? 1 : 0
+      })
     const owner = step == null ? undefined : p?.steps[step]
     if (assignment && owner) {
       inactive = owner.when != null && !valueOf(owner.when, vars, rng)

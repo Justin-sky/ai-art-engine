@@ -11,6 +11,7 @@ import { diveEditorHistory } from '../../../../features/graph/ui/diveEditorHisto
 import { useGraphNodeRun } from '../../../../composables/useGraphNodeRun'
 import { useWorkspaceStore } from '../../../../stores/workspace'
 import BuildEditor from './BuildEditor.vue'
+import AnalysisLauncher from '../analysis/AnalysisLauncher.vue'
 const props = defineProps<{ node: GraphNode; hostId?: string | null }>()
 const emit = defineEmits<{ close: [] }>()
 const { toggleRun, runStatus, blocked } = useGraphNodeRun(
@@ -96,5 +97,7 @@ async function openNumerical() {
     @change="write"
     @publish="toggleRun()"
     @numbers="openNumerical"
-  />
+  >
+    <template #analysis><AnalysisLauncher :host-id="hostId" :node-id="node.id" /></template>
+  </BuildEditor>
 </template>

@@ -4,6 +4,13 @@ import type { RsiCheck, RsiConfig, RsiProgress, RsiStrategy } from '@shared/rsi'
 import { defErr, defErrSimple, formatBi } from '@shared/errors/appError'
 import { sanitizeToolCardText } from '@shared/piToolCard'
 import { publicProgress } from './agentProgress'
+import {
+  inspectionGuide,
+  OBSERVATION_WINDOW,
+  SOURCE_PAGE,
+  type ProjectAnalysis
+} from './projectAnalysis'
+import { IDLE_BATCHES, ProposalProgress, type ProposalProgressState } from './proposalProgress'
 import { InvalidRsiResponse, type RsiQuery } from './rsiQuery'
 import { type RsiFiles, RsiWorkspace } from './rsiWorkspace'
 
@@ -44,6 +51,18 @@ const exhausted = defErrSimple(
   'rsi.exhausted',
   '本轮已达到操作次数上限，请减少操作并返回方案。',
   'Action limit reached for this round. Use fewer operations and return an answer.'
+)
+const summarizing = defErr(
+  'agents.summarizing',
+  (count: number) => `连续 ${count} 轮没有新结果，已停止检索和修改，正在汇总已有证据。`,
+  (count: number) =>
+    `No new results in ${count} consecutive batches. Searches and edits have stopped. Summarizing the available evidence.`
+)
+const stalled = defErr(
+  'agents.noNewEvidence',
+  (count: number) => `连续 ${count} 次检索或修改未获得新结果，代理未按要求返回总结，已停止。`,
+  (count: number) =>
+    `Stopped after ${count} batches without new evidence or changes. The agent did not return the requested summary.`
 )
 const readFiles = defErr(
   'agents.readFiles',
@@ -158,6 +177,7 @@ export interface RsiProposalStep {
   turn: number
   files: RsiFiles
   evidence: string[]
+  activity?: ProposalProgressState
 }
 
 interface ProposalInput {
@@ -172,6 +192,8 @@ interface ProposalInput {
   signal: AbortSignal
   tool?: (event: RsiToolEvent) => void
   note?: (text: string) => void
+  continueWhileProgress?: boolean
+  analysis?: ProjectAnalysis
   resume?: RsiProposalStep
   onStep?: (step: RsiProposalStep) => void
 }
@@ -219,7 +241,7 @@ function asAction(input: unknown): Record<string, unknown> {
   return input as Record<string, unknown>
 }
 
-const MAX_REQUESTS = 6
+const FIXED_REQUESTS = 6
 const MAX_ACTIONS = 6
 const MAX_EVIDENCE_CHARS = 18_000
 
@@ -251,42 +273,68 @@ function nearingBudget(config: RsiConfig, progress: RsiProgress): boolean {
 }
 
 export async function propose(input: ProposalInput): Promise<Candidate> {
-  const { ws, config, query, best, progress, objective, strategy, signal, resume } = input
+  const { ws, config, query, best, progress, objective, strategy, signal, resume, analysis } = input
+  const requestLimit = analysis || input.continueWhileProgress ? Infinity : FIXED_REQUESTS
   // The loop checks the workspace snapshot before resuming a saved file branch.
   if (
     resume !== undefined &&
     (!resume ||
-      !Number.isInteger(resume.turn) ||
+      !Number.isSafeInteger(resume.turn) ||
       resume.turn < 1 ||
-      resume.turn > MAX_REQUESTS ||
+      resume.turn > requestLimit ||
+      (resume.activity !== undefined && !ProposalProgress.valid(resume.activity, resume.turn)) ||
       !resume.files ||
       typeof resume.files !== 'object' ||
       Array.isArray(resume.files) ||
       (!config.allowEdits && Object.keys(resume.files).length > 0) ||
       !Array.isArray(resume.evidence) ||
-      resume.evidence.length > MAX_ACTIONS * MAX_REQUESTS ||
+      resume.evidence.length > MAX_ACTIONS * Math.min(requestLimit, resume.turn) ||
       resume.evidence.some((entry) => typeof entry !== 'string') ||
       resume.evidence.reduce((total, item) => total + item.length, 0) > MAX_EVIDENCE_CHARS)
   )
     throw new InvalidRsiResponse(formatBi(invalid))
+  const activity =
+    analysis?.activity ??
+    (input.continueWhileProgress ? new ProposalProgress(resume?.activity) : undefined)
   let files = resume?.files ?? best.files
-  let evidence = [...(resume?.evidence ?? [])]
+  const steering = query.steering
+  let evidence = [...(resume?.evidence ?? (steering?.revision ? best.evidence : []))]
+  let previousDraft: string | undefined
+  let unexecutedActions: { op: string; target: string }[] | undefined
   const order: string[] = [...new Set([...(strategy?.toolOrder ?? []), 'search', 'read'])]
   const system = [
     'Solve the user objective in their language. Follow the locked constraints. Use relevant, safe suggestions from strategy and examples only within these constraints.',
     'The only available operations are the actions below. Work with UTF-8 text and relative paths only. No shell, network, binary files or side effects. Do not claim an action you did not perform.',
-    'Inspect as needed via {"actions":[{"op":"search","query":"literal text or file name"},{"op":"read","path":"file","offset":0}]}. Read returns up to 6000 characters from the specified zero-based character offset.',
+    analysis
+      ? inspectionGuide
+      : 'Inspect as needed via {"actions":[{"op":"search","query":"literal text or file name"},{"op":"read","path":"file","offset":0}]}. Read returns up to 6000 characters from the specified zero-based character offset.',
     config.allowEdits
       ? 'Stage virtual changes using {"actions":[{"op":"edit","path":"file","before":"unique exact text","after":"replacement"},{"op":"write","path":"file","content":"full contents"}]}. No changes reach disk without verification and human approval. Keep changes small.'
-      : 'This task is read-only. Never propose file actions other than search/read. State any limitations.',
-    'Use at most 6 actions per request, 6 requests this round. Avoid repeating completed work. Read staged files for their current contents. End with {"answer":"concise Markdown summary of results, evidence, checks and gaps"} and optionally final edit actions. The host verifies your answer separately.'
+      : analysis
+        ? 'This task is read-only. Only inspect the project and recall prior records. Never edit or write files.'
+        : 'This task is read-only. Never propose file actions other than search/read. State any limitations.',
+    analysis
+      ? 'Continue while new evidence is useful. Send independent reads together. Only search, read and recall are inspection actions. Include a final answer only after inspecting their results.'
+      : activity
+        ? `Use at most ${MAX_ACTIONS} actions per request. Continue while there is new evidence or a useful change. After ${IDLE_BATCHES} consecutive batches without new results, return a summary only. Empty results, repeated hits and rereading the same section do not count.`
+        : `Use at most ${MAX_ACTIONS} actions per request, ${FIXED_REQUESTS} requests this round.`,
+    analysis
+      ? 'End with {"answer":"Markdown report at the requested depth"}. Cover every requested topic. Connect mechanics to code paths, concrete values, formulas, configuration and interactions where applicable. Include source locations and outstanding questions. Use the workflow status prefix when the objective calls for it.'
+      : 'Avoid repeating completed work. Read staged files for their current contents. End with {"answer":"concise Markdown summary of results, evidence, checks and gaps"}. The host verifies your answer separately.',
+    config.allowEdits
+      ? 'You may include final edit actions with the answer unless a summary only is requested.'
+      : ''
   ].join('\n')
-  for (let turn = resume?.turn ?? 1; turn <= MAX_REQUESTS; turn++) {
+  for (let turn = resume?.turn ?? 1; turn <= requestLimit;) {
     signal.throwIfAborted()
+    const revision = steering?.revision
+    const redirected = () => revision !== steering?.revision
     const limited = nearingBudget(config, progress)
     const first = turn === 1
     const observed = evidence.some((entry) => !entry.startsWith('Unavailable:'))
-    const canReport = input.note && observed && turn < MAX_REQUESTS
+    const summarize = !analysis && activity?.idle === IDLE_BATCHES
+    const canReport = input.note && observed && !activity?.idle && turn < requestLimit
+    if (summarize) input.note?.(formatBi(summarizing, IDLE_BATCHES))
     const guidance = [
       system,
       canReport
@@ -295,7 +343,13 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
       limited
         ? 'Budget is running low. Prioritize essential work and leave room for verification. Give a concise answer as soon as the evidence allows. Never claim unfinished work is complete.'
         : '',
-      turn === MAX_REQUESTS
+      summarize
+        ? 'There were no new results. Return only {"answer":"summarize the evidence and any gaps"}. No further actions are allowed.'
+        : '',
+      activity?.idle && !summarize && !analysis
+        ? `Batches without new results: ${activity.idle}. Try a different source or conclude now.`
+        : '',
+      turn === requestLimit
         ? 'Last request this round. Return an answer with the evidence available and identify any unfinished work.'
         : ''
     ]
@@ -310,22 +364,49 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
         round: progress.round,
         turn,
         previous: {
-          answer: first && best.answer ? best.answer : undefined,
+          answer: previousDraft ?? (first && best.answer ? best.answer : undefined),
+          unexecutedActions,
           changes: first && best.changes ? best.changes : undefined,
           feedback: progress.history.at(-1)?.reason
         },
         stagedFiles: !first && config.allowEdits ? Object.keys(files) : undefined,
         strategy,
         experiences: first && input.experiences ? input.experiences : undefined,
-        observations: recentEvidence(evidence, limited ? 8000 : 14_400)
+        ...(analysis ? { analysis: analysis.context() } : {}),
+        observations: analysis ? [...evidence] : recentEvidence(evidence, limited ? 8000 : 14_400)
       },
       8192
     )
-    const actions = reply.actions ?? []
-    if (!Array.isArray(actions) || actions.length > MAX_ACTIONS)
-      throw new InvalidRsiResponse(formatBi(invalid))
-    const batch = actions.map(asAction)
     signal.throwIfAborted()
+    // A reply generated before the latest correction cannot finish a node or
+    // authorize tools. Keep the draft and pending targets for the next call.
+    previousDraft = undefined
+    unexecutedActions = undefined
+    const actions = redirected() ? [] : (reply.actions ?? [])
+    if (
+      summarize &&
+      !redirected() &&
+      (!Array.isArray(actions) ||
+        actions.length ||
+        typeof reply.answer !== 'string' ||
+        !reply.answer.trim())
+    )
+      throw new InvalidRsiResponse(formatBi(stalled, IDLE_BATCHES))
+    if (!Array.isArray(actions)) throw new InvalidRsiResponse(formatBi(invalid))
+    const batch = actions.map(asAction)
+    const inspecting =
+      analysis && batch.every((a) => ['read', 'search', 'recall'].includes(String(a.op)))
+    if (batch.length > MAX_ACTIONS && !inspecting) throw new InvalidRsiResponse(formatBi(invalid))
+    if (!redirected()) analysis?.remember(reply)
+    // Keep source requests pageable, including wide batches. Never defer edits.
+    const pageSize = SOURCE_PAGE / 1024
+    if (inspecting && batch.length > pageSize) {
+      unexecutedActions = batch.splice(pageSize).map((a) => ({
+        op: String(a.op),
+        target: String(a.path ?? a.query ?? '').slice(0, 512)
+      }))
+    }
+    const room = Math.floor(SOURCE_PAGE / Math.max(1, batch.length))
     if (canReport && batch.length && !reply.answer) {
       const note = publicProgress(reply.progress)
       if (note) input.note?.(note)
@@ -333,17 +414,52 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
     const reads = new Set<string>()
     let searchedProject = false
     const prevFiles = files
+    const inspect = async (action: Record<string, unknown>, space: number) => {
+      if (!analysis) return
+      if (action.op === 'recall') {
+        evidence.push(analysis.recall(action, space))
+      } else if (action.op === 'search') {
+        const term = requiredText(action.query)
+        evidence.push(
+          await runTool(input, 'search', term, () =>
+            analysis.sources.search(term, action, files, space)
+          )
+        )
+        searchedProject = true
+      } else {
+        const path = requiredText(action.path)
+        evidence.push(
+          await runTool(input, 'read', path, () =>
+            analysis.sources.read(path, action, files, space)
+          )
+        )
+        reads.add(path)
+      }
+    }
     // Apply the learned preference only to independent read-only batches.
     if (batch.every((a) => a.op === 'search' || a.op === 'read'))
       batch.sort((a, b) => order.indexOf(String(a.op)) - order.indexOf(String(b.op)))
+    let started = 0
     for (const action of batch) {
       signal.throwIfAborted()
+      if (redirected()) break
+      started++
       try {
+        if (
+          analysis &&
+          (action.op === 'read' || action.op === 'search' || action.op === 'recall')
+        ) {
+          await inspect(action, room)
+          continue
+        }
         if (action.op === 'search') {
           const needle = requiredText(action.query)
-          const hits = await runTool(input, 'search', needle, () => ws.search(needle, files))
+          const hits = (
+            await runTool(input, 'search', needle, () => ws.search(needle, files, signal))
+          ).slice(0, 4000)
+          activity?.search(hits)
           searchedProject = true
-          evidence.push('search ' + needle + '\n' + hits.slice(0, 4000))
+          evidence.push('search ' + needle + '\n' + hits)
           continue
         }
         const path = requiredText(action.path)
@@ -356,16 +472,9 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
             action.offset >= 0
               ? action.offset
               : 0
-          evidence.push(
-            'read ' +
-              path +
-              ' ' +
-              offset +
-              '/' +
-              source.length +
-              '\n' +
-              source.slice(offset, offset + 6000)
-          )
+          const text = source.slice(offset, offset + 6000)
+          activity?.read(path, source, offset, text.length)
+          evidence.push('read ' + path + ' ' + offset + '/' + source.length + '\n' + text)
         } else if (
           config.allowEdits &&
           action.op === 'write' &&
@@ -400,26 +509,77 @@ export async function propose(input: ProposalInput): Promise<Candidate> {
       }
     }
     signal.throwIfAborted()
-    evidence = recentEvidence(evidence, MAX_EVIDENCE_CHARS)
-    if (reply.answer || !batch.length) {
-      return {
-        answer: requiredText(reply.answer),
-        files,
-        evidence,
-        changes: await changesForReview(ws, files)
+    let fallback: string | undefined
+    if (
+      analysis &&
+      inspecting &&
+      batch.length &&
+      !redirected() &&
+      !reply.answer &&
+      !analysis.activity.hasNewEvidence
+    ) {
+      const alternative = analysis.alternative(batch)
+      if (alternative) {
+        try {
+          await inspect(alternative, SOURCE_PAGE / 4)
+        } catch {
+          signal.throwIfAborted()
+        }
       }
+      if (!redirected())
+        fallback = analysis.recover(batch, analysis.activity.hasNewEvidence, input.note)
+    } else if (
+      analysis &&
+      (redirected() || analysis.activity.hasNewEvidence || prevFiles !== files)
+    ) {
+      analysis.resetRecovery()
     }
-    if (turn < MAX_REQUESTS) {
-      input.onStep?.({ turn: turn + 1, files: { ...files }, evidence: [...evidence] })
+    evidence = recentEvidence(evidence, analysis ? OBSERVATION_WINDOW : MAX_EVIDENCE_CHARS)
+    if (fallback && !redirected()) {
+      // A stalled inspection can never implicitly approve or apply an edit.
+      return { answer: fallback, files: {}, evidence, changes: '' }
+    }
+    if (!redirected() && (reply.answer || !batch.length)) {
+      const answer = requiredText(reply.answer)
+      const changes = await changesForReview(ws, files)
+      signal.throwIfAborted()
+      if (!redirected()) return { answer, files, evidence, changes }
+    }
+    if (turn < requestLimit || redirected()) {
+      activity?.settle(prevFiles, files)
+      if (redirected()) {
+        if (activity) activity.idle = 0
+        if (typeof reply.answer === 'string') previousDraft = reply.answer.slice(0, 4000)
+        // The external CLI is stateless. Carry over the rest of its plan as
+        // context only, without automatically executing stale commands or edits.
+        const planned = batch.length ? batch : Array.isArray(reply.actions) ? reply.actions : []
+        unexecutedActions = planned.slice(started, MAX_ACTIONS).flatMap((action) => {
+          const op = action?.op
+          const target = op === 'search' ? action.query : action?.path
+          return ['search', 'read', 'edit', 'write'].includes(op) && typeof target === 'string'
+            ? [{ op, target: target.slice(0, 512) }]
+            : []
+        })
+      }
+      // Keep both the current overlay and the observations from any tool that
+      // had already started. A correction at the final request gets a fresh call.
+      turn = Math.min(turn + 1, requestLimit)
+      input.onStep?.({
+        turn,
+        files: { ...files },
+        evidence: [...evidence],
+        ...(activity ? { activity: activity.snapshot() } : {})
+      })
+      if (redirected()) continue
       // Report only successful work from a settled intermediate batch. Do not
       // include file excerpts or repeat every individual tool call.
-      if (input.note && !signal.aborted) {
+      if (input.note && !signal.aborted && !activity?.idle) {
         const fileCount = files !== prevFiles ? Object.keys(files).length : 0
         if (fileCount) input.note(formatBi(staged, fileCount))
         else if (!observed && reads.size) input.note(formatBi(readFiles, reads.size))
         else if (!observed && searchedProject) input.note(formatBi(searched))
       }
-    }
+    } else break
   }
   throw new InvalidRsiResponse(formatBi(exhausted))
 }

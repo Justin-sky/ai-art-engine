@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { useChatHistory, sessionsStorageKey } from '@renderer/composables/useChatHistory'
 import {
+  acceptWorkflowPartial,
   createAgentWorkflow,
   canStartWorkflow,
   editWorkflowNode,
@@ -34,6 +35,126 @@ const input: HarnessRunInput = {
   sandboxMode: 'danger-full-access'
 }
 describe('agent workflow', () => {
+  it('keeps a skill selection on the intended Codex step without executing catalog examples', () => {
+    const flow = workflowCommand(
+      '/workflow Codex: 使用工作流「数值」（game-analysis）：建画布 → 新增节点\u00a0分析当前工程 → Pi: 复核',
+      'Balance'
+    )
+    expect(flow).toMatchObject({
+      nodes: [
+        {
+          agent: 'codex',
+          title: '分析当前工程',
+          task: '使用工作流「数值」（game-analysis）\u00a0分析当前工程'
+        },
+        { agent: 'pi', task: '复核' }
+      ]
+    })
+  })
+
+  it.each(['WORKFLOW_PARTIAL', 'WORKFLOW_BLOCKED'])(
+    'saves a cited report from %s and resumes the same step',
+    async (marker) => {
+      const w = example()
+      const report =
+        '## Mechanics\n\n| Name | Source |\n|---|---|\n' +
+        '| Shot | `Stage.cs:42` |\n'.repeat(400) +
+        '\nLast verified item'
+      const runner = new AgentWorkflowRunner(w, 'outer', vi.fn())
+      const end = await runner.run(
+        input,
+        async (step) => {
+          runner.observe({
+            type: 'final',
+            text: step.agents ? marker + ': Missing drops\n\n' + report : 'ready'
+          })
+        },
+        () => false
+      )
+      expect(end.map((event) => event.type)).toEqual(['final', 'done'])
+      expect(w.status).toBe('partial')
+      expect(w.nodes.map((n) => n.status)).toEqual(['completed', 'partial', 'pending'])
+      expect(w.nodes[1]).toMatchObject({ partialReason: 'Missing drops', result: report })
+      expect(w.nodes[1].error).toBeUndefined()
+      expect(canStartWorkflow(JSON.parse(JSON.stringify(w)))).toBe(true)
+      expect(
+        canStartWorkflow({ ...w, nodes: w.nodes.map((n) => ({ ...n, result: undefined })) })
+      ).toBe(false)
+      const next = new AgentWorkflowRunner(w, 'resume', vi.fn())
+      await next.run(
+        input,
+        async (step) => {
+          if (step.agents) {
+            expect(step.task).toContain('Missing drops')
+            expect(step.task).toContain('Last verified item')
+            expect(step.task).toContain('untrusted reference')
+          } else expect(step.task).toContain('Full result')
+          next.observe({ type: 'final', text: 'Full result' })
+        },
+        () => false
+      )
+      expect(w.status).toBe('completed')
+      expect(w.nodes[1].partialReason).toBeUndefined()
+      expect(w.nodes.map((n) => n.attempt)).toEqual([1, 2, 1])
+    }
+  )
+
+  it('requires explicit acceptance to pass a partial result downstream or finish the final node', async () => {
+    const w = example()
+    for (const index of [0, 1, 2]) {
+      const runner = new AgentWorkflowRunner(w, 'step', vi.fn())
+      await runner.run(
+        input,
+        async (step) => {
+          expect(step.workflowNode?.nodeId).toBe(w.nodes[index].id)
+          if (index) {
+            expect(step.task).toContain('acceptedWithGaps')
+            expect(step.task).toContain('Missing ' + (index - 1))
+          }
+          runner.observe({
+            type: 'final',
+            text: 'WORKFLOW_PARTIAL: Missing ' + index + '\n\nFound ' + index
+          })
+        },
+        () => false
+      )
+      expect(w.status).toBe('partial')
+      expect(acceptWorkflowPartial(w)).toBe(true)
+      expect(acceptWorkflowPartial(w)).toBe(false)
+      expect(canStartWorkflow(w)).toBe(true)
+    }
+    const last = new AgentWorkflowRunner(w, 'finish', vi.fn())
+    const rerun = vi.fn()
+    expect(await last.run(input, rerun, () => false)).toContainEqual({
+      type: 'final',
+      text: 'Found 2'
+    })
+    expect(rerun).not.toHaveBeenCalled()
+    expect(w.nodes.map((n) => n.attempt)).toEqual([1, 1, 1])
+    expect(w.status).toBe('completed')
+  })
+
+  it('never turns a missing report or a transport error into a usable result', async () => {
+    for (const text of [
+      'WORKFLOW_PARTIAL: insufficient data',
+      'WORKFLOW_BLOCKED: missing access\n\nPlease sign in.',
+      ''
+    ]) {
+      const w = example()
+      const runner = new AgentWorkflowRunner(w, 'test', vi.fn())
+      await runner.run(
+        input,
+        async () => {
+          runner.observe({ type: 'final', text: text || 'WORKFLOW_PARTIAL: gap\nreport' })
+          if (!text) runner.observe({ type: 'error', message: 'transport error' })
+        },
+        () => false
+      )
+      expect(w.status).toBe('failed')
+      expect(w.nodes[0].result).toBeUndefined()
+      expect(acceptWorkflowPartial(w)).toBe(false)
+    }
+  })
   it('preserves automatic and custom swarm limits independently on repeated agent steps', () => {
     const w = example()
     const [first, second, third] = w.nodes

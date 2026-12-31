@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { externalIds, validAgentPlan, type ExternalAgentId } from '@shared/agents'
+import { workflowSkillIds } from '@shared/canvasAgentMention'
 import type {
   AgentWorkflow,
+  WorkflowAction as Action,
   WorkflowAgent,
   WorkflowNode,
   WorkflowPatch
@@ -15,11 +17,11 @@ import { elapsedClock } from '../features/chat/rsi'
 import WorkflowReview from './WorkflowReview.vue'
 import WorkflowStar from './WorkflowStar.vue'
 
-type Action = 'start' | 'pause' | 'resume' | 'stop' | 'retry'
 const props = defineProps<{
   workflow: AgentWorkflow
   visible: boolean
   models?: ChatModelChoice[]
+  skills?: { name: string; title?: string }[]
   agentModels?: Partial<Record<ExternalAgentId, string[]>>
   busy?: boolean
   log?: boolean
@@ -39,6 +41,7 @@ const actions: Record<AgentWorkflow['status'], Action[]> = {
   running: ['pause', 'stop'],
   pausing: ['stop'],
   paused: ['resume', 'stop'],
+  partial: ['continueAnalysis', 'acceptPartial'],
   failed: ['retry'],
   stopped: ['retry'],
   completed: []
@@ -46,6 +49,8 @@ const actions: Record<AgentWorkflow['status'], Action[]> = {
 const icons = {
   start: 'M6 4v16l13-8Z',
   resume: 'M6 4v16l13-8Z',
+  continueAnalysis: 'M6 4v16l13-8Z',
+  acceptPartial: 'M3 12l2-2 5 5L20 5l2 2-12 12Z',
   stop: 'M5 5h14v14H5Z',
   pause: 'M6 5h4v14H6ZM14 5h4v14h-4Z',
   retry: 'M4 11a8 8 0 1 1 1 5M4 5v6h6',
@@ -55,6 +60,7 @@ const icons = {
   zoomIn: 'M4 12h16M12 4v16',
   zoomOut: 'M4 12h16',
   completed: 'M5 12l5 5L19 7',
+  partial: 'M5 12l4 4 7-8m3 2v4',
   failed: 'M7 7l10 10M7 17 17 7',
   waiting: 'M12 6v7m0 4v.1',
   running: 'M12 3a9 9 0 1 1-9 9',
@@ -106,7 +112,10 @@ const idle = computed(
   () =>
     !props.busy && !workflowDirty.value && !['running', 'pausing'].includes(props.workflow.status)
 )
-const canRedo = computed(() => idle.value && selected.value?.status === 'completed')
+const canRedo = computed(
+  () =>
+    idle.value && (selected.value?.status === 'completed' || selected.value?.status === 'partial')
+)
 function redo() {
   if (!canRedo.value || !selected.value) return
   pinned.value = selected.value.id
@@ -255,6 +264,21 @@ function edit(patch: StepDraft) {
 }
 function toggleSwarm() {
   edit({ swarm: !selected.value?.swarm, maxSubagents: undefined, invalidLimit: undefined })
+}
+function canInsertSkill(name: string) {
+  const task = selected.value?.task ?? ''
+  return (
+    task.length + name.length + 2 <= 4000 &&
+    !task.split(/\s+/).includes('/' + name) &&
+    !workflowSkillIds(task).some((id) => name === id || name === 'wf-' + id)
+  )
+}
+function insertSkill(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const name = select.value
+  select.value = ''
+  if (!name || !selected.value || !canInsertSkill(name)) return
+  edit({ task: '/' + name + '\n' + selected.value.task })
 }
 function setLimit(event: Event) {
   const text = value(event).trim()
@@ -410,7 +434,7 @@ watch([() => selected.value?.id, chart, single, () => props.visible], () => next
           v-for="action in actions[workflow.status]"
           :key="action"
           type="button"
-          :class="{ primary: ['start', 'retry', 'resume'].includes(action) }"
+          :class="{ primary: ['start', 'retry', 'resume', 'continueAnalysis'].includes(action) }"
           :title="
             action === 'pause'
               ? l.pauseHint
@@ -422,7 +446,9 @@ watch([() => selected.value?.id, chart, single, () => props.visible], () => next
                     ? l.busy
                     : action === 'retry'
                       ? l.retryHint
-                      : l[action]
+                      : action === 'acceptPartial'
+                        ? l.acceptHint
+                        : l[action]
           "
           :disabled="(busy || workflowDirty) && action !== 'stop' && action !== 'pause'"
           @click="control(action)"
@@ -460,6 +486,7 @@ watch([() => selected.value?.id, chart, single, () => props.visible], () => next
           >
         </small>
         <p v-if="node.activity">{{ node.activity }}</p>
+        <p v-if="node.partialReason">{{ node.partialReason }}</p>
         <p v-if="node.error" class="error">{{ node.error }}</p>
         <p v-if="node.result">{{ node.result }}</p>
       </article>
@@ -702,6 +729,20 @@ watch([() => selected.value?.id, chart, single, () => props.visible], () => next
                 @keydown.ctrl.enter.prevent="save"
               />
             </label>
+            <label v-if="editable && selected.agent === 'codex' && skills?.length">
+              {{ l.insertSkill }}
+              <select :title="l.skillHint" @change="insertSkill">
+                <option value="">{{ l.chooseSkill }}</option>
+                <option
+                  v-for="skill in skills"
+                  :key="skill.name"
+                  :value="skill.name"
+                  :disabled="!canInsertSkill(skill.name)"
+                >
+                  {{ skill.title ? skill.title + ' · ' : '' }}/{{ skill.name }}
+                </option>
+              </select>
+            </label>
             <label class="review-choice">
               <input
                 type="checkbox"
@@ -791,6 +832,7 @@ watch([() => selected.value?.id, chart, single, () => props.visible], () => next
   --state: var(--danger);
 }
 [data-state='waiting'],
+[data-state='partial'],
 [data-state='paused'],
 [data-state='pausing'],
 [data-state='stopped'] {

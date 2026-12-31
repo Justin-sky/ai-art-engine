@@ -34,8 +34,11 @@ createInterface({input:process.stdin}).on('line',line=>{
     assert.equal(method,'session/prompt')
     assert.equal(params.sessionId,sessionId)
     assert.match(params.prompt[0].text,/Update the demo/)
-    const first = !JSON.parse(params.prompt[0].text.split('\n').at(-1)).observations.length
-    const text = JSON.stringify(first ? { actions: [{op:'read',path:'demo.txt'}] } : {
+    const data = JSON.parse(params.prompt[0].text.split('\n').at(-1))
+    const first = !data.observations.length
+    const steering = data.liveSteering?.includes('revert staged file')
+    if (steering) assert.match(data.previous.changes,/\+after/)
+    const text = JSON.stringify(steering ? { answer:'Revision kept',actions:[{op:'write',path:'demo.txt',content:'before'}] } : first ? { actions: [{op:'read',path:'demo.txt'}] } : {
       actions:[{op:'write',path:'demo.txt',content:'after'}],
       answer:'Draft prepared'
     })
@@ -81,7 +84,7 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true, maxRetries: 3 })
 })
 
-it.each([true, false])(
+it.each([true, false, 'redirect'])(
   'runs a bundled worker with an isolated ACP peer and approval %s',
   async (allow) => {
     const workspace = await mkdtemp(join(root, 'checkout-'))
@@ -110,6 +113,7 @@ it.each([true, false])(
       diagnostics += chunk
     })
     let approved = 0
+    let accepted = false
     let result
     const events: unknown[] = []
     try {
@@ -121,18 +125,25 @@ it.each([true, false])(
         task: 'Update the demo',
         // Simulate a new server and an older server that rejects unknown frames.
         ...(allow ? { progressNotes: true } : {}),
+        ...(allow === 'redirect' ? { liveSteering: true } : {}),
         agents: { mode: 'single', members: [{ id: 'codex' }], allowEdits: true }
       })
       for await (const line of lines) {
         const message = JSON.parse(line)
         if (message.type === 'error') throw new Error(message.error)
         if (message.type === 'event') events.push(message.event)
+        if (message.type === 'steered') {
+          expect(message.id).toBe('correction')
+          accepted = message.ok
+        }
         if (message.type === 'approval') {
           approved++
           expect(message.detail).toContain('+++ demo.txt')
           expect(message.detail).toContain('-before\n+after')
           expect(await readFile(file, 'utf8')).toBe('before')
-          send({ type: 'approval', id: message.id, allow })
+          if (allow === 'redirect')
+            send({ type: 'steer', id: 'correction', text: 'revert staged file' })
+          else send({ type: 'approval', id: message.id, allow })
         }
         if (message.type === 'result') {
           result = message
@@ -141,9 +152,10 @@ it.each([true, false])(
       }
       expect((await exit)[0], diagnostics).toBe(0)
       expect(approved).toBe(1)
+      expect(accepted).toBe(allow === 'redirect')
       expect(result).toMatchObject({
-        text: expect.stringContaining('Draft prepared'),
-        usage: { input: 54, output: 22 }
+        text: expect.stringContaining(allow === 'redirect' ? 'Revision kept' : 'Draft prepared'),
+        usage: allow === 'redirect' ? { input: 81, output: 33 } : { input: 54, output: 22 }
       })
       expect(events).toEqual(
         expect.arrayContaining([
@@ -156,7 +168,7 @@ it.each([true, false])(
       expect(events.filter((e) => (e as { type: string }).type === 'progress_note')).toHaveLength(
         allow ? 1 : 0
       )
-      expect(await readFile(file, 'utf8')).toBe(allow ? 'after' : 'before')
+      expect(await readFile(file, 'utf8')).toBe(allow === true ? 'after' : 'before')
     } finally {
       clearTimeout(timeout)
       if (child.exitCode === null) child.kill()

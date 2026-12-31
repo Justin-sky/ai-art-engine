@@ -3,6 +3,7 @@ dist
 out
 release
 *.tsbuildinfo
+__pycache__/
 *.log
 .DS_Store
 Thumbs.db

@@ -1059,6 +1059,7 @@ import { promptAlert } from '../composables/useStudioPrompt'
 import { useEditorKernel } from '../editor/kernel'
 import { editorPreferences } from '../editor/preferences'
 import { useGraphCommands } from '../graph/useGraphCommands'
+import { appendSubgraph } from '../features/graph/model/appendSubgraph'
 import {
   clientToGraphWorld,
   collectMarqueeHits,
@@ -10172,6 +10173,13 @@ onMounted(() => {
       const node = graph.nodes.find((n) => n.id === nodeId)
       if (!node) return
       node.params = { ...node.params, ...params }
+    },
+    appendSubgraph: (fragment) => {
+      if (!appendSubgraph(graph, fragment, buildGraphJson, recordGraphChange)) return false
+      scheduleSave()
+      graphEditorHosts.bumpRevision()
+      fitViewWhenHostReady()
+      return true
     },
     addNode: (input) => {
       if (!getNodeType(input.typeId)) return null

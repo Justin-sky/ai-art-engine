@@ -28,6 +28,7 @@
   <a href="https://justin-sky.github.io/ai-art-engine/quickstart.html"><b>🚀 5 分钟上手</b></a> ·
   <a href="https://justin-sky.github.io/ai-art-engine/manual.html"><b>📖 完整手册</b></a> ·
   <a href="https://justin-sky.github.io/ai-art-engine/guide-mcp.html"><b>🔌 MCP 接入</b></a> ·
+  <a href="https://justin-sky.github.io/ai-art-engine/guide-ssh.html"><b>SSH 工作目录</b></a> ·
   <a href="https://space.bilibili.com/3707036976024122"><b>🎬 B 站视频教程</b></a> ·
   <a href="https://github.com/Justin-sky/ai-art-engine/releases"><b>⬇️ 免费下载</b></a> ·
   <a href="./CHANGELOG.md"><b>📝 更新日志</b></a> ·
@@ -134,6 +135,7 @@
 - **会话与分工**。Pi 在桌面应用内运行。可以切换模型、分叉对话、导出会话，或在 Craft 中用 `/swarm` 让 Pi 并行检查独立问题。直接描述需求，Pi 会判断是否需要工作流草稿。也可以用 `/workflow` 指定步骤。
 - **按需加载工具**。通过 `load_toolset` 按任务启用画布、编辑器、Blender 和外部 MCP 工具。Pi 负责操作画布、生成素材和运行本地命令。
 - **操作权限**。按任务选择 Ask、Plan 或 Craft 模式。对涉及工程文件的操作，可在节点中设置只读或操作前确认。详见 [Pi Agent 指南](./docs/PI_AGENT.md)。
+- **[SSH 工作目录](./docs/SSH_WORKSPACES.md)**。从 AI 对话的工程列表手动添加 SSH 主机或导入 OpenSSH 配置，浏览远程目录并以只读权限打开。选「允许修改」后，可审核文件差异并逐条批准远程命令。[查看图文教程](https://justin-sky.github.io/ai-art-engine/guide-ssh.html)。
 
 ### 7. 🔌 102 个双向本地 MCP 工具全覆盖 & 一行命令接入外部编程 Agent
 
@@ -295,7 +297,8 @@ npm run dist     # 构建生产环境安装包
 <details>
 <summary><b>Q2：工程文件和商业美术资产会上传到第三方服务器吗？</b></summary>
 <br />
-<b>100% 本地优先。</b>所有工作区、节点图 JSON 与生成媒体均以明文文件夹形式保存在你自己的硬盘上，随时可用 Git 管理或拷贝迁移。若连接本机 ComfyUI / Ollama 并使用内置离线 OCR 与本地抠图，可实现<b>全程断网不出内网</b>。
+<b>本地工程。</b>工作区、节点图 JSON 与生成媒体均以明文文件夹形式保存在你自己的硬盘上，随时可用 Git 管理或拷贝迁移。若连接本机 ComfyUI / Ollama 并使用内置离线 OCR 与本地抠图，可实现<b>全程断网不出内网</b>。
+<br /><b>SSH 工程。</b>文件保留在服务器上。对话会按需向所选模型或代理发送文件片段和工具输出。使用前请核对<a href="https://justin-sky.github.io/ai-art-engine/guide-ssh.html#permissions">远程访问权限</a>。
 </details>
 
 <details>

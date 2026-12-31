@@ -24,6 +24,7 @@ import {
   type Review
 } from './rsiCandidate'
 import { improve } from './rsiEvaluation'
+import { LiveSteering } from './liveSteering'
 import { RsiLearning } from './rsiLearning'
 import {
   createRsiQuery,
@@ -56,6 +57,8 @@ interface RunOptions {
   resume: boolean
   signal: AbortSignal
   infer: RsiInfer
+  steering?: LiveSteering
+  remoteFiles?: import('./rsiWorkspace').RemoteProjectFiles
   /** Optional independent agents. Each assessment goes through the same budget ledger. */
   reviewers?: RsiInfer[]
   progress: (value: RsiProgress) => void
@@ -65,6 +68,9 @@ interface RunOptions {
 }
 
 interface Checkpoint {
+  steering?: string[]
+  pendingRevision?: number
+  verifiedRevision?: number
   gameProject?: string
   workspace: string
   objective: string
@@ -259,12 +265,22 @@ export async function runRsiLoop(
 ): Promise<{ progress: RsiProgress; text: string; completed: boolean }> {
   const { home, id, objective } = options
   const path = runPath(home, id)
-  const ws = new RsiWorkspace(options.workspace)
-  const workspace = ws.root
+  const ws = new RsiWorkspace(options.workspace, options.remoteFiles)
+  const workspace = options.remoteFiles ? options.workspace : ws.root
   const state = loadRun(options, path, workspace, structuredClone(options.config))
+  const steering = options.steering ?? new LiveSteering()
+  if (state.steering !== undefined) {
+    if (
+      !Array.isArray(state.steering) ||
+      !state.steering.every((text) => typeof text === 'string' && text.trim())
+    )
+      throw fail(badRun)
+    steering.restore(state.steering)
+  }
   const config = state.config
   const p = state.progress
   delete p.retry
+  if (state.applied || state.result) steering.close()
   if (state.result) return { ...state.result, progress: p }
   ws.restore(state.originals)
   const library = new RsiLearning(home, workspace)
@@ -294,14 +310,23 @@ export async function runRsiLoop(
     p.stage = stage
     p.elapsedMs = elapsed()
     state.originals = ws.dump()
+    if (steering.revision) state.steering = steering.snapshot()
     writeJsonAtomic(path, state)
     options.progress(structuredClone({ ...p, ...settled }))
   }
   const queryFor = (infer: RsiInfer) =>
-    createRsiQuery(config, p, infer, signal, workspace, (settled) => publish(p.stage, settled))
+    createRsiQuery(
+      config,
+      p,
+      infer,
+      signal,
+      ws.root,
+      (settled) => publish(p.stage, settled),
+      steering
+    )
   const query = queryFor(options.infer)
   const reviewers = options.reviewers?.map(queryFor) ?? []
-  const answer = () => displayProjectRoot(state.best.answer, workspace)
+  const answer = () => displayProjectRoot(state.best.answer, ws.root)
   const finish = (completed: boolean, text: string) => {
     delete p.retry
     state.result = { completed, text }
@@ -399,12 +424,74 @@ export async function runRsiLoop(
       publish()
     }
     // Save every completed tool batch and review, including those that used the last paid tokens.
-    while (
-      !state.verified &&
-      p.history.length <= rsiCeiling(config.maxRounds) &&
-      p.stalls < rsiCeiling(config.maxStalls)
-    ) {
+    proposals: while (!state.applied) {
       signal.throwIfAborted()
+      if (state.verified) {
+        const revision = state.verifiedRevision ?? 0
+        if (revision !== steering.revision) {
+          // The verified draft has not been committed. Reopen that exact round
+          // with its overlay and evidence, but don't reuse its grade or approval.
+          state.pending = state.best
+          state.pendingRevision = revision
+          state.verified = false
+          delete state.verifiedRevision
+          p.history.pop()
+          p.score = p.history.findLast((entry) => entry.accepted)?.score ?? 0
+          continue
+        }
+        await ws.assertFresh(state.best.files)
+        const changes = await changesForReview(ws, state.best.files)
+        if (
+          changes !== state.best.changes ||
+          (await checkCandidate(ws, state.best.files, config)).length
+        )
+          throw fail(badRun)
+        if (revision !== steering.revision) continue
+        p.files = Object.keys(state.best.files)
+        signal.throwIfAborted()
+        if (p.files.length) {
+          if (!config.allowEdits) throw fail(badRun)
+          if (options.game) {
+            // Never write to the game workspace via the generic RSI file committer.
+            // Only the user can publish a tested revision from the preview.
+            steering.close()
+            const detail = await options.game.ready(state.best, signal)
+            publish('approve')
+            return success(detail)
+          }
+          publish('approve')
+          const approved = await steering.approve(signal, (approvalSignal) =>
+            options.approve(formatBi(question), changes, approvalSignal)
+          )
+          signal.throwIfAborted()
+          if (revision !== steering.revision) continue
+          if (approved !== true) return finish(false, formatBi(declined))
+          steering.close()
+          state.applying = true
+          publish()
+          try {
+            await ws.commit(state.best.files, signal)
+          } catch (error) {
+            // A failed rollback must stay blocked until the user inspects the project.
+            try {
+              await ws.assertFresh(state.best.files)
+            } catch {
+              throw error
+            }
+            state.applying = false
+            throw error
+          }
+          state.applying = false
+          state.applied = true
+          publish('accept')
+        }
+        break
+      }
+      if (
+        p.history.length > rsiCeiling(config.maxRounds) ||
+        p.stalls >= rsiCeiling(config.maxStalls)
+      )
+        return stop(formatBi(p.stalls >= rsiCeiling(config.maxStalls) ? stalled : rounds), true)
       p.round = p.history.length
       if (!state.pending) publish('propose')
       let candidate: Candidate | undefined
@@ -412,19 +499,28 @@ export async function runRsiLoop(
       try {
         const lib = library.library()
         const strategy = lib.versions.find((v) => v.id === lib.activeId)
-        const resumedCandidate = !!state.pending
+        // A steering message during evaluation invalidates the verdict, not
+        // the paid draft, staged files or completed inspections.
+        const redirect = !!state.pending && (state.pendingRevision ?? 0) !== steering.revision
+        if (redirect) {
+          delete state.assessment
+          delete state.evaluations
+          publish('propose')
+        }
+        const resumedCandidate = !!state.pending && !redirect
         candidate =
-          state.pending ??
+          (redirect ? undefined : state.pending) ??
           (await propose({
             ws,
             config,
             objective: gameContext ? objective + '\n' + gameContext : objective,
             query,
             progress: p,
-            best: state.best,
+            best: state.pending ?? state.best,
             signal,
             tool: options.tool,
             note,
+            continueWhileProgress: options.infer.external,
             resume: state.step,
             onStep: (step) => {
               state.step = step
@@ -439,12 +535,15 @@ export async function runRsiLoop(
           }))
         delete state.step
         state.pending = candidate
+        state.pendingRevision = steering.revision
         publish('test')
         const failures = await checkCandidate(ws, candidate.files, config)
+        if (state.pendingRevision !== steering.revision) continue
         if (!failures.length && options.game) {
           const issue = await options.game.verify(candidate, signal)
           if (issue) failures.push(issue)
         }
+        if (state.pendingRevision !== steering.revision) continue
         if (failures.length) {
           verdict = {
             score: 0,
@@ -465,6 +564,7 @@ export async function runRsiLoop(
             const grades = (state.evaluations ??= [])
             for (let i = grades.length; i < reviewers.length; i++) {
               grades.push(await review('evaluate', reviewers[i], objective, config, candidate))
+              if (state.pendingRevision !== steering.revision) continue proposals
               publish('evaluate')
             }
             const failures = grades.filter((g) => !qualifies(g))
@@ -477,6 +577,7 @@ export async function runRsiLoop(
                 .slice(0, 1000)
             }
           }
+          if (state.pendingRevision !== steering.revision) continue
           if (qualifies(verdict)) {
             const resumedAssessment = !!state.assessment
             state.assessment = verdict
@@ -496,12 +597,15 @@ export async function runRsiLoop(
         }
       } catch (error) {
         if (!(error instanceof InvalidRsiResponse)) throw error
+        if (candidate && state.pendingRevision !== steering.revision) continue
         // Unsupported external response formats must not trigger an unlimited
         // series of paid retries. A rejected, well-formed grade still iterates.
         if (reviewers.length) return stop(error.message || formatBi(invalid))
         verdict = { pass: false, score: 0, reason: error.message || formatBi(invalid) }
       }
       signal.throwIfAborted()
+      if (candidate && state.pendingRevision !== steering.revision) continue
+      delete state.pendingRevision
       delete state.step
       delete state.pending
       delete state.assessment
@@ -513,6 +617,7 @@ export async function runRsiLoop(
         p.files = Object.keys(candidate.files)
         p.stalls = 0
         state.verified = qualifies(verdict)
+        if (state.verified) state.verifiedRevision = steering.revision
       } else p.stalls++
       p.history.push({
         round: p.round,
@@ -523,50 +628,7 @@ export async function runRsiLoop(
       publish(accepted ? 'accept' : 'rollback')
       checkRsiUsage(config, p)
     }
-    if (!state.verified)
-      return stop(formatBi(p.stalls >= rsiCeiling(config.maxStalls) ? stalled : rounds), true)
-    if (!state.applied) {
-      await ws.assertFresh(state.best.files)
-      const changes = await changesForReview(ws, state.best.files)
-      if (
-        changes !== state.best.changes ||
-        (await checkCandidate(ws, state.best.files, config)).length
-      )
-        throw fail(badRun)
-      p.files = Object.keys(state.best.files)
-      signal.throwIfAborted()
-      if (p.files.length) {
-        if (!config.allowEdits) throw fail(badRun)
-        if (options.game) {
-          // Never write to the game workspace via the generic RSI file committer.
-          // Only the user can publish a tested revision from the preview.
-          const detail = await options.game.ready(state.best, signal)
-          publish('approve')
-          return success(detail)
-        }
-        publish('approve')
-        const approved = await options.approve(formatBi(question), changes, signal)
-        signal.throwIfAborted()
-        if (approved !== true) return finish(false, formatBi(declined))
-        state.applying = true
-        publish()
-        try {
-          await ws.commit(state.best.files, signal)
-        } catch (error) {
-          // A failed rollback must stay blocked until the user inspects the project.
-          try {
-            await ws.assertFresh(state.best.files)
-          } catch {
-            throw error
-          }
-          state.applying = false
-          throw error
-        }
-        state.applying = false
-        state.applied = true
-        publish('accept')
-      }
-    }
+    steering.close()
     try {
       await improve(library, config, objective, state.best, p, query, signal, publish)
     } catch (error) {
@@ -597,6 +659,7 @@ export async function runRsiLoop(
       // The UI may already have ended or deleted the run in the meantime.
       const durable = readJsonFile<Checkpoint>(path)
       durable.progress.elapsedMs = elapsed()
+      if (steering.revision) durable.steering = steering.snapshot()
       if (durable.applying && !state.applying) {
         durable.applying = false
         durable.applied = state.applied
@@ -606,6 +669,7 @@ export async function runRsiLoop(
     options.signal.throwIfAborted()
     throw error
   } finally {
+    steering.close()
     clearTimeout(timer)
   }
 }

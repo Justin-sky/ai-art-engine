@@ -1,8 +1,10 @@
 import type { NumericalDocument, Quantity } from '../simulation/types'
+import { maxArchetypes } from './archetypes'
 import {
   ensure,
   entries,
   expression,
+  isFormulaKey,
   isKey,
   list,
   valueOf,
@@ -19,6 +21,15 @@ import type {
   Match,
   BuildIssue
 } from './types'
+
+export const buildLimits = {
+  attributes: 256,
+  slots: 64,
+  components: 4096,
+  synergies: 1024,
+  loadouts: 64,
+  capacity: 128
+} as const
 
 export function blankBuild(title = 'Untitled', first = '1'): BuildDocument {
   return {
@@ -41,6 +52,7 @@ const whole = (v: number, min: number, max: number) =>
   Number.isSafeInteger(v) && v >= min && v <= max
 const validName = (s: unknown) => typeof s === 'string' && s.trim() && s.length <= 256
 const reserved = ['pieces', 'spent', 'copies', 'matched', 'tier', 'iteration']
+export const isAttributeId = (id: string) => isFormulaKey(id) && !reserved.includes(id)
 function catalog<T extends Quantity>(items: T[], size: number, name: string) {
   const ids = new Set<string>()
   for (const v of list(items, size, name)) {
@@ -77,11 +89,23 @@ export function assertBuild(d: BuildDocument) {
     'Expected a build@1 document'
   )
   ensure(!('preset' in d) && !('genre' in d), 'Unexpected preset data')
-  const attributes = catalog(d.attributes, 256, 'attribute'),
-    slots = catalog(d.slots, 64, 'slot'),
-    components = catalog(d.components, 4096, 'component'),
-    loadouts = catalog(d.loadouts, 64, 'loadout')
-  catalog(d.synergies, 1024, 'synergy')
+  const attributes = catalog(d.attributes, buildLimits.attributes, 'attribute'),
+    slots = catalog(d.slots, buildLimits.slots, 'slot'),
+    components = catalog(d.components, buildLimits.components, 'component'),
+    loadouts = catalog(d.loadouts, buildLimits.loadouts, 'loadout')
+  catalog(d.synergies, buildLimits.synergies, 'synergy')
+  const archetypes = catalog(
+    d.archetypes === undefined ? [] : d.archetypes,
+    maxArchetypes,
+    'archetype'
+  )
+  for (const a of d.archetypes ?? []) {
+    refs(a.tags, undefined, 64, a.id)
+    ensure(
+      (a.match === 'any' || a.match === 'all') && whole(a.min, 1, 128),
+      'Invalid archetype rule: ' + a.id
+    )
+  }
   ensure(loadouts.has(d.active), 'Unknown active loadout: ' + d.active)
   const s = d.settings
   ensure(
@@ -99,7 +123,8 @@ export function assertBuild(d: BuildDocument) {
   )
   refs(s.locked ?? [], slots, 64, 'locked')
   ensure(d.budget == null || (Number.isFinite(d.budget) && d.budget >= 0), 'Invalid budget')
-  for (const a of d.attributes)
+  for (const a of d.attributes) {
+    ensure(isFormulaKey(a.id), 'Attribute ID reserved for dice: ' + a.id)
     ensure(
       !reserved.includes(a.id) &&
         Number.isFinite(a.value) &&
@@ -107,12 +132,13 @@ export function assertBuild(d: BuildDocument) {
         (a.max == null || (Number.isFinite(a.max) && a.max >= a.value)),
       'Invalid attribute or range: ' + a.id
     )
+  }
   let capacity = 0
   for (const a of d.slots) {
     ensure(whole(a.capacity, 1, 64) && whole(a.min, 0, a.capacity), 'Invalid slot size: ' + a.id)
     capacity += a.capacity
   }
-  ensure(capacity <= 128, 'Total slot capacity exceeds 128')
+  ensure(capacity <= buildLimits.capacity, 'Total slot capacity exceeds ' + buildLimits.capacity)
   const vars = new Set([...attributes, 'pieces', 'spent'])
   expression(d.score, vars, 'score')
   for (const v of ['copies', 'matched', 'tier']) vars.add(v)
@@ -154,15 +180,26 @@ export function assertBuild(d: BuildDocument) {
   const byId = new Map(d.components.map((c) => [c.id, c]))
   const done = new Set<string>(),
     pending = new Set<string>()
-  function visit(id: string) {
-    if (done.has(id)) return
-    ensure(!pending.has(id), 'Requirement cycle: ' + id)
-    pending.add(id)
-    for (const next of byId.get(id)!.requires ?? []) visit(next)
-    pending.delete(id)
-    done.add(id)
+  // A valid imported chain may contain the entire catalog. Avoid depending on the
+  // (different on each Electron platform) size of the JavaScript call stack.
+  for (const root of d.components) {
+    if (done.has(root.id)) continue
+    const stack = [{ item: root, next: 0 }]
+    pending.add(root.id)
+    while (stack.length) {
+      const frame = stack[stack.length - 1]!
+      const child = frame.item.requires?.[frame.next++]
+      if (child === undefined) {
+        pending.delete(frame.item.id)
+        done.add(frame.item.id)
+        stack.pop()
+      } else if (!done.has(child)) {
+        ensure(!pending.has(child), 'Requirement cycle: ' + child)
+        pending.add(child)
+        stack.push({ item: byId.get(child)!, next: 0 })
+      }
+    }
   }
-  for (const c of d.components) visit(c.id)
   for (const b of d.synergies) {
     refs(b.members, components, 4096, b.id)
     refs(b.tags, undefined, 64, b.id)
@@ -184,6 +221,7 @@ export function assertBuild(d: BuildDocument) {
   }
   ensure(effectCount <= 32768, 'Too many modifiers')
   for (const p of d.loadouts) {
+    ensure(p.archetype === undefined || archetypes.has(p.archetype), 'Unknown archetype: ' + p.id)
     ensure(!!p.picks, 'Missing slots: ' + p.id)
     for (const [slot, picks] of entries(p.picks, p.id, 64)) {
       ensure(slots.has(slot), 'Unknown slot: ' + slot)
@@ -276,19 +314,61 @@ export class BuildKernel {
     assertBuild(doc)
     this.components = new Map(doc.components.map((c) => [c.id, c]))
     this.index = new Map(doc.components.map((c, i) => [c.id, i]))
-    this.memberIds = new Map(
-      doc.synergies.map((b) => {
+    // Index only tags that rules actually query. Buckets follow catalog order.
+    const byTag = new Map<string, Set<string>>()
+    for (const rule of doc.synergies)
+      for (const tag of rule.tags) if (!byTag.has(tag)) byTag.set(tag, new Set())
+    if (byTag.size)
+      for (const c of doc.components) for (const tag of c.tags) byTag.get(tag)?.add(c.id)
+    const cache = new Map<string, Set<string>>()
+    const tagged = (b: Synergy) => {
+      if (b.tags.length === 1) return byTag.get(b.tags[0]!)!
+      const key = b.match + JSON.stringify(b.tags)
+      const hit = cache.get(key)
+      if (hit) return hit
+      const buckets = b.tags.map((tag) => byTag.get(tag)!)
+      let ids: Set<string>
+      if (b.match === 'all') {
+        const first = buckets.reduce((a, v) => (v.size < a.size ? v : a))
+        ids = new Set()
+        for (const id of first) if (buckets.every((s) => s.has(id))) ids.add(id)
+      } else {
+        // Union in catalog order even when the tags were supplied in another order.
+        const union = new Set<string>()
+        for (const set of buckets) {
+          for (const id of set) union.add(id)
+          if (union.size === this.components.size) break
+        }
+        ids =
+          union.size < this.components.size / 8
+            ? new Set([...union].sort((a, b) => this.index.get(a)! - this.index.get(b)!))
+            : new Set(doc.components.filter((c) => union.has(c.id)).map((c) => c.id))
+      }
+      cache.set(key, ids)
+      return ids
+    }
+    this.memberIds = new Map()
+    for (const b of doc.synergies) {
+      const matches = b.tags.length ? tagged(b) : undefined
+      if (matches && !b.members.length) this.memberIds.set(b.id, matches)
+      else {
         const ids = new Set(b.members)
-        if (b.tags.length)
-          for (const c of doc.components) if (isMember(c, { ...b, members: [] })) ids.add(c.id)
-        return [b.id, ids]
-      })
-    )
+        if (matches) for (const id of matches) ids.add(id)
+        this.memberIds.set(b.id, ids)
+      }
+    }
+  }
+  /** Membership includes both explicit IDs and tag matches, independent of the current loadout. */
+  membersFor(synergyId: string): ReadonlySet<string> {
+    const members = this.memberIds.get(synergyId)
+    ensure(members, 'Unknown synergy: ' + synergyId)
+    return members
   }
   resolve(
     p: Loadout = selectLoadout(this.doc),
     trace = true,
-    inspect?: (effect: Modifier, values: Readonly<Values>) => void
+    inspect?: (effect: Modifier, values: Readonly<Values>) => void,
+    inspectOnly?: ReadonlySet<Modifier>
   ): ResolvedBuild {
     const d = this.doc
     const selected: string[] = [],
@@ -365,7 +445,7 @@ export class BuildKernel {
       vars.copies = kind === 'component' ? count : 0
       vars.matched = kind === 'synergy' ? count : 0
       vars.tier = tier
-      inspect?.(effect, { ...vars })
+      if (inspect && (!inspectOnly || inspectOnly.has(effect))) inspect(effect, { ...vars })
       const applied = effect.when == null || !!valueOf(effect.when, vars)
       const amount = applied ? valueOf(effect.amount, vars) : 0
       const after = applied ? modify(before, op, amount) : before

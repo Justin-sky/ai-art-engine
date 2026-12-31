@@ -39,6 +39,7 @@ const { l } = e
         <h3>{{ e.doc.processes[i]?.name }} · {{ r.id }}</h3>
         <span>{{ l('meanSteps') }} {{ fmt(r.meanSteps) }}</span>
         <span class="sim-value">{{ l('rate') }} {{ fmt(100 * r.rate) }}%</span>
+        <button @click="e.go('processes', i)">{{ l('stepReplay') }} ↗</button>
       </div>
       <div class="sim-track"><div :style="{ width: 100 * r.rate + '%' }" /></div>
       <table v-if="e.doc.processes[i]?.locals.length" class="sim-table">
@@ -76,7 +77,8 @@ const { l } = e
               <tr v-for="(s, n) in r.sample.trace" :key="n">
                 <td>{{ s.iteration }}</td>
                 <td>{{ s.step }}</td>
-                <td class="mono">
+                <td v-if="s.skipped" class="sim-note">{{ l('skippedStep') }}</td>
+                <td v-else class="mono">
                   {{
                     Object.entries(s.values)
                       .map(([k, v]) => k + ' = ' + fmt(v))

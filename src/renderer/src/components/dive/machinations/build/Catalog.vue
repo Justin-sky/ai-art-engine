@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { catalogPage } from './catalogPage'
+import CatalogPager from './CatalogPager.vue'
 import type { Component, Slot, Synergy } from '@shared/gameAssets/build/types'
 import type { NumberInput, Quantity } from '@shared/gameAssets/simulation/types'
 import { number, input, move } from '../simulation/editor'
@@ -11,7 +13,18 @@ const props = defineProps<{ group: Exclude<Group, 'loadouts'> }>()
 const e = useBuild(),
   { l } = e
 const all = computed<Quantity[]>(() => e.doc[props.group])
-const rows = computed(() => all.value.filter(e.matches))
+const matches = computed(() => (e.query.trim() ? all.value.filter(e.matches) : all.value))
+const { page, pages, rows, reveal } = catalogPage(matches, 64, [() => e.query])
+const selectedIndex = computed(() =>
+  e.selection ? matches.value.findIndex((row) => row.id === e.selection) : -1
+)
+watch(
+  [selectedIndex, () => e.query],
+  ([index]) => {
+    if (index >= 0) reveal(index)
+  },
+  { immediate: true }
+)
 const item = computed(() => rows.value.find((a) => a.id === e.selection) ?? rows.value[0])
 const index = computed(() => (item.value ? all.value.indexOf(item.value) : -1))
 const attr = computed(() =>
@@ -26,6 +39,22 @@ const component = computed(() =>
 const rule = computed(() =>
   props.group === 'synergies' ? (item.value as Synergy | undefined) : undefined
 )
+const {
+  page: tierPage,
+  pages: tierPages,
+  rows: tiers,
+  start
+} = catalogPage(
+  computed(() => rule.value?.tiers ?? []),
+  4,
+  [rule]
+)
+function addTier() {
+  if (!rule.value) return
+  const list = rule.value.tiers
+  list.push({ count: (list.at(-1)?.count ?? 0) + 1, effects: [] })
+  tierPage.value = tierPages.value
+}
 const peers = computed(() => e.doc.components.filter((c) => c.id !== component.value?.id))
 const tags = (ev: Event) => [
   ...new Set(
@@ -51,12 +80,19 @@ defineOptions({ name: 'BuildCatalog' })
           {{ l(group) }} <small>{{ all.length }}</small>
         </h3>
         <div class="sim-flex" />
-        <button class="sim-primary" data-build-add @click="e.add(group)">
+        <button
+          class="sim-primary"
+          data-build-add
+          :disabled="!e.canAdd(group)"
+          :title="!e.canAdd(group) ? l('catalogFull') : ''"
+          @click="e.add(group)"
+        >
           ＋ {{ l('addItem') }}
         </button>
       </div>
       <input type="search" :placeholder="l('find')" v-model="e.query" />
-      <div class="b-scroll b-item-list">
+      <CatalogPager v-model="page" :pages="pages" :label="l(group)" />
+      <div class="b-scroll b-item-list" :key="page">
         <button
           v-for="row in rows"
           :key="row.id"
@@ -74,9 +110,16 @@ defineOptions({ name: 'BuildCatalog' })
         <div class="b-line">
           <h2>{{ item.name }}</h2>
           <div class="sim-flex" />
+          <button v-if="rule" @click="e.go('network', rule.id)">{{ l('network') }} ↗</button>
           <button :disabled="!index" @click="reorder(-1)">↑</button>
           <button :disabled="index === all.length - 1" @click="reorder(1)">↓</button>
-          <button @click="e.add(group, item)">{{ l('clone') }}</button>
+          <button
+            :disabled="!e.canAdd(group, item)"
+            :title="!e.canAdd(group, item) ? l('catalogFull') : ''"
+            @click="e.add(group, item)"
+          >
+            {{ l('clone') }}
+          </button>
           <button class="danger" @click="e.remove(group, item)">{{ l('remove') }}</button>
         </div>
         <section class="b-card">
@@ -269,9 +312,10 @@ defineOptions({ name: 'BuildCatalog' })
           <Effects v-model:effects="component.effects" :source="component.id" />
         </section>
         <template v-if="rule">
-          <section class="b-card" v-for="(tier, i) in rule.tiers" :key="i">
+          <CatalogPager v-model="tierPage" :pages="tierPages" :label="l('tier')" />
+          <section class="b-card" v-for="(tier, i) in tiers" :key="start + i">
             <div class="b-line">
-              <h3>{{ l('tier') }} {{ i + 1 }}</h3>
+              <h3>{{ l('tier') }} {{ start + i + 1 }}</h3>
               <div class="sim-flex" />
               <label class="b-check"
                 >{{ l('threshold')
@@ -280,7 +324,7 @@ defineOptions({ name: 'BuildCatalog' })
               <button
                 class="danger"
                 :disabled="rule.tiers.length < 2"
-                @click="rule.tiers.splice(i, 1)"
+                @click="rule.tiers.splice(start + i, 1)"
               >
                 ×
               </button>
@@ -288,7 +332,8 @@ defineOptions({ name: 'BuildCatalog' })
             <Effects v-model:effects="tier.effects" :tier="tier.count" :source="rule.id" />
           </section>
           <button
-            @click="rule.tiers.push({ count: (rule.tiers.at(-1)?.count ?? 0) + 1, effects: [] })"
+            :disabled="rule.tiers.length >= 64 || (rule.tiers.at(-1)?.count ?? 0) >= 4096"
+            @click="addTier"
           >
             ＋ {{ l('addTier') }}
           </button>

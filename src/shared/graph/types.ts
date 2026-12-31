@@ -1460,6 +1460,8 @@ export interface GraphNodeParams {
   novelCustomUnlockTerm?: string
   /** User-defined numerical@1 document. */
   gameNumericalJson?: string
+  /** Optional levels@1 snapshot attached to the numerical model. */
+  gameLevelsJson?: string
   /** 数值系统节点（game.numerical）：数值仿真与平衡审计摘要报告 */ // cjk-ok
   gameNumericalReport?: string
   gameBuildJson?: string

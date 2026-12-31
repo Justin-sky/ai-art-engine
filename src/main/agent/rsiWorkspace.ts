@@ -17,7 +17,30 @@ import { IGNORED_SEARCH_DIRS } from './piWorkspaceFiles'
 export type RsiFiles = Record<string, string>
 type Originals = Record<string, string | null>
 
+/** Remote workspaces use the same validation, staged changes, and approval as
+ * a local project. Only the backing directory operations are different. */
+export interface RemoteProjectFiles {
+  readonly root: string
+  readonly writable: boolean
+  assertRoot(): Promise<void>
+  entries(
+    path: string
+  ): Promise<
+    { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }[]
+  >
+  read(path: string, budget?: { remaining: number }): Promise<string | undefined>
+  commit(
+    files: RsiFiles,
+    originals: Originals,
+    verify: () => Promise<void>,
+    signal?: AbortSignal
+  ): Promise<void>
+}
+
 const MAX_FILE = 256 * 1024
+// Bound peak memory during full UTF-8 and secret checks independently of the
+// much smaller writable overlay. Large inspected files never become writable.
+const MAX_SOURCE = 32 * 1024 * 1024
 const MAX_TOTAL = 2 * 1024 * 1024
 const MAX_FILES = 64
 const MAX_DEPENDENCIES = 512
@@ -83,8 +106,12 @@ function normalize(path: string): string {
 }
 
 export function checkProjectText(value: string): number {
+  return validateText(value, MAX_FILE)
+}
+
+function validateText(value: string, maxBytes: number): number {
   if (typeof value !== 'string') throw fail(invalid)
-  if (value.length > MAX_FILE || Buffer.byteLength(value) > MAX_FILE) throw fail(limit)
+  if (value.length > maxBytes || Buffer.byteLength(value) > maxBytes) throw fail(limit)
   if (
     /[\p{Cs}]|[^\P{Cc}\t\r\n]/u.test(value) ||
     /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[\w-]{16,}|gh[pousr]_[\w]{20,}|AIza[\w-]{35}|AKIA[A-Z0-9]{16})\b/.test(
@@ -99,19 +126,21 @@ export function checkProjectText(value: string): number {
   return Buffer.byteLength(value)
 }
 
-function validate(files: Originals, snapshot = false): void {
+function validate(files: Originals, snapshot = false, pathKey = key): void {
   if (!files || typeof files !== 'object' || Array.isArray(files)) throw fail(invalid)
   const multiplier = snapshot ? 2 : 1
   const paths = Object.keys(files)
   if (paths.length > MAX_FILES * multiplier) throw fail(limit)
-  const names = new Set(paths.map(key))
+  const names = new Set(paths.map(pathKey))
   if (names.size !== paths.length) throw fail(invalid)
   let size = 0
   for (const path of paths) {
     if (normalize(path) !== path) throw fail(invalid)
     if (
       !snapshot &&
-      path.split('/').some((_, i, parts) => i > 0 && names.has(key(parts.slice(0, i).join('/'))))
+      path
+        .split('/')
+        .some((_, i, parts) => i > 0 && names.has(pathKey(parts.slice(0, i).join('/'))))
     )
       throw fail(invalid)
     const content = files[path]
@@ -126,13 +155,18 @@ function sameFile(a: Stats, b: Stats | undefined): boolean {
   return !!b && a.dev === b.dev && a.ino === b.ino
 }
 
-async function bytes(handle: FileHandle): Promise<Buffer> {
+async function bytes(
+  handle: FileHandle,
+  maxBytes = MAX_FILE,
+  signal?: AbortSignal
+): Promise<Buffer> {
   const stat = await handle.stat()
   if (!stat.isFile() || stat.nlink !== 1) throw fail(invalid)
-  if (stat.size > MAX_FILE) throw fail(limit)
+  if (stat.size > maxBytes) throw fail(limit)
   const buffer = Buffer.alloc(stat.size + 1)
   let offset = 0
   while (offset < buffer.length) {
+    signal?.throwIfAborted()
     const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
     if (!bytesRead) break
     offset += bytesRead
@@ -166,12 +200,21 @@ async function replace(
 // Candidate branches are immutable overlays. Only commit() opens writable file descriptors.
 export class RsiWorkspace {
   readonly root: string
-  private readonly rootStat: Stats
+  private readonly rootStat?: Stats
+  private readonly pathKey: (path: string) => string
   private originals: Originals = {}
   private observed = new Map<string, { path: string; hash: string }>()
   private committing = false
 
-  constructor(root: string) {
+  constructor(
+    root: string,
+    private readonly remote?: RemoteProjectFiles
+  ) {
+    this.pathKey = remote ? (path) => path : key
+    if (remote) {
+      this.root = remote.root
+      return
+    }
     if (
       !isAbsolute(root) ||
       /^[/\\]{2}/.test(root) ||
@@ -203,17 +246,17 @@ export class RsiWorkspace {
     const observed = new Map<string, { path: string; hash: string }>()
     const paths = Object.keys(saved)
     if (paths.length > MAX_DEPENDENCIES + MAX_FILES * 2) throw fail(limit)
-    if (new Set(paths.map(key)).size !== paths.length) throw fail(invalid)
+    if (new Set(paths.map(this.pathKey)).size !== paths.length) throw fail(invalid)
     for (const path of paths) {
       if (normalize(path) !== path) throw fail(invalid)
       const value = saved[path]
       if (typeof value === 'string' && value.startsWith(DIGEST_PREFIX)) {
         if (!/^[a-f0-9]{64}$/.test(value.slice(DIGEST_PREFIX.length))) throw fail(invalid)
-        observed.set(key(path), { path, hash: value })
+        observed.set(this.pathKey(path), { path, hash: value })
       } else originals[path] = value
     }
     if (observed.size > MAX_DEPENDENCIES) throw fail(limit)
-    validate(originals, true)
+    validate(originals, true, this.pathKey)
     this.originals = originals
     this.observed = observed
   }
@@ -221,8 +264,8 @@ export class RsiWorkspace {
   private path(raw: string): string {
     const path = normalize(raw)
     return (
-      this.observed.get(key(path))?.path ??
-      Object.keys(this.originals).find((p) => key(p) === key(path)) ??
+      this.observed.get(this.pathKey(path))?.path ??
+      Object.keys(this.originals).find((p) => this.pathKey(p) === this.pathKey(path)) ??
       path
     )
   }
@@ -233,6 +276,7 @@ export class RsiWorkspace {
     directory = false,
     created?: Map<string, Stats>
   ): Promise<Stats | undefined> {
+    if (!this.rootStat) throw fail(invalid)
     const root = await lstat(this.root)
     if (!root.isDirectory() || !sameFile(this.rootStat, root)) throw fail(conflict)
     if (!path) return root
@@ -262,10 +306,17 @@ export class RsiWorkspace {
     return undefined
   }
 
-  private async disk(path: string, budget?: { remaining: number }): Promise<string | undefined> {
+  private async disk(
+    path: string,
+    budget?: { remaining: number },
+    maxBytes = MAX_FILE,
+    signal?: AbortSignal
+  ): Promise<string | undefined> {
+    signal?.throwIfAborted()
+    if (this.remote) return this.remote.read(path, budget)
     const stat = await this.inspect(path)
     if (!stat) return undefined
-    if (stat.size > MAX_FILE) throw fail(limit)
+    if (stat.size > maxBytes) throw fail(limit)
     if (budget) {
       budget.remaining -= stat.size
       if (budget.remaining < 0) return undefined
@@ -273,19 +324,20 @@ export class RsiWorkspace {
     const handle = await open(join(this.root, path), 'r')
     try {
       if (!sameFile(stat, await handle.stat())) throw fail(conflict)
-      const data = await bytes(handle)
+      const data = await bytes(handle, maxBytes, signal)
+      signal?.throwIfAborted()
       const text = data.toString('utf8')
       if (!Buffer.from(text).equals(data)) throw fail(invalid)
-      checkProjectText(text)
+      validateText(text, maxBytes)
       return text
     } finally {
       await handle.close()
     }
   }
 
-  private observe(path: string, text: string | undefined): void {
+  private observe(path: string, text: string | undefined, inspection = false): void {
     if (Object.hasOwn(this.originals, path)) return
-    const previous = this.observed.get(key(path))
+    const previous = this.observed.get(this.pathKey(path))
     if (text === undefined) {
       if (previous) throw fail(conflict)
       if (Object.keys(this.originals).length >= MAX_FILES * 2) throw fail(limit)
@@ -294,8 +346,48 @@ export class RsiWorkspace {
     }
     const hash = digest(text)
     if (previous && previous.hash !== hash) throw fail(conflict)
-    if (!previous && this.observed.size >= MAX_DEPENDENCIES) throw fail(limit)
-    this.observed.set(key(path), { path, hash })
+    if (!inspection && !previous && this.observed.size >= MAX_DEPENDENCIES) throw fail(limit)
+    this.observed.set(this.pathKey(path), { path, hash })
+  }
+
+  /** One inventory per local analysis. Paths are only candidates until validated by source(). */
+  async sourcePaths(signal: AbortSignal): Promise<string[]> {
+    const paths: string[] = []
+    const dirs = ['']
+    while (dirs.length) {
+      signal.throwIfAborted()
+      const dir = dirs.pop()!
+      try {
+        if (!(await this.inspect(dir, true))) continue
+        for await (const entry of await opendir(join(this.root, dir))) {
+          signal.throwIfAborted()
+          if (entry.isSymbolicLink() || !allowedPart(entry.name)) continue
+          const path = dir ? dir + '/' + entry.name : entry.name
+          if (path.length > MAX_PATH || path.split('/').length > MAX_DEPTH) continue
+          if (entry.isDirectory()) dirs.push(path)
+          else if (entry.isFile()) paths.push(path)
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!dir) throw error
+        // Disappearing or inaccessible subdirectories are not search results.
+      }
+    }
+    return paths
+  }
+
+  /** Only sources shown to the agent become dependencies of a transient analysis.
+   * A later write must still go through the normal stage and approval path. */
+  async source(raw: string, files: RsiFiles, signal: AbortSignal) {
+    const path = this.path(raw)
+    signal.throwIfAborted()
+    if (Object.hasOwn(files, path)) {
+      checkProjectText(files[path])
+      return { path, text: files[path], observe: () => {} }
+    }
+    const text = await this.disk(path, undefined, MAX_SOURCE, signal)
+    if (text === undefined) throw fail(invalid)
+    return { path, text, observe: () => this.observe(path, text, true) }
   }
 
   async original(raw: string): Promise<string | undefined> {
@@ -325,18 +417,19 @@ export class RsiWorkspace {
     const next = { ...files }
     if (before === content) delete next[path]
     else next[path] = content
-    validate(next)
+    validate(next, false, this.pathKey)
     if (before !== content && !Object.hasOwn(this.originals, path)) {
       const originals = { ...this.originals, [path]: before ?? null }
-      validate(originals, true)
+      validate(originals, true, this.pathKey)
       this.originals = originals
-      this.observed.delete(key(path))
+      this.observed.delete(this.pathKey(path))
     }
     return next
   }
 
-  async search(query: string, files: RsiFiles): Promise<string> {
-    validate(files)
+  async search(query: string, files: RsiFiles, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted()
+    validate(files, false, this.pathKey)
     const needle = query.trim().toLowerCase()
     const pathNeedle = needle.replace(/\\/g, '/')
     if (!needle || needle.length > 256) throw fail(invalid)
@@ -344,8 +437,10 @@ export class RsiWorkspace {
     const seen = new Set<string>()
     const budget = { remaining: 8 * 1024 * 1024 }
     let entries = 0
-    const deadline = Date.now() + 5000
-    const full = () => hits.length >= 40 || budget.remaining <= 0 || Date.now() > deadline
+    // A remote read can require several SFTP round trips per path component.
+    const deadline = Date.now() + (this.remote ? 30000 : 5000)
+    const full = () =>
+      signal?.aborted || hits.length >= 40 || budget.remaining <= 0 || Date.now() > deadline
     const scan = (path: string, text: string): void => {
       const lines = text.split(/\r?\n/)
       const matches: string[] = []
@@ -364,59 +459,95 @@ export class RsiWorkspace {
       }
     }
     for (const [path, text] of Object.entries({ ...this.originals, ...files })) {
-      seen.add(key(path))
+      seen.add(this.pathKey(path))
       if (text !== null) scan(path, text)
       if (full()) break
     }
-    // Discover names first so a deep source file can be found even after 1,000 shallow files.
+    // Walk the requested subtree and source directories first. Shallow asset metadata
+    // must not fill the discovery or file-read budget before we reach the source.
     const dirs = ['']
-    const byName: string[] = []
-    const byContent: string[] = []
-    // Reserve time for actual text reads even in projects with many subdirectories.
-    const foundEnough = () =>
-      entries >= 12000 || byName.length >= 1000 || Date.now() > deadline - 2000
-    for (const dir of dirs) {
-      if (full() || foundEnough()) break
+    let next = 0
+    const targeted: string[] = []
+    const sources: string[] = []
+    const candidates: { path: string; rank: number }[] = []
+    const sourceDir = /(?:^|\/)(?:src|sources?|scripts?|code)(?:\/|$)/i
+    const symbol = /^(?:class|struct|interface|enum|function|def)\s+(\w+)/.exec(needle)?.[1]
+    const searchRank = (path: string, name: string) => {
+      if (path === pathNeedle || path.endsWith('/' + pathNeedle)) return 0
+      if (name.endsWith('.meta') && !pathNeedle.includes('.meta')) return 5
+      if (path.includes(pathNeedle)) return 1
+      if (symbol && name.startsWith(symbol + '.')) return 2
+      return sourceDir.test(path) ? 3 : 4
+    }
+    // Keep most of the SSH budget for validated text reads.
+    const discoverBy = deadline - (this.remote ? 20000 : 2000)
+    const discover = () => !full() && entries < 12000 && Date.now() <= discoverBy
+    while (discover()) {
+      const dir = targeted.pop() ?? sources.pop() ?? dirs[next++]
+      if (dir === undefined) break
       try {
-        if (!(await this.inspect(dir, true))) continue
-        for await (const entry of await opendir(join(this.root, dir))) {
-          if (full() || foundEnough()) break
+        if (!this.remote && !(await this.inspect(dir, true))) continue
+        const children = this.remote
+          ? await this.remote.entries(dir)
+          : await opendir(join(this.root, dir))
+        for await (const entry of children) {
+          if (!discover()) break
           entries++
           if (entry.isSymbolicLink() || !allowedPart(entry.name)) continue
           const path = dir ? dir + '/' + entry.name : entry.name
-          if (path.length > MAX_PATH || path.split('/').length > MAX_DEPTH || seen.has(key(path)))
+          if (
+            path.length > MAX_PATH ||
+            path.split('/').length > MAX_DEPTH ||
+            seen.has(this.pathKey(path))
+          )
             continue
-          if (entry.isDirectory()) dirs.push(path)
-          else if (entry.isFile()) {
-            if (path.toLowerCase().includes(pathNeedle)) byName.push(path)
-            else if (byContent.length < 1000) byContent.push(path)
+          const lower = path.toLowerCase()
+          if (entry.isDirectory()) {
+            if (pathNeedle.startsWith(lower + '/') || lower.includes(pathNeedle))
+              targeted.push(path)
+            else if (sourceDir.test(path)) sources.push(path)
+            else dirs.push(path)
+          } else if (entry.isFile()) {
+            candidates.push({ path, rank: searchRank(lower, entry.name.toLowerCase()) })
           }
         }
-      } catch {
+      } catch (error) {
+        if (this.remote && !dir) throw error
         // An unreadable or concurrently removed directory is not a search result.
       }
     }
-    for (const path of [...byName, ...byContent].slice(0, 1000)) {
-      if (full()) break
-      const text = await this.disk(path, budget).catch(() => undefined)
-      if (text !== undefined) scan(path, text)
+    candidates.sort((a, b) => a.rank - b.rank)
+    const width = this.remote ? 6 : 1
+    const count = Math.min(candidates.length, 1000)
+    for (let i = 0; i < count && !full(); i += width) {
+      const batch = candidates.slice(i, Math.min(i + width, count))
+      const texts = await Promise.all(
+        batch.map(({ path }) => this.disk(path, budget).catch(() => undefined))
+      )
+      for (const [j, text] of texts.entries()) {
+        if (text !== undefined) scan(batch[j].path, text)
+      }
     }
+    signal?.throwIfAborted()
+    // A lost connection or revoked host must not masquerade as an empty result.
+    if (this.remote) await this.remote.assertRoot()
     return hits.slice(0, 40).join('\n').slice(0, 12000)
   }
 
-  async assertFresh(files: RsiFiles): Promise<void> {
-    validate(files)
-    await this.verify(files, false)
+  async assertFresh(files: RsiFiles, signal?: AbortSignal): Promise<void> {
+    validate(files, false, this.pathKey)
+    await this.verify(files, false, signal)
   }
 
   private async verify(files: RsiFiles, applied: boolean, signal?: AbortSignal): Promise<void> {
     for (const path of Object.keys(files)) {
       if (!Object.hasOwn(this.originals, path)) throw fail(conflict)
     }
-    await this.inspect('')
+    if (this.remote) await this.remote.assertRoot()
+    else await this.inspect('')
     for (const { path, hash } of this.observed.values()) {
       signal?.throwIfAborted()
-      const value = await this.disk(path)
+      const value = await this.disk(path, undefined, MAX_SOURCE, signal)
       if (value === undefined || digest(value) !== hash) throw fail(conflict)
     }
     for (const [path, original] of Object.entries(this.originals)) {
@@ -430,7 +561,7 @@ export class RsiWorkspace {
   async commit(files: RsiFiles, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted()
     if (this.committing) throw fail(conflict)
-    validate(files)
+    validate(files, false, this.pathKey)
     const selected = { ...files }
     const handles: FileHandle[] = []
     const undo: Array<() => Promise<void>> = []
@@ -438,6 +569,15 @@ export class RsiWorkspace {
     this.committing = true
     try {
       await this.verify(selected, false, signal)
+      if (this.remote) {
+        await this.remote.commit(
+          selected,
+          this.originals,
+          () => this.verify(selected, true, signal),
+          signal
+        )
+        return
+      }
       for (const [path, text] of Object.entries(selected)) {
         signal?.throwIfAborted()
         const before = this.originals[path]

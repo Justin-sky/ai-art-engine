@@ -1,0 +1,557 @@
+{
+  "schema": "numerical@1",
+  "id": "cultivationDuel",
+  "title": "寻道大千玩法验收 · 假设公式",
+  "revision": "qa-1",
+  "notes": "系数与触发顺序只用于测试，非官方战斗公式。双方同步出手，受控跳过下一轮主动攻击与反击，灵兽每三轮出手，精怪可濒危回复一次。15轮按剩余生命比较。",
+  "seed": 2026,
+  "runs": 128,
+  "inputs": [
+    {
+      "id": "atkA",
+      "name": "我方攻击",
+      "value": 130,
+      "min": 0,
+      "evidence": "assumed"
+    },
+    {
+      "id": "defA",
+      "name": "我方防御",
+      "value": 52,
+      "min": 0,
+      "evidence": "assumed"
+    },
+    {
+      "id": "lifeA",
+      "name": "我方生命",
+      "value": 1090,
+      "min": 1,
+      "evidence": "assumed"
+    },
+    {
+      "id": "critA",
+      "name": "我方暴击",
+      "value": 9,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "comboA",
+      "name": "我方连击",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiEvadeA",
+      "name": "我方抗闪避",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "evadeA",
+      "name": "我方闪避",
+      "value": 8,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "counterA",
+      "name": "我方反击",
+      "value": 7,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "stunA",
+      "name": "我方击晕",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiCritA",
+      "name": "我方抗暴击",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiComboA",
+      "name": "我方抗连击",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiCounterA",
+      "name": "我方抗反击",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiStunA",
+      "name": "我方抗击晕",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "petA",
+      "name": "我方灵兽倍率",
+      "value": 0,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "healA",
+      "name": "我方濒危回复",
+      "value": 0,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "atkB",
+      "name": "对方攻击",
+      "value": 130,
+      "min": 0,
+      "evidence": "assumed"
+    },
+    {
+      "id": "defB",
+      "name": "对方防御",
+      "value": 52,
+      "min": 0,
+      "evidence": "assumed"
+    },
+    {
+      "id": "lifeB",
+      "name": "对方生命",
+      "value": 1090,
+      "min": 1,
+      "evidence": "assumed"
+    },
+    {
+      "id": "critB",
+      "name": "对方暴击",
+      "value": 9,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "comboB",
+      "name": "对方连击",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiEvadeB",
+      "name": "对方抗闪避",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "evadeB",
+      "name": "对方闪避",
+      "value": 8,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "counterB",
+      "name": "对方反击",
+      "value": 7,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "stunB",
+      "name": "对方击晕",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiCritB",
+      "name": "对方抗暴击",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiComboB",
+      "name": "对方抗连击",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiCounterB",
+      "name": "对方抗反击",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiStunB",
+      "name": "对方抗击晕",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "petB",
+      "name": "对方灵兽倍率",
+      "value": 0,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "healB",
+      "name": "对方濒危回复",
+      "value": 0,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    }
+  ],
+  "formulas": [
+    {
+      "id": "baseA",
+      "name": "我方基础伤害",
+      "formula": "max(1,atkA-defB)",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pCritA",
+      "name": "我方有效暴击率（%）",
+      "formula": "max(0,min(100,critA-antiCritB))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pComboA",
+      "name": "我方有效连击率（%）",
+      "formula": "max(0,min(100,comboA-antiComboB))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pEvadeA",
+      "name": "我方有效闪避率（%）",
+      "formula": "max(0,min(100,evadeA-antiEvadeB))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pCounterA",
+      "name": "我方有效反击率（%）",
+      "formula": "max(0,min(100,counterA-antiCounterB))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pStunA",
+      "name": "我方有效击晕率（%）",
+      "formula": "max(0,min(100,stunA-antiStunB))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "baseB",
+      "name": "对方基础伤害",
+      "formula": "max(1,atkB-defA)",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pCritB",
+      "name": "对方有效暴击率（%）",
+      "formula": "max(0,min(100,critB-antiCritA))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pComboB",
+      "name": "对方有效连击率（%）",
+      "formula": "max(0,min(100,comboB-antiComboA))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pEvadeB",
+      "name": "对方有效闪避率（%）",
+      "formula": "max(0,min(100,evadeB-antiEvadeA))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pCounterB",
+      "name": "对方有效反击率（%）",
+      "formula": "max(0,min(100,counterB-antiCounterA))",
+      "evidence": "assumed"
+    },
+    {
+      "id": "pStunB",
+      "name": "对方有效击晕率（%）",
+      "formula": "max(0,min(100,stunB-antiStunA))",
+      "evidence": "assumed"
+    }
+  ],
+  "tables": [],
+  "processes": [
+    {
+      "id": "duel",
+      "name": "斗法 · 同步结算验证",
+      "locals": [
+        {
+          "id": "hpA",
+          "name": "我方剩余生命",
+          "initial": "lifeA"
+        },
+        {
+          "id": "lockA",
+          "name": "我方下轮受控",
+          "initial": 0
+        },
+        {
+          "id": "usedA",
+          "name": "我方已触发回复",
+          "initial": 0
+        },
+        {
+          "id": "actA",
+          "name": "我方可行动",
+          "initial": 0
+        },
+        {
+          "id": "critRollA",
+          "name": "我方暴击判定",
+          "initial": 0
+        },
+        {
+          "id": "comboRollA",
+          "name": "我方连击判定",
+          "initial": 0
+        },
+        {
+          "id": "evadeRollA",
+          "name": "我方闪避判定",
+          "initial": 0
+        },
+        {
+          "id": "counterRollA",
+          "name": "我方反击判定",
+          "initial": 0
+        },
+        {
+          "id": "stunRollA",
+          "name": "我方击晕判定",
+          "initial": 0
+        },
+        {
+          "id": "landedA",
+          "name": "我方攻击命中",
+          "initial": 0
+        },
+        {
+          "id": "petHitA",
+          "name": "我方灵兽伤害",
+          "initial": 0
+        },
+        {
+          "id": "hitA",
+          "name": "我方普攻与连击",
+          "initial": 0
+        },
+        {
+          "id": "replyA",
+          "name": "我方反击伤害",
+          "initial": 0
+        },
+        {
+          "id": "restoreA",
+          "name": "我方濒危回复",
+          "initial": 0
+        },
+        {
+          "id": "hpB",
+          "name": "对方剩余生命",
+          "initial": "lifeB"
+        },
+        {
+          "id": "lockB",
+          "name": "对方下轮受控",
+          "initial": 0
+        },
+        {
+          "id": "usedB",
+          "name": "对方已触发回复",
+          "initial": 0
+        },
+        {
+          "id": "actB",
+          "name": "对方可行动",
+          "initial": 0
+        },
+        {
+          "id": "critRollB",
+          "name": "对方暴击判定",
+          "initial": 0
+        },
+        {
+          "id": "comboRollB",
+          "name": "对方连击判定",
+          "initial": 0
+        },
+        {
+          "id": "evadeRollB",
+          "name": "对方闪避判定",
+          "initial": 0
+        },
+        {
+          "id": "counterRollB",
+          "name": "对方反击判定",
+          "initial": 0
+        },
+        {
+          "id": "stunRollB",
+          "name": "对方击晕判定",
+          "initial": 0
+        },
+        {
+          "id": "landedB",
+          "name": "对方攻击命中",
+          "initial": 0
+        },
+        {
+          "id": "petHitB",
+          "name": "对方灵兽伤害",
+          "initial": 0
+        },
+        {
+          "id": "hitB",
+          "name": "对方普攻与连击",
+          "initial": 0
+        },
+        {
+          "id": "replyB",
+          "name": "对方反击伤害",
+          "initial": 0
+        },
+        {
+          "id": "restoreB",
+          "name": "对方濒危回复",
+          "initial": 0
+        }
+      ],
+      "steps": [
+        {
+          "name": "行动与五项概率判定",
+          "set": {
+            "actA": "1-lockA",
+            "critRollA": "if(randint(1,100)<=pCritA,1,0)",
+            "comboRollA": "if(randint(1,100)<=pComboA,1,0)",
+            "evadeRollA": "if(randint(1,100)<=pEvadeA,1,0)",
+            "counterRollA": "if(randint(1,100)<=pCounterA,1,0)",
+            "stunRollA": "if(randint(1,100)<=pStunA,1,0)",
+            "actB": "1-lockB",
+            "critRollB": "if(randint(1,100)<=pCritB,1,0)",
+            "comboRollB": "if(randint(1,100)<=pComboB,1,0)",
+            "evadeRollB": "if(randint(1,100)<=pEvadeB,1,0)",
+            "counterRollB": "if(randint(1,100)<=pCounterB,1,0)",
+            "stunRollB": "if(randint(1,100)<=pStunB,1,0)"
+          }
+        },
+        {
+          "name": "命中与灵兽参战",
+          "set": {
+            "landedA": "actA*(1-evadeRollB)",
+            "petHitA": "if(iteration==floor(iteration/3)*3,round(baseA*petA/100),0)",
+            "landedB": "actB*(1-evadeRollA)",
+            "petHitB": "if(iteration==floor(iteration/3)*3,round(baseB*petB/100),0)"
+          }
+        },
+        {
+          "name": "连击、暴击、反击与击晕",
+          "set": {
+            "hitA": "round(baseA*landedA*(1+0.6*critRollA)*(1+0.7*comboRollA))",
+            "replyA": "round(baseA*0.7*actA*landedB*counterRollA)",
+            "lockA": "landedB*stunRollB",
+            "hitB": "round(baseB*landedB*(1+0.6*critRollB)*(1+0.7*comboRollB))",
+            "replyB": "round(baseB*0.7*actB*landedA*counterRollB)",
+            "lockB": "landedA*stunRollA"
+          }
+        },
+        {
+          "name": "同步扣血",
+          "set": {
+            "hpA": "max(0,hpA-hitB-replyB-petHitB)",
+            "hpB": "max(0,hpB-hitA-replyA-petHitA)"
+          }
+        },
+        {
+          "name": "精怪濒危触发",
+          "set": {
+            "restoreA": "if(hpA>0 && hpA<lifeA*0.3 && usedA==0,round(lifeA*healA/100),0)",
+            "restoreB": "if(hpB>0 && hpB<lifeB*0.3 && usedB==0,round(lifeB*healB/100),0)"
+          }
+        },
+        {
+          "name": "回复与次数记录",
+          "set": {
+            "hpA": "min(lifeA,hpA+restoreA)",
+            "usedA": "max(usedA,if(restoreA>0,1,0))",
+            "hpB": "min(lifeB,hpB+restoreB)",
+            "usedB": "max(usedB,if(restoreB>0,1,0))"
+          }
+        }
+      ],
+      "maxIterations": 15,
+      "until": "hpA<=0 || hpB<=0 || iteration>=15",
+      "success": "hpA>hpB"
+    }
+  ]
+}

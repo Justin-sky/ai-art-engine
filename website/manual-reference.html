@@ -144,6 +144,7 @@
             <a href="guide-comfyui.html"><strong>ComfyUI 教程</strong><span>API 2 与 comfy-api-proxy</span></a>
             <a href="guide-newapi.html"><strong>NewAPI 教程</strong><span>自建中转网关接入</span></a>
             <a href="guide-mcp.html"><strong>MCP 接入</strong><span>Claude Code / Codex 驱动应用</span></a>
+            <a href="guide-ssh.html"><strong>SSH 工作目录</strong><span>在 AI 对话中访问远程工程</span></a>
             <a href="guide-gameplay.html"><strong>可玩 HTML</strong><span>生成可交互的玩法原型</span></a>
             <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>B 站视频教程</strong><span>视频演示与更新解读</span></a>
           </div>
@@ -169,6 +170,7 @@
           <a href="guide-comfyui.html">ComfyUI 教程</a>
           <a href="guide-newapi.html">NewAPI 教程</a>
           <a href="guide-mcp.html">MCP 接入</a>
+          <a href="guide-ssh.html">SSH 工作目录</a>
           <a href="guide-gameplay.html">可玩 HTML</a>
           <p class="mobile-group">社区</p>
           <a href="index.html#download">下载</a>
@@ -547,6 +549,13 @@
           </details>
 
           <details class="trouble">
+            <summary>SSH 主机能登录但选不了目录，或对话无法修改文件</summary>
+            <div class="trouble-body">
+              <p>在 <a href="manual-setup.html#ssh-hosts">设置 → SSH 主机</a> 测试 SFTP，核对真实绝对路径、目录访问权限和对话顶部的只读标志。要写入，请重新添加同一目录并选择「允许修改」。指纹不一致时先向管理员核实，连接中断后先检查远端结果。参见<a href="guide-ssh.html#faq">SSH 故障排查</a>。</p>
+            </div>
+          </details>
+
+          <details class="trouble">
             <summary>AI 对话面板报错 / 工具未放行 / 联网搜索未返回 / 定时任务未触发</summary>
             <div class="trouble-body">
               <ol>
@@ -617,6 +626,7 @@
             <li><a href="guide-comfyui.html">ComfyUI 教程</a></li>
             <li><a href="guide-newapi.html">NewAPI 教程</a></li>
             <li><a href="guide-mcp.html">MCP 接入</a></li>
+            <li><a href="guide-ssh.html">SSH 工作目录</a></li>
             <li><a href="guide-gameplay.html">可玩 HTML</a></li>
           </ul>
         </nav>
@@ -787,7 +797,7 @@
         applyTheme()
       }
     </script>
-      <script src="site-search.js?v=20261009d" defer></script>
-    <script src="site-enhance.js?v=20261009d" defer></script>
+      <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
   </body>
 </html>

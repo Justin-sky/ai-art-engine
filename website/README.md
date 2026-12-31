@@ -7,9 +7,9 @@
 npm run site
 ```
 
-## 页面与站点文件（共 30 个 HTML 页面）
+## 页面与站点文件（共 32 个 HTML 页面）
 
-全站由 **15 个中文页面 + 15 个对应的 `.en.html` 英文页面（合计 30 个 HTML 页面）**，以及面向搜索引擎与大模型的发现文件组成：
+全站由 **16 个中文页面 + 16 个对应的 `.en.html` 英文页面（合计 32 个 HTML 页面）**，以及面向搜索引擎与大模型的发现文件组成：
 
 | 路径 | 说明 |
 |------|------|
@@ -26,6 +26,7 @@ npm run site
 | `guide-comfyui.html` / `guide-comfyui.en.html` | ComfyUI 接入教程（API v2、本机 `comfy-api-proxy` 与 API 格式 workflow） |
 | `guide-newapi.html` / `guide-newapi.en.html` | NewAPI 自建中转网关接入教程（端点元数据识别与令牌分组注意事项） |
 | `guide-mcp.html` / `guide-mcp.en.html` | MCP 接入教程（Claude Code / Cursor / Codex / Windsurf 通过 `npx -y ai-art-engine-mcp` 或 `127.0.0.1:43110` 接入 `/mcp` 93 工具 + `/mcp/blender` 9 工具，合计 102 工具） |
+| [guide-ssh.html](./guide-ssh.html) / [guide-ssh.en.html](./guide-ssh.en.html) | 在 AI 对话中手动添加或导入 SSH 主机、核对指纹、选择远程工作目录、验证只读访问和审批修改。同步维护[工程文档](../docs/SSH_WORKSPACES.md)和[录屏脚本](./tutorial-script/ssh-workspace-tutorial-script.md)。 |
 | `guide-gameplay.html` / `guide-gameplay.en.html` | 可玩 HTML 与 Machinations v2 玩法/经济原型教程 |
 | `developers.html` / `developers.en.html` | 技能市场开发者文档：发布工作流与技能包、Claude Code 技能规范支持、GitHub 直装、运行时脚本审批与索引派生规则 |
 
@@ -33,7 +34,7 @@ npm run site
 
 | 路径 | 说明 |
 |------|------|
-| `sitemap.xml` | 覆盖全部 30 个中英文页面的 XML 站点地图（含 `xhtml:link` 多语言互指） |
+| `sitemap.xml` | 覆盖全部 32 个中英文页面的 XML 站点地图（含 `xhtml:link` 多语言互指） |
 | `robots.txt` | 搜索引擎与主流 AI 检索爬虫抓取放行规则及 `Sitemap` 声明 |
 | `llms.txt` | 面向 LLM / AI Agent 的精简站点导航与能力索引（遵循 llms.txt 规范） |
 | `llms-full.txt` | 面向 LLM / AI Agent 的 AI Art Engine v10.0.2 全量技术架构（Pi Agent 进程内运行时）、节点与 102 工具 MCP 参考 |
@@ -51,7 +52,7 @@ npm run site
 | 层 | 落点 | 回答的问题 |
 |----|------|-----------|
 | Tutorial 教程 | `quickstart(.en).html` | 带新手走完一遍，零 Key 体验或 5 分钟出片 |
-| How-to 操作指南 | 六个 `guide-*(.en).html` | 怎么做某件具体的事 |
+| How-to 操作指南 | 七个 `guide-*(.en).html` | 怎么做某件具体的事 |
 | Reference 参考 | `manual*(.en).html` | 这个界面 / 节点 / 参数是什么 |
 | Explanation 解释 | `manual(.en).html#concepts` | 这些核心术语与架构到底指什么 |
 
@@ -77,6 +78,7 @@ npm run site
 | `assets/demo/video-output.mp4` | 示例输出视频 |
 | `assets/recipe/recipe1..3.(png\|gif\|mp4)` | 官方 `aiae:graph` PNG 即工作流配方卡（PNG `iTXt` 块内嵌完整节点图拓扑，拖入画布即还原）及配套预览动图/视频 |
 | `assets/imgs/workflow-10-{zh,en}.webp` | 中英文首页的多 Agent 工作流示例与分享预览图，来自 `docs/assets/` 同名截图 |
+| `assets/imgs/ssh-{menu,host,import,directory,chat}-{zh,en}.webp` | SSH 图文教程的中英文界面截图，使用示例主机与测试工程。 |
 | `assets/imgs/film-workbench.webp` | 五阶段 21 类型 AI 漫剧/短剧影视工作台（`film.workbench`） |
 | `assets/imgs/script-camera.webp` | 3D 分镜白模预演与剧本 Cinemachine 运镜轨 |
 | `assets/imgs/ui-layers.webp` | 旧版工作台截图（存档） |

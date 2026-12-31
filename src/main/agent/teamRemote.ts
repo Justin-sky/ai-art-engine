@@ -172,6 +172,7 @@ export interface RemoteTask {
   approve: (question: string, detail: string, signal: AbortSignal) => Promise<boolean>
   signal: AbortSignal
   detaching: () => boolean
+  bindSteering?: (send?: (text: string) => Promise<boolean>) => void
 }
 
 export async function runRemote(server: RemoteCredentials, task: RemoteTask): Promise<string> {
@@ -205,6 +206,22 @@ export async function runRemote(server: RemoteCredentials, task: RemoteTask): Pr
   let pending: { id: string; controller: AbortController; decision?: boolean } | undefined
   const prefix = formatBi(label) + ' ' + id
   event({ type: 'status', text: prefix })
+  task.bindSteering?.(async (text) => {
+    signal.throwIfAborted()
+    const prior = pending
+    const result = await api<{ ok?: boolean; steered?: boolean }>(
+      server,
+      path + '/steer',
+      { text },
+      signal
+    )
+    const accepted = result?.ok === true && result.steered === true
+    if (accepted && prior && pending === prior) {
+      prior.controller.abort()
+      pending = undefined
+    }
+    return accepted
+  })
   try {
     while (true) {
       signal.throwIfAborted()
@@ -304,6 +321,7 @@ export async function runRemote(server: RemoteCredentials, task: RemoteTask): Pr
       await sleep(700, undefined, { signal })
     }
   } finally {
+    task.bindSteering?.(undefined)
     pending?.controller.abort()
     if (signal.aborted && !detaching()) {
       try {

@@ -25,6 +25,7 @@ import {
   type MxDrawer as MxDrawerKind
 } from './mxStudioStore'
 import MxCanvas from './MxCanvas.vue'
+import AnalysisLauncher from './analysis/AnalysisLauncher.vue'
 
 const props = defineProps<{
   node: GraphNode
@@ -441,6 +442,7 @@ function changeComplexity(event: Event): void {
             <path d="M8 3 2 9l6 6M2 9h14" />
           </svg>
         </button>
+        <AnalysisLauncher :host-id="hostId" :node-id="node.id" />
         <input
           type="text"
           class="mx-title-input"

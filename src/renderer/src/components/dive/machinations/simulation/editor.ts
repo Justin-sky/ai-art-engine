@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n'
-import { isKey } from '@shared/gameAssets/simulation/numeric'
+import { isFormulaKey, isKey } from '@shared/gameAssets/simulation/numeric'
 import type {
   NumericalDocument,
   NumberProcess,
@@ -19,8 +19,9 @@ export const fmt = (v?: number) =>
     ? '—'
     : Number(v.toPrecision(8)).toLocaleString(undefined, { maximumSignificantDigits: 8 })
 export function nextId(base: string, list: { id: string }[]) {
+  const ids = new Set(list.map((v) => v.id))
   let i = 1
-  while (list.some((v) => v.id === base + i)) i++
+  while (ids.has(base + i)) i++
   return base + i
 }
 export function move<T>(list: T[], i: number, delta: number) {
@@ -47,6 +48,7 @@ export function rename(
       ? doc.processes
       : own
   if (!isKey(key) || key === 'iteration' || byGroup.some((v) => v.id === key)) return false
+  if (byGroup === own && !(parent && 'columns' in parent) && !isFormulaKey(key)) return false
   const change = (s: Formula): Formula =>
     typeof s === 'string' ? s.replace(new RegExp('\\b' + old + '\\b(?!\\s*\\()', 'g'), key) : s
   const renameProp = <T>(row: Record<string, T>) => {
@@ -71,7 +73,11 @@ export function rename(
       for (const v of p.locals) v.initial = change(v.initial)
       for (const s of p.steps) {
         if (s.when != null) s.when = change(s.when)
-        if (parent) renameProp(s.set)
+        // The kernel consumes random draws in assignment order. A rename must not reorder writes.
+        if (parent && Object.hasOwn(s.set, old))
+          s.set = Object.fromEntries(
+            Object.entries(s.set).map(([id, value]) => [id === old ? key : id, value])
+          )
         for (const k of Object.keys(s.set)) s.set[k] = change(s.set[k]!)
       }
       p.until = change(p.until)
@@ -111,4 +117,22 @@ export function downloadFile(name: string, text: string) {
   link.download = name
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+/** Bound whole-document undo by both edit count and UTF-16 size. Keep at least one undo. */
+export function pushHistory(
+  past: string[],
+  current: string,
+  maxEntries: number,
+  budget = 16 * 1024 * 1024
+) {
+  let start = past.length
+  let used = current.length
+  while (start > 0 && past.length - start + 1 < maxEntries) {
+    const cost = past[start - 1]!.length
+    if (used + cost > budget) break
+    used += cost
+    start--
+  }
+  return [...past.slice(start), current]
 }

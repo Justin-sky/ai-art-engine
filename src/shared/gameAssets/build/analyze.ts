@@ -2,6 +2,7 @@ import { createMxRng } from '../machinationsV2'
 import { NumericalKernel, ensure, valueOf } from '../simulation/numeric'
 import type { NumericalDocument } from '../simulation/types'
 import { BuildKernel, mapBuildInputs, selectLoadout, validateBindings } from './kernel'
+import { analyzeArchetypes } from './archetypes'
 import type {
   BuildDocument,
   BuildReport,
@@ -139,7 +140,10 @@ function duelRunner(d: BuildDocument, kernel: NumericalKernel, a: ResolvedBuild,
     const result = kernel.run(process, inputs, createMxRng(seed), limit)
     const draw =
       d.bindings.draw != null &&
-      !!valueOf(d.bindings.draw, { ...inputs, ...result.values, iteration: result.iterations })
+      !!valueOf(
+        d.bindings.draw,
+        Object.assign(Object.create(inputs), result.values, { iteration: result.iterations })
+      )
     return { seed, inputs, result, draw }
   }
 }
@@ -165,7 +169,8 @@ export function compareLoadouts(
   d: BuildDocument,
   n: NumericalDocument,
   rows: ResolvedBuild[],
-  progress?: Progress
+  progress?: Progress,
+  firstTrace?: (trace: DuelTrace) => void
 ) {
   const kernel = new NumericalKernel(n)
   validateBindings(d, n)
@@ -197,7 +202,10 @@ export function compareLoadouts(
         // Reuse the random stream on the other side and in every later tuning pass.
         const key = ((seed >>> 0) + Math.imul(r, 7919)) >>> 0
         for (let side = 0; side < 2; side++) {
-          const { result, draw } = pair[side]!(key)
+          const capture = firstTrace && !count
+          const trial = pair[side]!(key, capture ? 1500 : 0)
+          if (capture) firstTrace(trial)
+          const { result, draw } = trial
           steps += result.iterations
           if (!result.stopped) timeouts++
           if (draw) draws++
@@ -226,6 +234,23 @@ export function compareLoadouts(
   progress?.('matrix', total, total)
   return matrix
 }
+
+/** Sample the exact first seat of the same mirrored trials used for matrix win rates. */
+export function measureImpact(doc: BuildDocument, numerical: NumericalDocument, opponent: string) {
+  ensure(opponent !== doc.active, 'Select a different opponent')
+  const kernel = new BuildKernel(doc)
+  const row = kernel.resolve(selectLoadout(doc), false)
+  const column = kernel.resolve(selectLoadout(doc, opponent), false)
+  requireValid(row)
+  requireValid(column)
+  let trace!: DuelTrace
+  const [cell] = compareLoadouts(doc, numerical, [row, column], undefined, (sample) => {
+    trace = sample
+  })
+  ensure(cell && trace, 'Missing matchup sample')
+  return { cell, trace }
+}
+export type ImpactSample = ReturnType<typeof measureImpact>
 export function analyzeBuild(doc: BuildDocument, options: BuildOptions = {}): BuildReport {
   const kernel = new BuildKernel(doc)
   const loadouts = doc.loadouts.map((l) => kernel.resolve(l))
@@ -296,5 +321,7 @@ export function analyzeBuild(doc: BuildDocument, options: BuildOptions = {}): Bu
           })
       }
   }
-  return { active, loadouts, findings, matrix, search, seed, runs }
+  const report: BuildReport = { active, loadouts, findings, matrix, search, seed, runs }
+  if (doc.archetypes?.length) report.archetypes = analyzeArchetypes(doc, report)
+  return report
 }

@@ -161,6 +161,7 @@
             <a href="guide-comfyui.html"><strong>ComfyUI 教程</strong><span>API 2 与 comfy-api-proxy</span></a>
             <a href="guide-newapi.html"><strong>NewAPI 教程</strong><span>自建中转网关接入</span></a>
             <a href="guide-mcp.html"><strong>MCP 接入</strong><span>Claude Code / Codex 驱动应用</span></a>
+            <a href="guide-ssh.html"><strong>SSH 工作目录</strong><span>在 AI 对话中访问远程工程</span></a>
             <a href="guide-gameplay.html"><strong>可玩 HTML</strong><span>生成可交互的玩法原型</span></a>
             <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>B 站视频教程</strong><span>视频演示与更新解读</span></a>
           </div>
@@ -186,6 +187,7 @@
           <a href="guide-comfyui.html">ComfyUI 教程</a>
           <a href="guide-newapi.html">NewAPI 教程</a>
           <a href="guide-mcp.html">MCP 接入</a>
+          <a href="guide-ssh.html">SSH 工作目录</a>
           <a href="guide-gameplay.html">可玩 HTML</a>
           <p class="mobile-group">社区</p>
           <a href="index.html#download">下载</a>
@@ -321,6 +323,9 @@
             <code>project.json</code> 组织画布、资产与会话记录。进入工作区后，你可以随时展开右侧
             <strong><code>◈ AI 对话</code> 面板的左侧边栏</strong>，在同一工作区下新建、切换多个子工程（支持最多 6 路并发会话）或直接用内置文件编辑器查阅项目文件；整个工作区目录可直接拷贝备份或跨机迁移。
           </p>
+          <div class="tip">
+            <strong>代码在远程服务器上？</strong>打开 AI 对话，点工程列表中的文件夹加号 → <strong>添加 SSH 远程目录</strong>。手动添加或导入主机，选好目录后按默认的只读权限打开。<a href="guide-ssh.html">跟着截图连接并验证</a>。继续下面的画布练习时请切回本地工程。
+          </div>
         </section>
 
         <section id="step-workflow">
@@ -525,6 +530,7 @@
             <li><a href="guide-comfyui.html">ComfyUI 教程</a></li>
             <li><a href="guide-newapi.html">NewAPI 教程</a></li>
             <li><a href="guide-mcp.html">MCP 接入</a></li>
+            <li><a href="guide-ssh.html">SSH 工作目录</a></li>
             <li><a href="guide-gameplay.html">可玩 HTML</a></li>
           </ul>
         </nav>
@@ -662,7 +668,7 @@
         applyTheme()
       }
     </script>
-    <script src="site-search.js?v=20261009d" defer></script>
-    <script src="site-enhance.js?v=20261009d" defer></script>
+    <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
   </body>
 </html>

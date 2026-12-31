@@ -91,15 +91,50 @@ jobs:
 
       # deb 打包依赖 fakeroot（app-builder 内部走 dpkg 兼容路径）；Ubuntu runner 多数已带，
       # 显式安装一次避免镜像变更导致下游打包失败。
-      - name: Install Linux packaging tools
+      - name: Install Linux packaging and GUI test tools
         if: matrix.platform == 'linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq fakeroot
+        shell: bash
+        run: |
+          # Electron 需系统 GUI 库与显示服务器，缺则先补（包名兼容 22.04/24.04 的 t64 迁移）。
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fakeroot xvfb xauth
+          if ! sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 \
+              libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
+              libasound2t64 libpango-1.0-0 libcairo2 libgtk-3-0t64 libegl1 libgl1 libxss1 libxtst6 libnotify4; then
+            sudo apt-get install -y -qq libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
+              libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 \
+              libpango-1.0-0 libcairo2 libgtk-3-0 libegl1 libgl1 libxss1 libxtst6 libnotify4
+          fi
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Test
         run: npm test
+
+      - name: Verify repeatable game studio calculations at catalog limits
+        run: npm run stress:game-studio -- --repeat 2
+        timeout-minutes: 5
+
+      - name: Game studio UI and worker smoke test
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a npm run test:game-studio -- --no-sandbox
+          else
+            npm run test:game-studio
+          fi
+
+      - name: Verify project creation and local repository imports
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node_modules/.bin/electron scripts/test-game-studio.cjs --analysis --no-sandbox
+          else
+            npx --no-install electron scripts/test-game-studio.cjs --analysis
+          fi
 
       - name: Build app
         run: npm run build
@@ -172,6 +207,15 @@ jobs:
         if: matrix.platform == 'linux'
         run: npx electron-builder --linux --publish never
 
+      - name: Verify packaged game studio resources and architectures
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node scripts/check-studio-package.mjs dist --probe-workers
+          else
+            node scripts/check-studio-package.mjs dist --probe-workers
+          fi
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -184,7 +228,7 @@ jobs:
             dist/*.zip
             dist/*.yml
             dist/*.blockmap
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
       # ---- 静默安装 + 启动冒烟（产物先上传，冒烟失败时仍可下载分析）----
@@ -192,74 +236,49 @@ jobs:
       - name: Smoke test — silent install & launch (Windows)
         if: matrix.platform == 'win'
         shell: pwsh
+        timeout-minutes: 10
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = Get-ChildItem 'dist\*-Setup-*.exe' -ErrorAction Stop | Select-Object -First 1
-          Write-Host "SMOKE installing: $($setup.Name)"
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "NSIS silent install failed (exit code $($p.ExitCode))" }
-
-          # NSIS 默认 per-user 安装到 %LOCALAPPDATA%\Programs\<productName>，主程序 AIArtEngine.exe；
-          # oneClick 装完会默认自动拉起应用，先清理残余，再手动启动一次做存活检测。
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          $setup = Get-Item -LiteralPath "dist\AIArtEngine-Setup-$version.exe"
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\AIArtEngine\AIArtEngine.exe'
-          if (-not (Test-Path $exe)) {
-            # 兜底 1：读 HKCU 卸载注册表 DisplayIcon（记录主程序绝对路径）
-            $icon = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-              ForEach-Object { Get-ItemProperty $_.PSPath } |
-              Where-Object { $_.DisplayName -eq 'AIArtEngine' -and $_.DisplayIcon } |
-              Select-Object -First 1 -ExpandProperty DisplayIcon
-            if ($icon) { $exe = ($icon -split ',')[0] }
+          if ((Test-Path -LiteralPath $exe) -or (Get-Process -Name AIArtEngine -ErrorAction SilentlyContinue)) {
+            throw 'SMOKE_FAIL expected a clean runner, found a pre-existing installation or process'
           }
-          if (-not (Test-Path $exe)) {
-            # 兜底 2：在安装目录内找主程序（排除卸载器）
-            $exe = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs\AIArtEngine') -Filter '*.exe' -ErrorAction SilentlyContinue |
-              Where-Object Name -notlike 'Uninstall*' | Select-Object -First 1 -ExpandProperty FullName
-          }
-          if (-not $exe -or -not (Test-Path $exe)) { throw "Installed app not found (last tried: $exe)" }
-          Write-Host "SMOKE app exe: $exe"
+          # NSIS 的静默模式不会自动启动应用。仅验证本次安装生成的程序。
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "NSIS silent install failed (exit code $($p.ExitCode))" }
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Installed app not found at $exe" }
 
-          # 关闭装完自动拉起的实例并等待完全退出，避免单实例锁导致误判
-          Get-Process AIArtEngine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          $deadline = (Get-Date).AddSeconds(15)
-          while ((Get-Process AIArtEngine -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
-            Start-Sleep -Milliseconds 500
-          }
-          if (Get-Process AIArtEngine -ErrorAction SilentlyContinue) { throw 'Auto-launched instance still running; abort smoke' }
-
-          # 就绪探活：主进程在首个窗口加载完成后写就绪文件（见 src/main/smokeReady.ts），
-          # 比固定 sleep 更能证明「UI 真的起来了」；同时监测进程是否提前退出。
-          # 主进程 stdout / stderr 落文件：启动期抛错（例如 asar 内 require 不到模块）时
-          # Electron 会把异常与堆栈写到 stderr，失败时回显出来，免得只看到「未就绪」。
-          $readyFile = Join-Path $env:RUNNER_TEMP 'aiartengine-ready-win.json'
-          $appLog = Join-Path $env:RUNNER_TEMP 'aiartengine-smoke-app.log'
-          $appErr = Join-Path $env:RUNNER_TEMP 'aiartengine-smoke-app.err.log'
-          function Show-AppOutput {
-            if (Test-Path $appLog) { Write-Host '--- app stdout ---'; Get-Content $appLog -Raw }
-            if (Test-Path $appErr) { Write-Host '--- app stderr ---'; Get-Content $appErr -Raw }
-          }
-          Remove-Item $readyFile -ErrorAction SilentlyContinue
-          $env:AIART_SMOKE_READY_FILE = $readyFile
-          $app = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $appLog -RedirectStandardError $appErr
-          $ready = $false
-          $deadline = (Get-Date).AddSeconds(60)
-          while ((Get-Date) -lt $deadline) {
-            $app.Refresh()
-            if ($app.HasExited) {
-              Show-AppOutput
-              throw "SMOKE_FAIL app exited early with code $($app.ExitCode)"
+          $smoke = Join-Path $env:RUNNER_TEMP ("aiartengine-smoke-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $smoke | Out-Null
+          $ready = Join-Path $smoke 'ready.json'
+          $appLog = Join-Path $smoke 'app.log'
+          $appErr = Join-Path $smoke 'app.err.log'
+          $env:AIART_SMOKE_READY_FILE = $ready
+          $env:AIART_SMOKE_EXIT_AFTER_READY = '1'
+          try {
+            $app = Start-Process -FilePath $exe -ArgumentList ('--user-data-dir="' + $smoke + '\profile"') -WindowStyle Hidden -PassThru -RedirectStandardOutput $appLog -RedirectStandardError $appErr
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            while (-not $app.WaitForExit(250)) {
+              if (Test-Path -LiteralPath $ready) {
+                if (-not $app.WaitForExit(30000)) { throw 'SMOKE_FAIL not shut down within 30s of ready' }
+                break
+              }
+              if ($timer.Elapsed.TotalSeconds -ge 60) { throw 'SMOKE_FAIL not ready within 60s' }
             }
-            if (Test-Path $readyFile) { $ready = $true; break }
-            Start-Sleep -Milliseconds 500
+            node scripts/check-smoke-ready.mjs $ready $app.ExitCode $app.Id
+            if ($LASTEXITCODE -ne 0) { throw 'SMOKE_FAIL invalid Windows launch result' }
+          } catch {
+            foreach ($log in @($appLog, $appErr)) {
+              if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 80 }
+            }
+            throw
+          } finally {
+            Remove-Item Env:AIART_SMOKE_READY_FILE, Env:AIART_SMOKE_EXIT_AFTER_READY -ErrorAction SilentlyContinue
           }
-          if (-not $ready) {
-            Show-AppOutput
-            throw 'SMOKE_FAIL app did not reach ready state within 60s'
-          }
-          Write-Host "SMOKE_OK app ready: $(Get-Content $readyFile -Raw)"
-          Stop-Process -Id $app.Id -Force
-          Remove-Item Env:AIART_SMOKE_READY_FILE -ErrorAction SilentlyContinue
 
-      - name: Smoke test — mount dmg & launch (macOS)
+      - name: Smoke test — launch dmg and zip on arm64 and x64 (macOS)
         if: matrix.platform == 'mac'
         shell: bash
         run: |
@@ -281,6 +300,10 @@ jobs:
               echo "SMOKE_FAIL[$LABEL] binary missing: $BIN" >&2
               exit 1
             fi
+            local target_arch=arm64
+            if [[ "$LABEL" == *-x64 ]]; then target_arch=x86_64; fi
+            lipo "$BIN" -verify_arch "$target_arch"
+            codesign --verify --deep --strict "$APP"
             rm -f "$READY"
             echo "SMOKE[$LABEL] launching (timeout ${TIMEOUT}s): $BIN"
             local STARTED=$SECONDS
@@ -288,7 +311,8 @@ jobs:
             # 与 Linux 腿同一套理由——由外部 kill 只能终结进程，主进程若因故没被带走会继续
             # 持有 userData 单实例锁，后续 dmg / zip 冒烟启动同一应用时会直接 app.quit()
             # （表现为「exited early (code 0)」）；顺便把优雅退出路径纳入冒烟。
-            AIART_SMOKE_READY_FILE="$READY" AIART_SMOKE_EXIT_AFTER_READY=1 "$BIN" >"$LOG" 2>&1 &
+            AIART_SMOKE_READY_FILE="$READY" AIART_SMOKE_EXIT_AFTER_READY=1 \
+              "$BIN" --user-data-dir="$RUNNER_TEMP/aiartengine-profile-$LABEL" >"$LOG" 2>&1 &
             local PID=$!
             local DEADLINE=$((SECONDS + TIMEOUT))
             local REQUESTED=0
@@ -296,11 +320,11 @@ jobs:
               if ! kill -0 "$PID" 2>/dev/null; then
                 local RC=0
                 wait "$PID" 2>/dev/null || RC=$?
-                if [ -f "$READY" ]; then
+                if node scripts/check-smoke-ready.mjs "$READY" "$RC" "$PID"; then
                   echo "SMOKE_OK[$LABEL] app became ready then exited itself in $((SECONDS - STARTED))s: $(cat "$READY")"
                   return 0
                 fi
-                echo "SMOKE_FAIL[$LABEL] app exited early (code $RC)" >&2
+                echo "SMOKE_FAIL[$LABEL] invalid launch or shutdown (code $RC)" >&2
                 cat "$LOG" >&2 || true
                 exit 1
               fi
@@ -325,67 +349,47 @@ jobs:
 
           run_dmg_smoke() {
             local DMG="$1" LABEL="$2" TIMEOUT="${3:-60}" EXIT_TIMEOUT="${4:-30}"
-            local MNT="$RUNNER_TEMP/aiartengine-dmg-$LABEL"
-            local OUT="$RUNNER_TEMP/aiartengine-dmg-out-$LABEL"
+            local MNT OUT
+            MNT="$(mktemp -d "$RUNNER_TEMP/aiartengine-mount-$LABEL.XXXXXX")"
+            OUT="$(mktemp -d "$RUNNER_TEMP/aiartengine-app-$LABEL.XXXXXX")"
             echo "SMOKE[$LABEL] dmg: $DMG"
-            rm -rf "$MNT" "$OUT"
-            mkdir -p "$MNT" "$OUT"
             hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT" >/dev/null
-            cp -R "$MNT"/*.app "$OUT/"
+            local rc=0
+            ditto "$MNT/AIArtEngine.app" "$OUT/AIArtEngine.app" || rc=$?
             hdiutil detach "$MNT" >/dev/null
-            launch_app_smoke "$(ls -d "$OUT"/*.app | head -n1)" "$LABEL" "$TIMEOUT" "$EXIT_TIMEOUT"
+            if [ "$rc" -ne 0 ]; then return "$rc"; fi
+            launch_app_smoke "$OUT/AIArtEngine.app" "$LABEL" "$TIMEOUT" "$EXIT_TIMEOUT"
           }
 
           # electron-updater 的增量/全量更新走 zip 通道：解包结构应与 dmg 内 .app 一致
           run_zip_smoke() {
             local ZIP="$1" LABEL="$2" TIMEOUT="${3:-60}" EXIT_TIMEOUT="${4:-30}"
-            local OUT="$RUNNER_TEMP/aiartengine-zip-out-$LABEL"
+            local OUT
+            OUT="$(mktemp -d "$RUNNER_TEMP/aiartengine-app-$LABEL.XXXXXX")"
             echo "SMOKE[$LABEL] zip: $ZIP"
-            rm -rf "$OUT"
-            mkdir -p "$OUT"
             ditto -x -k "$ZIP" "$OUT"
-            launch_app_smoke "$(ls -d "$OUT"/*.app | head -n1)" "$LABEL" "$TIMEOUT" "$EXIT_TIMEOUT"
+            launch_app_smoke "$OUT/AIArtEngine.app" "$LABEL" "$TIMEOUT" "$EXIT_TIMEOUT"
           }
 
-          # arm64（本机架构）：产物必带，缺失即视为打包异常
-          ARM64_DMG="$(ls dist/*arm64*.dmg 2>/dev/null | head -n1 || true)"
-          if [ -z "$ARM64_DMG" ]; then
-            echo 'SMOKE_FAIL no arm64 .dmg found' >&2
-            exit 1
-          fi
-          run_dmg_smoke "$ARM64_DMG" 'dmg-arm64'
-
-          ARM64_ZIP="$(ls dist/*arm64*.zip 2>/dev/null | head -n1 || true)"
-          if [ -n "$ARM64_ZIP" ]; then
-            run_zip_smoke "$ARM64_ZIP" 'zip-arm64'
-          else
-            echo 'WARN: no arm64 .zip found, skipping updater-channel smoke'
-          fi
-
-          # Intel (x64) 包：macos-latest 为 arm64，需 Rosetta 2 才能执行；装不上则跳过并告警
-          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-            echo 'SMOKE: Rosetta 2 unavailable, installing for x64 smoke'
-            sudo softwareupdate --install-rosetta --agree-to-license || echo 'WARN: Rosetta install failed'
-          fi
-          X64_DMG="$(ls dist/*x64*.dmg 2>/dev/null | head -n1 || true)"
-          if arch -x86_64 /usr/bin/true 2>/dev/null; then
-            if [ -n "$X64_DMG" ]; then
-              # 300s 而非 60s：6.0.0 实测 arm64 产物数秒就绪，而 x64 产物在 Rosetta 下
-              # 60s 内未就绪（进程存活、只是没启动完，故报 did not reach ready state）。
-              # 这是翻译 + 签名校验的一次性冷启动开销，不是应用缺陷；放宽只影响上限，
-              # 「启动即崩」仍由循环里的 kill -0 立刻抓到。
-              #
-              # 第 4 参 180s 而非默认 30s：6.9.0 实测这条腿就绪用了 146s（原生 4s，约 36×），
-              # 收尾同样被逐进程翻译拖慢 —— 原生腿 1s 退完，x64 腿在 30s 预算里报
-              # 「became ready but did not exit」。退出本身没问题（同一条 will-quit 路径，
-              # arm64 两条腿都秒退），差的只是 Rosetta 的量级，故按同样倍率放宽。
-              run_dmg_smoke "$X64_DMG" 'dmg-x64' 300 180
-            else
-              echo 'WARN: no x64 .dmg found, skipping Intel smoke'
+          # 发布包和更新包均须通过两种架构验证。先检查所有文件，避免误选旧产物。
+          version="$(node -p "require('./package.json').version")"
+          prefix="dist/AIArtEngine-$version"
+          for artifact in "$prefix"-{arm64,x64}.{dmg,zip}; do
+            if [ ! -s "$artifact" ]; then
+              echo "SMOKE_FAIL required macOS artifact missing: $artifact" >&2
+              exit 1
             fi
-          else
-            echo 'WARN: skipping x64 .dmg smoke (Rosetta unavailable)'
+          done
+          run_dmg_smoke "$prefix-arm64.dmg" 'dmg-arm64'
+          run_zip_smoke "$prefix-arm64.zip" 'zip-arm64'
+
+          # 首次经 Rosetta 运行整个 Electron 框架可能超过两分钟，给启动和退出预留预算。
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+            arch -x86_64 /usr/bin/true
           fi
+          run_dmg_smoke "$prefix-x64.dmg" 'dmg-x64' 300 180
+          run_zip_smoke "$prefix-x64.zip" 'zip-x64' 300 180
 
       - name: Smoke test — run AppImage (Linux)
         if: matrix.platform == 'linux'
@@ -397,16 +401,6 @@ jobs:
           echo "SMOKE AppImage: $IMG"
           chmod +x "$IMG"
           # GitHub ubuntu runner 无 FUSE：APPIMAGE_EXTRACT_AND_RUN=1 强制解包运行；
-          # Electron 需系统 GUI 库与显示服务器，缺则先补（包名兼容 22.04/24.04 的 t64 迁移）。
-          sudo apt-get update -qq
-          if ! sudo apt-get install -y -qq xvfb libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 \
-              libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
-              libasound2t64 libpango-1.0-0t64 libcairo2 libgtk-3-0t64 libegl1 libgl1 libxss1 libxtst6 libnotify4; then
-            sudo apt-get install -y -qq xvfb libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
-              libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 \
-              libpango-1.0-0 libcairo2 libgtk-3-0 libegl1 libgl1 libxss1 libxtst6 libnotify4 || \
-              echo 'WARN: apt GUI libs unavailable; proceeding and relying on preinstalled deps'
-          fi
           # 就绪探活：主进程在首个窗口加载完成后写就绪文件（src/main/smokeReady.ts）。
           # 启动 / 等待 / 收尾封装成函数，AppImage 与 deb 两条腿共用同一套语义。
           #
@@ -424,7 +418,7 @@ jobs:
           # AppImage 解包运行后命令行的可执行路径是 `/tmp/appimage_extracted_<hash>/aiartengine`，
           # 与调用方给的 `.AppImage` 文件路径对不上 —— 实测（v6.8.0 release）就是这样
           # 一个进程都没杀掉，残留实例继续持有单实例锁，下一条腿启动时抢不到锁而以 code 0 早退。
-          # userData 目录由产品名决定（app.getPath('userData')），与打包形态无关，两种腿都适用。
+          # 仅检查本次为对应包分配的临时 userData 目录。
           smoke_pids() {
             local userdata="$1"
             # 模式写成 `--user-data-di[r]=` 是刻意的：字符类把字面串打断，
@@ -519,7 +513,7 @@ jobs:
               fi
               echo "SMOKE[$label] new leftovers after settle, killing: ${again[*]}"
               kill -TERM "${again[@]}" 2>/dev/null || true
-              smoke_wait_gone 15 "${again[@]}" || true
+              smoke_wait_gone 15 "${again[@]}" || return 1
               return 0
             fi
 
@@ -558,17 +552,17 @@ jobs:
             fi
             # 启动前先清干净：上一条腿（或上一轮）若有残留实例，它会持有单实例锁，
             # 本次启动会直接 app.quit()，表现为「exited early (code 0)」而不是崩溃
-            smoke_stop "$USER_DATA" "pre-$label" || echo "WARN[$label] leftover process did not exit in time" >&2
-            rm -f "$ready" "$log"
+            smoke_stop "$USER_DATA" "pre-$label" || return 1
+            rm -f "$ready" "$log" || return 1
             local started=$SECONDS
-            # setsid --wait --fork：让应用自成进程组（PGID = $!），且 setsid 自身等应用结束再退出。
-            # --wait 不能省：setsid 默认 fork 后父进程立即退出，$! 会指向一个立刻变成僵尸的父进程，
-            # 而僵尸在本脚本里算「已退出」——会把正常启动误判成 early exit。
+            # 非交互 shell 关闭 job control，让 setsid 直接建立会话。强制 --fork 会让 $! 指向
+            # 额外的父进程，导致收尾阶段访问错误的进程组。
+            set +m
             # AIART_SMOKE_EXIT_AFTER_READY=1 让应用写完就绪标记后自行优雅退出：
             # 由外部 kill 只能终结进程，主进程若因故没被带走会继续持有单实例锁，
             # 下一条腿启动时抢不到锁、以 code 0 静默早退（本 bug 的根源就在这里）。
             AIART_SMOKE_READY_FILE="$ready" AIART_SMOKE_EXIT_AFTER_READY=1 \
-              setsid --wait --fork ${envprefix:+env $envprefix} xvfb-run -a "$bin" --no-sandbox >"$log" 2>&1 &
+              setsid --wait ${envprefix:+env $envprefix} xvfb-run -a "$bin" --no-sandbox --user-data-dir="$USER_DATA" >"$log" 2>&1 &
             local pid=$!
             local pgid="$pid"
             local deadline=$((SECONDS + timeout))
@@ -578,12 +572,12 @@ jobs:
               if ! smoke_alive "$pid"; then
                 local rc=0
                 wait "$pid" 2>/dev/null || rc=$?
-                if [ -f "$ready" ]; then
+                if node scripts/check-smoke-ready.mjs "$ready" "$rc"; then
+                  smoke_stop "$USER_DATA" "post-$label" "$pgid" || return 1
                   echo "SMOKE_OK[$label] app became ready then exited itself in $((SECONDS - started))s: $(cat "$ready")"
-                  smoke_stop "$USER_DATA" "post-$label" "$pgid" || echo "WARN[$label] cleanup incomplete" >&2
                   return 0
                 fi
-                echo "SMOKE_FAIL[$label] app exited early (code $rc)" >&2
+                echo "SMOKE_FAIL[$label] invalid launch or shutdown (code $rc)" >&2
                 smoke_dump "$log" "$USER_DATA"
                 smoke_stop "$USER_DATA" "post-$label" "$pgid" || true
                 return 1
@@ -610,9 +604,7 @@ jobs:
           SMOKE_EOF
           chmod +x "$RUNNER_TEMP/aiartengine-smoke-linux.sh"
 
-          # 本应用的 userData：Electron 由产品名推导（Linux 为 $XDG_CONFIG_HOME/<productName>，
-          # 默认 ~/.config/<productName>）。残留进程与单实例锁都按这个目录识别。
-          export USER_DATA="${XDG_CONFIG_HOME:-$HOME/.config}/aiartengine"
+          export USER_DATA="$RUNNER_TEMP/aiartengine-profile-appimage"
 
           # AppImage 在无 FUSE 的 runner 上必须走解包运行
           source "$RUNNER_TEMP/aiartengine-smoke-linux.sh"
@@ -663,8 +655,8 @@ jobs:
           echo "SMOKE installed binary: $BIN"
 
           # 启动冒烟：复用 AppImage 步骤定义的 smoke_launch（含「等到进程真正退出」的收尾，
-          # 否则残留实例会持有单实例锁，导致下一条腿抢不到锁而以 code 0 早退）
-          export USER_DATA="${XDG_CONFIG_HOME:-$HOME/.config}/aiartengine"
+          # 每个包使用独立的 profile，避免残留单实例锁影响下一次启动）。
+          export USER_DATA="$RUNNER_TEMP/aiartengine-profile-deb"
           source "$RUNNER_TEMP/aiartengine-smoke-linux.sh"
           LAUNCH_OK=0
           smoke_launch "$BIN" deb 60 || LAUNCH_OK=$?

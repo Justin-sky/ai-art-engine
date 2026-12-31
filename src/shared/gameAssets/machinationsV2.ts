@@ -320,8 +320,11 @@ type ExprNode =
   | { t: 'call'; fn: string; args: ExprNode[] }
 
 export interface MxExprContext {
+  /** Evaluate each scalar AST node with binary32 intermediates inside f32(...). */
+  float32?: boolean
   /** Observe evaluated branches only. The editor must not replay random or skipped branches. */
   observe?: (node: Readonly<ExprNode>, value: number) => void
+  observeArray?: (node: Readonly<ExprNode>, value: number[] | number[][]) => void
   vars: Record<string, number>
   arrays?: Record<string, number[] | number[][]>
   rng: () => number
@@ -366,7 +369,7 @@ function tokenizeExpr(src: string): string[] | null {
       continue
     }
     // dice: 2D6 / D20
-    const diceMatch = /^(\d*)[dD](\d+)/.exec(src.slice(i))
+    const diceMatch = /^(\d*)[dD](\d+)\b/.exec(src.slice(i))
     if (diceMatch && (i === 0 || !/[A-Za-z0-9_.]/.test(src[i - 1]!))) {
       tokens.push(`#dice:${diceMatch[1] || '1'}:${diceMatch[2]}`)
       i += diceMatch[0].length
@@ -550,11 +553,17 @@ function resolveArrayFromNode(node: ExprNode, ctx: MxExprContext): number[] | nu
     }
   } else if (node.t === 'arr') {
     if (node.items.length > 0 && node.items.every((it) => it.t === 'arr')) {
-      return node.items.map((it) =>
-        (it as { t: 'arr'; items: ExprNode[] }).items.map((sub) => evalAst(sub, ctx))
-      )
+      const matrix = node.items.map((it) => {
+        const row = (it as { t: 'arr'; items: ExprNode[] }).items.map((sub) => evalAst(sub, ctx))
+        ctx.observeArray?.(it, row)
+        return row
+      })
+      ctx.observeArray?.(node, matrix)
+      return matrix
     }
-    return node.items.map((it) => evalAst(it, ctx))
+    const row = node.items.map((it) => evalAst(it, ctx))
+    ctx.observeArray?.(node, row)
+    return row
   } else if (node.t === 'idx' && node.indices.length === 1) {
     const parentArr = resolveArrayFromNode(node.target, ctx)
     if (parentArr && parentArr.length > 0 && Array.isArray(parentArr[0])) {
@@ -562,7 +571,9 @@ function resolveArrayFromNode(node: ExprNode, ctx: MxExprContext): number[] | nu
         0,
         Math.min(parentArr.length - 1, Math.round(evalAst(node.indices[0]!, ctx)))
       )
-      return (parentArr as number[][])[rIdx] ?? null
+      const row = (parentArr as number[][])[rIdx]
+      if (row) ctx.observeArray?.(node, row)
+      return row ?? null
     }
   }
   return null
@@ -585,7 +596,8 @@ function evalFlatValues(args: ExprNode[], ctx: MxExprContext): number[] {
 }
 
 function evalAst(node: ExprNode, ctx: MxExprContext): number {
-  const result = evaluateNode(node, ctx)
+  const value = evaluateNode(node, ctx)
+  const result = ctx.float32 ? Math.fround(value) : value
   ctx.observe?.(node, result)
   return result
 }
@@ -693,6 +705,10 @@ function evaluateNode(node: ExprNode, ctx: MxExprContext): number {
       }
     }
     case 'call': {
+      if (node.fn === 'f32') {
+        const arg = node.args[0]
+        return arg ? evalAst(arg, ctx.float32 ? ctx : { ...ctx, float32: true }) : 0
+      }
       // Lazy-evaluated conditional functions
       if (node.fn === 'if') {
         const cond = node.args[0] ? evalAst(node.args[0], ctx) : 0
@@ -929,6 +945,7 @@ const KNOWN_MX_FUNCTIONS = new Set([
   'cube',
   'cbrt',
   'hypot',
+  'f32',
   'floor',
   'ceil',
   'round',
@@ -1107,7 +1124,7 @@ export function evaluateMxExpression(
   if (!src) return fallback
   const trimmed = src.trim()
   if (!trimmed) return fallback
-  if (PURE_DECIMAL_LITERAL_RE.test(trimmed)) return Number(trimmed)
+  if (!ctx.observe && PURE_DECIMAL_LITERAL_RE.test(trimmed)) return Number(trimmed)
   const ast = parseMxExpression(trimmed)
   if (!ast) return fallback
   const v = evalAst(ast, ctx)
@@ -2373,6 +2390,7 @@ const MX_FORMULA_BUILTIN_FUNCTIONS: ReadonlyArray<{
   { fnId: 'max', insertText: 'max(, )', cursorBackOffset: 3, signature: 'max(a, b)' },
   { fnId: 'round', insertText: 'round()', cursorBackOffset: 1, signature: 'round(x)' },
   { fnId: 'floor', insertText: 'floor()', cursorBackOffset: 1, signature: 'floor(x)' },
+  { fnId: 'f32', insertText: 'f32()', cursorBackOffset: 1, signature: 'f32(x)' },
   { fnId: 'ceil', insertText: 'ceil()', cursorBackOffset: 1, signature: 'ceil(x)' },
   {
     fnId: 'clamp',

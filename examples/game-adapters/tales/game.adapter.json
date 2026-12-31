@@ -1,0 +1,22 @@
+{
+  "schema": "game-adapter@1",
+  "title": "列车手记",
+  "genres": ["story"],
+  "bindings": [
+    {
+      "target": "input.trust",
+      "file": "chapters.ini",
+      "field": "rapport"
+    },
+    {
+      "target": "input.energy",
+      "file": "chapters.ini",
+      "field": "turns"
+    },
+    {
+      "target": "input.skill",
+      "file": "chapters.ini",
+      "field": "insight"
+    }
+  ]
+}

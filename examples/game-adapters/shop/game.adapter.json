@@ -1,0 +1,27 @@
+{
+  "schema": "game-adapter@1",
+  "title": "林间商站",
+  "genres": ["management"],
+  "bindings": [
+    {
+      "target": "input.price",
+      "file": "products.yaml",
+      "field": "ticketPrice"
+    },
+    {
+      "target": "input.cost",
+      "file": "products.yaml",
+      "field": "unitExpense"
+    },
+    {
+      "target": "input.production",
+      "file": "products.yaml",
+      "field": "batch"
+    },
+    {
+      "target": "input.capital",
+      "file": "products.yaml",
+      "field": "fund"
+    }
+  ]
+}

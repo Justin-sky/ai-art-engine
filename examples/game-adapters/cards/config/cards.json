@@ -1,0 +1,11 @@
+{
+  "deck": {
+    "impulse": 1200,
+    "vital": 104,
+    "flux": 4,
+    "draw": 3
+  },
+  "encounter": {
+    "vital": 130
+  }
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { NumericalDocument } from '@shared/gameAssets/simulation/types'
 import { useNumerical, type Group, type Tab } from './state'
 import { fmt, downloadFile } from './editor'
@@ -7,6 +7,7 @@ import NumberGrid from './NumberGrid.vue'
 import NumberProcess from './NumberProcess.vue'
 import NumberTable from './NumberTable.vue'
 import NumericResults from './NumericResults.vue'
+import FormulaDependencies from './FormulaDependencies.vue'
 import './simulation.css'
 const props = defineProps<{
   source: string
@@ -44,6 +45,15 @@ const selected = computed(() =>
 const sectionItems = computed(() => (e.page === 'tables' ? e.doc.tables : e.doc.processes))
 const modified = computed(() => e.page === 'files' && e.raw !== JSON.stringify(e.doc, null, 2))
 const disabled = computed(() => !!(e.locked || e.error || modified.value))
+const main = ref<HTMLElement>()
+async function locate(group: 'inputs' | 'tables' | 'formulas', index: number) {
+  e.go(group, index)
+  await nextTick()
+  if (group === 'tables') return
+  const row = main.value?.querySelector<HTMLElement>('[data-number-index="' + index + '"]')
+  row?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  row?.querySelector('input')?.focus({ preventScroll: true })
+}
 function publish() {
   if (!props.running) e.commit()
   if (props.running || !disabled.value) emit('publish')
@@ -56,6 +66,7 @@ defineExpose({ e })
       <header class="sim-ui sim-head" :class="{ docked: target }" @keydown.stop @pointerdown.stop>
         <button v-if="canvas && !target" @click="emit('close')">← {{ l('back') }}</button>
         <strong class="sim-brand"><b>∑</b> {{ l('model') }}</strong>
+        <slot name="analysis" />
         <input
           v-model.lazy="e.doc.title"
           :disabled="!!e.locked"
@@ -103,7 +114,7 @@ defineExpose({ e })
           <small v-if="e.groups.includes(tab as Group)">{{ e.doc[tab as Group].length }}</small>
         </button>
       </nav>
-      <main :key="e.page" class="sim-main">
+      <main :key="e.page" ref="main" class="sim-main">
         <div class="sim-content sim-stack">
           <div class="sim-line">
             <h2>{{ l(e.page) }}</h2>
@@ -111,6 +122,7 @@ defineExpose({ e })
               v-if="e.section"
               class="sim-primary"
               :data-add-number="e.section"
+              :disabled="e.full(e.section)"
               @click="e.add(e.section)"
             >
               ＋ {{ l('create') }} {{ l(single[e.section]) }}
@@ -154,7 +166,12 @@ defineExpose({ e })
                   <code v-else>{{ q.id }}</code>
                 </div>
                 <div class="sim-flex"></div>
-                <button class="sim-add" :data-add-number="g" @click="e.add(g)">
+                <button
+                  class="sim-add"
+                  :data-add-number="g"
+                  :disabled="e.full(g)"
+                  @click="e.add(g)"
+                >
                   ＋ {{ l('create') }} {{ l(single[g]) }}
                 </button>
               </div>
@@ -189,6 +206,14 @@ defineExpose({ e })
           </template>
           <template v-else-if="e.section">
             <p class="sim-note">{{ l(single[e.section] + 'Help') }}</p>
+            <FormulaDependencies
+              v-if="e.page === 'formulas'"
+              :doc="e.doc"
+              :values="e.values"
+              editable
+              @locate="locate"
+              @change="e.commit()"
+            />
             <details v-if="e.page === 'processes' || e.page === 'formulas'" class="sim-vars">
               <summary>{{ l('vars') }} · {{ e.doc.inputs.length + e.doc.formulas.length }}</summary>
               <div class="sim-line">
@@ -215,7 +240,9 @@ defineExpose({ e })
                     {{ q.name }} · {{ q.id }}
                   </option>
                 </select>
-                <button @click="e.duplicate(e.section, e.selection)">{{ l('duplicate') }}</button>
+                <button :disabled="e.full(e.section)" @click="e.duplicate(e.section, e.selection)">
+                  {{ l('duplicate') }}
+                </button>
                 <button class="danger" @click="e.remove(e.section, e.selection)">
                   {{ l('remove') }}
                 </button>
@@ -249,6 +276,14 @@ defineExpose({ e })
                   :key="e.selection"
                   :doc="e.doc"
                   :process="e.selectedProcess"
+                  :values="e.values"
+                  :result="e.result?.results[e.selection]?.sample"
+                  @patch="
+                    (fields) => {
+                      if (e.selectedProcess) Object.assign(e.selectedProcess, fields)
+                      e.update()
+                    }
+                  "
                   @change="e.update"
                 />
               </section>

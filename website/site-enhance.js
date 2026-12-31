@@ -126,6 +126,7 @@
     ['guide-comfyui', 'guides', 'ComfyUI 教程', 'ComfyUI'],
     ['guide-newapi', 'guides', 'NewAPI 教程', 'NewAPI'],
     ['guide-mcp', 'guides', 'MCP 接入', 'MCP setup'],
+    ['guide-ssh', 'guides', 'SSH 工作目录', 'SSH workspace'],
     ['guide-gameplay', 'guides', '可玩 HTML', 'Playable HTML'],
     ['developers', 'dev', '开发者文档', 'Developer docs']
   ]

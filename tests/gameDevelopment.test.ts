@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { LiveSteering } from '../src/main/agent/liveSteering'
 import type { RsiInfer } from '../src/main/agent/rsiQuery'
 import type { TeamEvent } from '../src/main/agent/teamTasks'
 import type { GameAgentPlayInput, GameAgentPlayReport } from '../src/shared/gameAgentPlay'
@@ -114,7 +115,13 @@ function report(input: GameAgentPlayInput, failHeldOut = false): GameAgentPlayRe
     })
   }
 }
-function start(infer: RsiInfer, feedbackId?: string, reviewers?: RsiInfer[], candidateId?: string) {
+function start(
+  infer: RsiInfer,
+  feedbackId?: string,
+  reviewers?: RsiInfer[],
+  candidateId?: string,
+  steering?: LiveSteering
+) {
   const flow = new GameDevelopment(
     host.root,
     { objective, projectRelativeDir: path, feedbackId, candidateId },
@@ -124,6 +131,7 @@ function start(infer: RsiInfer, feedbackId?: string, reviewers?: RsiInfer[], can
     flow,
     done: runGameTurn({
       flow,
+      steering,
       infer,
       reviewers,
       event,
@@ -356,6 +364,31 @@ it('resumes only the selected draft and reads, modifies and retains its staged s
   expect(await staged('src/main.js')).toBe(oldSource.replace(original, fixed))
   expect(await staged('src/bonus.js')).toBe(bonus)
   expect(() => readFileSync(join(host.root, path, 'src/bonus.js'))).toThrow()
+  unchanged()
+})
+
+it('retains staged game changes when an in-flight review is superseded', async () => {
+  const steering = new LiveSteering()
+  const infer: RsiInfer = async (req) => {
+    const data = JSON.parse(req.prompt)
+    if (!data.turn) return response({ plan: 'Change the speed' })
+    if (!data.liveSteering) return edit(original, slow)
+    expect(data.liveSteering).toEqual(['increase it instead'])
+    expect(data.previous.changes).toContain(slow)
+    return edit(slow, fixed)
+  }
+  const reviewer = vi.fn<RsiInfer>(async () => {
+    if (!steering.revision) {
+      steering.receive('increase it instead')
+      return { text: 'obsolete' }
+    }
+    return response({ pass: true, score: 92, reason: 'checked' })
+  })
+  await start(infer, undefined, [reviewer], undefined, steering).done
+  expect(reviewer).toHaveBeenCalledTimes(2)
+  const candidate = await status()
+  expect(reviewed(base, candidate.id, candidate.revision)).toBe(true)
+  expect(steering.receive('after closing')).toBe(false)
   unchanged()
 })
 

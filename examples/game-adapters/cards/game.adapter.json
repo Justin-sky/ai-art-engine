@@ -1,0 +1,28 @@
+{
+  "schema": "game-adapter@1",
+  "title": "星港牌阵",
+  "genres": ["card", "rogue"],
+  "bindings": [
+    {
+      "target": "attr.power",
+      "file": "config/cards.json",
+      "field": "impulse",
+      "scale": 0.01
+    },
+    {
+      "target": "attr.health",
+      "file": "config/cards.json",
+      "path": "$/deck/vital"
+    },
+    {
+      "target": "attr.energy",
+      "file": "config/cards.json",
+      "field": "flux"
+    },
+    {
+      "target": "attr.draw",
+      "file": "config/cards.json",
+      "field": "draw"
+    }
+  ]
+}

@@ -11,7 +11,7 @@ import {
 } from 'vue'
 import { gameEntryPath } from '../features/chat/gameWorkspace'
 import type { AgentPlan } from '@shared/agents'
-import type { AgentWorkflow, WorkflowPatch } from '@shared/agentWorkflow'
+import type { AgentWorkflow, WorkflowAction, WorkflowPatch } from '@shared/agentWorkflow'
 import type { ChatModelChoice } from '../features/chat/modelThinking'
 import { workflowLabels } from '../i18n/locales/chatWorkflowPane'
 import { useStudioI18n } from '../composables/useStudioI18n'
@@ -47,6 +47,7 @@ const props = defineProps<{
   agents?: AgentPlan
   workflow?: AgentWorkflow
   workflowModels?: ChatModelChoice[]
+  workflowSkills?: { name: string; title?: string }[]
   agentModels?: Partial<Record<import('@shared/agents').ExternalAgentId, string[]>>
   workflowBusy?: boolean
 }>()
@@ -57,10 +58,7 @@ const emit = defineEmits<{
   reveal: [file: ChatPreviewFile]
   prompt: [text: string]
   develop: [text: string]
-  workflowControl: [
-    action: 'start' | 'pause' | 'resume' | 'stop' | 'retry' | 'redo',
-    nodeId?: string
-  ]
+  workflowControl: [action: WorkflowAction | 'redo', nodeId?: string]
   workflowTemplates: []
   workflowHandoff: [id: string]
   workflowOutput: [path: string]
@@ -547,6 +545,7 @@ async function copyCode(event: MouseEvent): Promise<void> {
       :workflow="workflow"
       :visible="content?.kind === 'workflow' && !workflowFiles"
       :models="workflowModels"
+      :skills="workflowSkills"
       :agent-models="agentModels"
       :busy="workflowBusy"
       :log="workflowLog"

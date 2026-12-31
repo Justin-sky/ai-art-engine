@@ -78,7 +78,9 @@ async function api(req, url, config, jobs, bots) {
     if (req.method === 'GET') return jobs.list(account)
     if (req.method === 'POST') return jobs.submit(account, await body(req))
   }
-  const match = /^\/api\/jobs\/([a-f0-9-]{36})(?:\/(approval|cancel|resume))?$/.exec(url.pathname)
+  const match = /^\/api\/jobs\/([a-f0-9-]{36})(?:\/(approval|cancel|resume|steer))?$/.exec(
+    url.pathname
+  )
   if (match) {
     const [, id, action] = match
     if (!action && req.method === 'GET') {
@@ -89,6 +91,7 @@ async function api(req, url, config, jobs, bots) {
     if (action && req.method === 'POST') {
       const data = await body(req)
       if (action === 'approval') jobs.approve(account, id, data)
+      if (action === 'steer') return jobs.steer(account, id, data)
       if (action === 'resume') return jobs.resume(account, id, data)
       if (action === 'cancel') {
         fields(data, [])

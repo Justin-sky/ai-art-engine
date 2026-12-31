@@ -1,0 +1,128 @@
+{
+  "idle": {
+    "zh": ["放置养成", "离线产出", "自动积累", "再投资"],
+    "en": ["Idle progression", "Offline yield", "Passive income", "Reinvestment"],
+    "keywords": "放置|挂机|修仙|养成挂机|idle|incremental|clicker"
+  },
+  "turn": {
+    "zh": ["回合制角色扮演", "行动顺序", "回合技", "队伍配置"],
+    "en": ["Turn-based RPG", "Initiative", "Turn skills", "Party composition"],
+    "keywords": "回合制|回合战斗|指令战斗|turn based|turn based rpg|jrpg"
+  },
+  "card": {
+    "zh": ["卡牌构筑", "抽牌概率", "能量预算", "套牌构筑"],
+    "en": ["Card game", "Draw probability", "Energy budget", "Deck building"],
+    "keywords": "卡牌|构筑卡组|卡组|牌组|桌游卡牌|ccg|tcg|card|card game|deckbuilding|deckbuilder|deck building"
+  },
+  "autochess": {
+    "zh": ["自走棋", "棋子组合", "阵容羁绊", "自动交锋"],
+    "en": ["Auto battler", "Unit drafting", "Roster synergies", "Automatic combat"],
+    "keywords": "自走棋|自动战棋|阵容羁绊|autochess|auto chess|autobattler|auto battler"
+  },
+  "rogue": {
+    "zh": ["肉鸽闯关", "随机强化", "局内成长", "风险取舍"],
+    "en": ["Roguelike", "Random perks", "Run progression", "Risk tradeoffs"],
+    "keywords": "肉鸽|肉割|肉鸽类|随机地牢|随机强化|幸存者割草|割草|roguelike|rogue lite|roguelite|rogue like|survivorlike"
+  },
+  "mmo": {
+    "zh": ["大型多人在线", "团队副本", "职业协作", "持续恢复"],
+    "en": ["MMO", "Group encounters", "Class roles", "Sustained healing"],
+    "keywords": "大型多人在线|网游|团本|多人副本|mmo|mmorpg|massively multiplayer"
+  },
+  "action": {
+    "zh": ["动作冒险", "连段倍率", "闪避窗口", "技能循环"],
+    "en": ["Action RPG", "Combo scaling", "Dodge windows", "Skill rotation"],
+    "keywords": "动作|开放世界冒险|动作角色扮演|冒险战斗|动作冒险|横版闯关|平台跳跃|arpg|action rpg|action|action adventure|platformer"
+  },
+  "tower": {
+    "zh": ["塔防", "波次压力", "射程覆盖", "累计漏怪"],
+    "en": ["Tower defense", "Wave pressure", "Range coverage", "Leaks"],
+    "keywords": "塔防|防守波次|防御塔|tower defense|tower defence|td"
+  },
+  "strategy": {
+    "zh": ["策略经营战争", "兵力调配", "补给与损耗", "战术克制"],
+    "en": ["Strategy", "Troop allocation", "Supply and attrition", "Tactical counters"],
+    "keywords": "策略|战棋|沙盘战争|国战|战术|策略战争|slg|strategy|4x|tactics"
+  },
+  "management": {
+    "zh": ["模拟经营", "供需变化", "产能瓶颈", "现金流"],
+    "en": ["Management", "Supply and demand", "Production bottlenecks", "Cash flow"],
+    "keywords": "模拟经营|经营|城建|城市建造|建造经营|农场|工厂|开店|management|tycoon|factory|city builder|city building|farming sim|business simulation"
+  },
+  "moba": {
+    "zh": ["多人竞技", "对线压制", "团战爆发", "装备成长"],
+    "en": ["MOBA", "Lane pressure", "Team fights", "Item scaling"],
+    "keywords": "推塔竞技|多人在线战术竞技|多人竞技|多人在线战斗竞技场|moba"
+  },
+  "shooter": {
+    "zh": ["射击", "命中判定", "弹匣与装填", "有效射程"],
+    "en": ["Shooter", "Hit chance", "Magazine and reload", "Effective range"],
+    "keywords": "射击|枪战|吃鸡|大逃杀|枪械|fps|tps|shooter|battle royale|first person shooter"
+  },
+  "rts": {
+    "zh": ["即时战略", "采集生产", "增援节奏", "交战消耗"],
+    "en": ["RTS", "Harvesting", "Reinforcement timing", "Attrition"],
+    "keywords": "即时战略|即时策略|即时战术|rts|real time strategy"
+  },
+  "survival": {
+    "zh": ["生存采集", "采集波动", "补给消耗", "库存安全线"],
+    "en": ["Survival", "Gathering variance", "Supply drain", "Reserve thresholds"],
+    "keywords": "生存|生存建造|荒野求生|末日求生|survival|survival crafting"
+  },
+  "fighter": {
+    "zh": ["格斗", "连击积累", "攻防转换", "破防收益"],
+    "en": ["Fighting", "Combo buildup", "Guard shifts", "Guard breaks"],
+    "keywords": "格斗|对打|搓招|街机对战|fighting|fighting game|brawler"
+  },
+  "racing": {
+    "zh": ["竞速", "加速度", "弯道损耗", "完赛时间"],
+    "en": ["Racing", "Acceleration", "Cornering loss", "Finish time"],
+    "keywords": "竞速|赛车|跑酷|拉力赛|漂移|racing|rally|kart|driving|runner"
+  },
+  "rhythm": {
+    "zh": ["音乐节奏", "判定窗口", "连击", "准确率"],
+    "en": ["Rhythm", "Timing window", "Combos", "Accuracy"],
+    "keywords": "节奏|音游|音乐游戏|音乐节拍|音律|rhythm|music game|beat game"
+  },
+  "story": {
+    "zh": ["互动叙事", "分支抉择", "关系变化", "结局条件"],
+    "en": ["Interactive story", "Branching choices", "Relationship changes", "Ending requirements"],
+    "keywords": "互动小说|互动叙事|视觉小说|恋爱养成|剧情|文字冒险|互动电影|剧情向|恋爱模拟|avg|visual novel|interactive fiction|interactive story|dating sim|narrative"
+  },
+  "puzzle": {
+    "zh": ["益智解谜", "步数预算", "连锁消除", "目标达成"],
+    "en": ["Puzzle", "Move budget", "Cascades", "Target completion"],
+    "keywords": "三消|消除|解谜|益智|拼图|合成|方块|puzzle|match three|match 3|merge|word game"
+  },
+  "sports": {
+    "zh": ["体育竞技", "体能消耗", "球权转换", "得分效率"],
+    "en": ["Sports", "Stamina drain", "Possession changes", "Scoring efficiency"],
+    "keywords": "体育|足球|篮球|网球|运动比赛|sports|soccer|football|basketball|tennis"
+  },
+  "sandbox": {
+    "zh": ["沙盒建造", "资源收集", "合成消耗", "建设进度"],
+    "en": ["Sandbox", "Resource gathering", "Crafting costs", "Build progress"],
+    "keywords": "沙盒|方块建造|自由建造|创造建造|sandbox|voxel|crafting"
+  },
+  "general": {
+    "zh": ["通用模型", "资源投入", "目标进度", "完成率"],
+    "en": ["General", "Resource input", "Target progress", "Completion rate"],
+    "keywords": "通用模型|general"
+  },
+  "recognition": {
+    "zh": {
+      "manual": "已采用手动指定的玩法",
+      "catalog": "游戏名称匹配本地别名库",
+      "keywords": "根据玩法词推测，请核对主类型",
+      "unknown": "低置信度，名称未命中。请补充玩法或手动选择类型。",
+      "empty": "未命名项目"
+    },
+    "en": {
+      "manual": "Using manually selected gameplay",
+      "catalog": "Name matched the local game catalog",
+      "keywords": "Inferred from mechanics. Confirm the primary genre.",
+      "unknown": "Low confidence. Add gameplay details or pick a genre manually.",
+      "empty": "Untitled project"
+    }
+  }
+}

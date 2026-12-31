@@ -1,0 +1,23 @@
+{
+  "schema": "game-adapter@1",
+  "title": "浪潮节拍",
+  "genres": ["rhythm"],
+  "bindings": [
+    {
+      "target": "input.reaction",
+      "file": "pulses.json",
+      "field": "offsetSeconds",
+      "scale": 1000
+    },
+    {
+      "target": "input.window",
+      "file": "pulses.json",
+      "field": "holdDuration"
+    },
+    {
+      "target": "input.accuracy",
+      "file": "pulses.json",
+      "field": "precise"
+    }
+  ]
+}

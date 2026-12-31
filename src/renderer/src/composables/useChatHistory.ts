@@ -6,6 +6,7 @@
  * 面板关闭 / 应用重启后，下次打开恢复上次会话。
  */
 import { computed, ref } from 'vue'
+import { isSshWorkspace } from '@shared/sshWorkspace'
 import type { GitChangeFile } from '@shared/git'
 import type { RsiConfig } from '@shared/rsi'
 import { isAgentWorkflow, stopWorkflow, type AgentWorkflow } from '@shared/agentWorkflow'
@@ -119,6 +120,7 @@ export type ChatMsg =
   | {
       kind: 'prompt'
       canvasApproval?: boolean
+      sshApproval?: boolean
       /** ask_user 提问 id（MCP 侧 requestId），回传选择时使用 */
       requestId: string
       question: string
@@ -210,7 +212,7 @@ export interface ChatProjectEntry {
   scope: string
   /** 项目显示名称（默认取目录名，如 ai-art-engine / clientdev_2021） */
   name: string
-  /** 本地目录绝对路径 */
+  /** Absolute local path or an opaque SSH directory reference. */
   rootPath: string
   /** Studio 工程 ID（若为外部代码/游戏目录则缺省） */
   projectId?: string
@@ -522,7 +524,9 @@ export function reconcileStaleSessionMessages(
       changed = true
     } else if (
       ((msg.kind === 'approval' && msg.decision == null) ||
-        (msg.kind === 'prompt' && msg.canvasApproval && msg.answered == null)) &&
+        (msg.kind === 'prompt' &&
+          (msg.canvasApproval || msg.sshApproval) &&
+          msg.answered == null)) &&
       !msg.expired
     ) {
       ensureCopy()[i] = { ...msg, expired: true }
@@ -626,7 +630,12 @@ export async function restoreChatProject(workspace: string): Promise<void> {
     const saved = JSON.parse(raw) as ChatSelection | null
     if (saved?.workspace === workspace) {
       const entry = readChatProjects(workspace).find((p) => p.scope === saved.folder)
-      if (entry && (await window.studio.isChatProjectDirectory(entry.rootPath))) {
+      // Reopen SSH history offline. The main process revalidates the grant on every run.
+      if (
+        entry &&
+        (isSshWorkspace(entry.rootPath) ||
+          (await window.studio.isChatProjectDirectory(entry.rootPath)))
+      ) {
         selectedProject = { workspace, folder: entry.scope }
         return
       }
@@ -844,7 +853,9 @@ export function useChatHistory() {
       }
       return null
     }
-    const folderName = extractProjectFolderName(rootPath, input.name)
+    const folderName = isSshWorkspace(rootPath)
+      ? input.name?.trim() || 'SSH'
+      : extractProjectFolderName(rootPath, input.name)
     if (!projects.value.length) {
       projects.value = readChatProjects(workspaceScope.value).filter(
         (p) => !isWorkspaceSelfEntry(p)
@@ -953,7 +964,9 @@ export function useChatHistory() {
     const idx = projects.value.findIndex((p) => p.scope === norm)
     if (idx < 0) return false
     const cur = projects.value[idx]!
-    const defaultFolderName = extractProjectFolderName(cur.rootPath)
+    const defaultFolderName = isSshWorkspace(cur.rootPath)
+      ? cur.name
+      : extractProjectFolderName(cur.rootPath)
     const isCustom = trimmedName !== defaultFolderName
     const nextList = [...projects.value]
     nextList[idx] = {

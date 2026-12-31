@@ -1,0 +1,22 @@
+{
+  "schema": "game-adapter@1",
+  "title": "远岸试车",
+  "genres": ["racing"],
+  "bindings": [
+    {
+      "target": "input.speed",
+      "file": "tuning.tsv",
+      "field": "velocity"
+    },
+    {
+      "target": "input.handling",
+      "file": "tuning.tsv",
+      "field": "traction"
+    },
+    {
+      "target": "input.acceleration",
+      "file": "tuning.tsv",
+      "field": "launch"
+    }
+  ]
+}

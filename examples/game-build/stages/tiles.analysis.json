@@ -1,0 +1,330 @@
+{
+  "schema": "analysis@1",
+  "profile": {
+    "title": "拼色工坊",
+    "genres": ["puzzle"],
+    "source": "manual",
+    "mechanics": ["限步收集", "连锁奖励", "工具选择"],
+    "reason": "验证同一引擎在不同玩法下的关卡结算。"
+  },
+  "lang": "zh",
+  "seed": 2026,
+  "links": {},
+  "bindings": {},
+  "worldKind": "story",
+  "world": {
+    "kind": "story",
+    "ticks": 12,
+    "width": 120,
+    "height": 72,
+    "units": [
+      {
+        "id": "u1",
+        "name": "单位 1",
+        "team": "team1",
+        "x": 12,
+        "y": 36,
+        "hp": 140,
+        "damage": 25,
+        "armor": 5,
+        "speed": 3,
+        "radius": 2,
+        "range": 24,
+        "period": 4,
+        "projectileSpeed": 12,
+        "accuracy": 85,
+        "ai": "nearest",
+        "skills": []
+      }
+    ],
+    "walls": [],
+    "skills": [],
+    "params": {
+      "trust": 3,
+      "energy": 10,
+      "skill": 65
+    },
+    "story": {
+      "start": "pattern",
+      "nodes": [
+        {
+          "id": "pattern",
+          "name": "图案线索",
+          "choices": [
+            {
+              "id": "inspect",
+              "to": "tiles",
+              "failure": "pattern",
+              "minTrust": 0,
+              "cost": 1,
+              "difficulty": 65,
+              "trust": 10,
+              "reward": 5
+            }
+          ]
+        },
+        {
+          "id": "tiles",
+          "name": "拼图机关",
+          "choices": [
+            {
+              "id": "align",
+              "to": "tiles",
+              "failure": "pattern",
+              "minTrust": 0,
+              "cost": 1,
+              "difficulty": 85,
+              "trust": 7,
+              "reward": 9
+            },
+            {
+              "id": "solve",
+              "to": "exit",
+              "failure": "tiles",
+              "minTrust": 33,
+              "cost": 1,
+              "difficulty": 65,
+              "trust": 0,
+              "reward": 40
+            }
+          ]
+        },
+        {
+          "id": "exit",
+          "name": "解锁出口",
+          "choices": [],
+          "result": 30
+        }
+      ]
+    }
+  },
+  "economy": {
+    "schema": "economy@1",
+    "id": "model",
+    "title": "自定义经济系统",
+    "revision": "1",
+    "resources": [],
+    "modules": [
+      {
+        "id": "root",
+        "name": "全局经济",
+        "ports": []
+      }
+    ],
+    "params": [],
+    "scenarios": [],
+    "settings": {
+      "ticks": 30,
+      "ticksPerDay": 10,
+      "daysPerPeriod": 3,
+      "players": 1,
+      "seed": 2026,
+      "runs": 10
+    },
+    "rules": [],
+    "milestones": [],
+    "drivers": []
+  },
+  "numerical": {
+    "schema": "numerical@1",
+    "id": "tiles",
+    "title": "拼色工坊",
+    "revision": "1",
+    "seed": 2026,
+    "runs": 128,
+    "inputs": [
+      {
+        "id": "moves",
+        "name": "可用步数",
+        "value": 5
+      },
+      {
+        "id": "match",
+        "name": "每步基础收集",
+        "value": 2
+      },
+      {
+        "id": "quota",
+        "name": "目标色块",
+        "value": 24
+      },
+      {
+        "id": "extra",
+        "name": "开局色块",
+        "value": 0
+      }
+    ],
+    "formulas": [],
+    "tables": [],
+    "processes": [
+      {
+        "id": "collect",
+        "name": "收集目标色块",
+        "locals": [
+          {
+            "id": "score",
+            "name": "色块数",
+            "initial": "extra"
+          }
+        ],
+        "steps": [
+          {
+            "name": "消除一组",
+            "set": {
+              "score": "score + match + randint(0,3)"
+            }
+          }
+        ],
+        "maxIterations": 9,
+        "until": "score>=quota || iteration>=moves",
+        "success": "score>=quota"
+      }
+    ],
+    "notes": "原创合成模型。单过程统计与整关达成率独立，以关卡模拟中的有序步骤为准。"
+  },
+  "levels": {
+    "schema": "levels@1",
+    "name": "拼色工坊",
+    "source": "原创示例 · tiles",
+    "evidence": "synthetic",
+    "levels": [
+      {
+        "id": "色盘/α",
+        "name": "双拼图",
+        "goal": "两块拼图分别达标",
+        "simulation": {
+          "evidence": "synthetic",
+          "steps": [
+            {
+              "id": "kit",
+              "name": "配备工具",
+              "before": [
+                {
+                  "source": "工具台"
+                }
+              ]
+            },
+            {
+              "id": "one",
+              "name": "暖色区域",
+              "process": "collect",
+              "inputs": {
+                "quota": 20
+              },
+              "after": [
+                {
+                  "source": "连锁奖励",
+                  "group": "gift",
+                  "offer": 1,
+                  "take": 1,
+                  "refreshes": 0
+                }
+              ]
+            },
+            {
+              "id": "two",
+              "name": "冷色区域",
+              "process": "collect",
+              "inputs": {
+                "quota": 25
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "draft": {
+      "schema": "draft@1",
+      "name": "工坊工具",
+      "source": "原创演示 · 工坊工具",
+      "evidence": "synthetic",
+      "offer": 4,
+      "take": 2,
+      "refreshes": 1,
+      "cost": 1,
+      "budget": 2,
+      "cards": [
+        {
+          "id": "t-01",
+          "name": "延时器",
+          "rank": 7,
+          "tags": ["步数"],
+          "effects": {
+            "moves": 1
+          }
+        },
+        {
+          "id": "t-02",
+          "name": "大刷子",
+          "rank": 9,
+          "tags": ["收集"],
+          "effects": {
+            "match": 1
+          }
+        },
+        {
+          "id": "t-03",
+          "name": "预填",
+          "rank": 5,
+          "tags": ["开局"],
+          "effects": {
+            "extra": 3
+          }
+        },
+        {
+          "id": "t-04",
+          "name": "吸管",
+          "rank": 4,
+          "tags": ["开局"],
+          "effects": {
+            "extra": 2
+          }
+        },
+        {
+          "id": "t-05",
+          "name": "校色片",
+          "rank": 6,
+          "tags": ["步数"],
+          "effects": {
+            "moves": 1
+          },
+          "excludes": ["t-01"]
+        },
+        {
+          "id": "t-06",
+          "name": "清洁布",
+          "rank": 1,
+          "tags": ["开局"],
+          "effects": {
+            "extra": 1
+          },
+          "limit": 2
+        }
+      ],
+      "groups": {
+        "bench": [
+          ["t-01", 1],
+          ["t-02", 1],
+          ["t-03", 1],
+          ["t-04", 1],
+          ["t-05", 1],
+          ["t-06", 1]
+        ],
+        "gift": [
+          ["t-03", 1],
+          ["t-04", 1],
+          ["t-06", 1]
+        ]
+      },
+      "pools": {
+        "route": [
+          {
+            "group": "bench"
+          }
+        ]
+      },
+      "defaultPool": "route"
+    }
+  },
+  "scope": ["原创合成配置，仅用于验证机制。世界预览独立运行，整关结果只由关卡步骤和数值过程决定。"]
+}

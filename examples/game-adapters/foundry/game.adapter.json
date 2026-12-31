@@ -1,0 +1,32 @@
+{
+  "schema": "game-adapter@1",
+  "title": "回炉工坊",
+  "genres": ["management"],
+  "bindings": [
+    {
+      "target": "input.coal",
+      "file": "rates.json",
+      "field": "fuel"
+    },
+    {
+      "target": "input.batch",
+      "file": "rates.json",
+      "field": "yieldRate"
+    },
+    {
+      "target": "input.market",
+      "file": "rates.json",
+      "field": "ask"
+    }
+  ],
+  "models": {
+    "numerical": "kiln.numerical.json",
+    "levels": "route.levels.json",
+    "draft": "orders.draft.json"
+  },
+  "worldBindings": {
+    "cost": "netCost",
+    "production": "batch",
+    "price": "market"
+  }
+}

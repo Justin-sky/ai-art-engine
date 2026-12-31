@@ -74,7 +74,7 @@
             "url": "https://justin-sky.github.io/ai-art-engine/manual-setup.en.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-setup.en.html",
             "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/model-provides.webp",
-            "dateModified": "2026-11-13",
+            "dateModified": "2026-12-31",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine",
@@ -144,6 +144,7 @@
             <a href="guide-comfyui.en.html"><strong>ComfyUI</strong><span>API v2 and comfy-api-proxy</span></a>
             <a href="guide-newapi.en.html"><strong>NewAPI</strong><span>Self-hosted relay gateways</span></a>
             <a href="guide-mcp.en.html"><strong>MCP setup</strong><span>Drive the app from Claude Code / Codex</span></a>
+            <a href="guide-ssh.en.html"><strong>SSH workspace</strong><span>Open a remote folder in AI Chat</span></a>
             <a href="guide-gameplay.en.html"><strong>Playable HTML</strong><span>Interactive gameplay prototypes</span></a>
             <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>Video tutorials</strong><span>Walkthroughs on bilibili</span></a>
           </div>
@@ -169,6 +170,7 @@
           <a href="guide-comfyui.en.html">ComfyUI</a>
           <a href="guide-newapi.en.html">NewAPI</a>
           <a href="guide-mcp.en.html">MCP setup</a>
+          <a href="guide-ssh.en.html">SSH workspace</a>
           <a href="guide-gameplay.en.html">Playable HTML</a>
           <p class="mobile-group">Community</p>
           <a href="index.en.html#download">Download</a>
@@ -190,6 +192,7 @@
           <li><a href="#local-vision">Local vision (offline ONNX)</a></li>
           <li><a href="#object-storage-s3">Amazon S3–compatible (Yandex example)</a></li>
           <li><a href="#web-search">4.6 Web search &amp; extraction</a></li>
+          <li><a href="#ssh-hosts">4.7 SSH hosts</a></li>
 
           <li class="toc-group">Manual chapters</li>
           <li><a href="manual.en.html">Overview &amp; core concepts</a></li>
@@ -244,7 +247,7 @@
 
         <section id="settings">
           <h2>4. Settings</h2>
-          <p>Open Settings from the home page or the workspace top bar. Changes are saved automatically.</p>
+          <p>Open Settings from the home page or the workspace top bar. General options save automatically. Click Save after editing an SSH host.</p>
 
           <h3>4.1 General</h3>
           <ul>
@@ -997,6 +1000,14 @@
             Mock always returns the same fixed payload — useful only in offline dev and CI to flip the
             “search available” flag without a real network call. Keep Mock disabled in production so queries route to your active search providers.
           </div>
+
+          <h3 id="ssh-hosts">4.7 SSH hosts</h3>
+          <p>Go to <strong>Settings → SSH hosts</strong>. Choose <strong>Add host manually</strong> to enter an alias, address, port and remote username. Or use <strong>Import SSH config</strong> to select directly reachable hosts from your local <code>~/.ssh/config</code> or another file. Importing does not connect to a server or replace existing aliases.</p>
+          <ul>
+            <li>Choose SSH Agent, a private key file or a password. The app stores the local key path. Passwords and passphrases require system encryption. Click <strong>Save</strong> after editing.</li>
+            <li>Use <strong>Test connection</strong> to check SSH and SFTP. Verify the SHA256 fingerprint with the administrator on first use. If it changes, stop and confirm why before reconnecting.</li>
+            <li>Editing the address, port or username, or deleting a host, revokes directory access. Chat history remains available. In AI Chat, <a href="guide-ssh.en.html#directory">select the directory again</a>.</li>
+          </ul>
         </section>
 
       </article>
@@ -1028,6 +1039,7 @@
             <li><a href="guide-comfyui.en.html">ComfyUI</a></li>
             <li><a href="guide-newapi.en.html">NewAPI</a></li>
             <li><a href="guide-mcp.en.html">MCP setup</a></li>
+            <li><a href="guide-ssh.en.html">SSH workspace</a></li>
             <li><a href="guide-gameplay.en.html">Playable HTML</a></li>
           </ul>
         </nav>
@@ -1197,7 +1209,7 @@
         apply()
       })()
     </script>
-      <script src="site-search.js?v=20261009d" defer></script>
-    <script src="site-enhance.js?v=20261009d" defer></script>
+      <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
   </body>
 </html>

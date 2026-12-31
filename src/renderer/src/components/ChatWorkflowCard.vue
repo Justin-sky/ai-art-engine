@@ -123,6 +123,7 @@ small {
 .segments [data-state='running'] {
   background: #79a7ff;
 }
+.segments [data-state='partial'],
 .segments [data-state='waiting'] {
   background: #ffc467;
 }

@@ -26,6 +26,14 @@
         <button
           type="button"
           class="top-tab"
+          :class="{ active: mainTab === 'ssh' }"
+          @click="mainTab = 'ssh'"
+        >
+          {{ sshLabels(locale).hosts }}
+        </button>
+        <button
+          type="button"
+          class="top-tab"
           :class="{ active: mainTab === 'bots' }"
           @click="mainTab = 'bots'"
         >
@@ -222,9 +230,13 @@
         <SearchProvidersPanel :search="form.search" @test-message="onSearchTestMessage" />
       </section>
 
+      <section v-if="mainTab === 'ssh'" class="models-section">
+        <SshHostsPanel />
+      </section>
+
       <div class="actions">
         <span
-          v-if="message && (mainTab !== 'bots' || isError)"
+          v-if="message && ((mainTab !== 'bots' && mainTab !== 'ssh') || isError)"
           class="msg"
           :class="{ error: isError, saving: saving }"
           >{{ message }}</span
@@ -257,6 +269,8 @@ import {
   setWeatherSystemEnabled
 } from '../editor/preferences'
 import { invalidateGenerateModelSettingsCache } from '../features/graph/model/generateModelOptions'
+import SshHostsPanel from '../components/settings/SshHostsPanel.vue'
+import { sshLabels } from '../i18n/locales/ssh'
 import ModelsPanel from '../components/settings/ModelsPanel.vue'
 import BotChannelsPanel from '../components/settings/BotChannelsPanel.vue'
 import ObjectStoragePanel from '../components/settings/ObjectStoragePanel.vue'
@@ -267,7 +281,7 @@ import SearchProvidersPanel from '../components/settings/SearchProvidersPanel.vu
 
 const DEBOUNCE_MS = 500
 
-const { t } = useStudioI18n()
+const { t, locale } = useStudioI18n()
 const router = useRouter()
 const form = reactive<AppSettings>(cloneSettings(DEFAULT_SETTINGS))
 const saving = ref(false)
@@ -276,7 +290,7 @@ const message = ref('')
 /** Blender 工具集：v-model 直接绑 form.blenderMcp，「应用并重连」按钮统一提交 */
 const isError = ref(false)
 const mainTab = ref<
-  'general' | 'models' | 'bots' | 'yolo' | 'whisper' | 'ffmpeg' | 'objectStorage' | 'search'
+  'general' | 'models' | 'ssh' | 'bots' | 'yolo' | 'whisper' | 'ffmpeg' | 'objectStorage' | 'search'
 >('general')
 const appVersion = ref('…')
 const updateStatus = ref('')
@@ -295,6 +309,7 @@ let stopUpdateListen: (() => void) | null = null
 const SETTINGS_TAB_QUERY_VALUES = new Set([
   'general',
   'models',
+  'ssh',
   'bots',
   'yolo',
   'whisper',

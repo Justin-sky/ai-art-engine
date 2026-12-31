@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+
+    <script>
+      // 提前应用本地主题选择，避免加载闪烁
+      ;(function () {
+        try {
+          var pref = localStorage.getItem('site.theme')
+          if (
+            pref !== 'light' &&
+            (pref === 'dark' || pref == null || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches))
+          ) {
+            document.documentElement.classList.add('dark')
+          }
+        } catch (e) {}
+      })()
+    </script>
+    <title>Use a remote SSH workspace in AI Chat · AI Art Engine</title>
+    <meta name="description" content="Add an SSH host or import an OpenSSH config in AI Art Engine. Verify the fingerprint, browse SFTP folders and check read-only access before approving remote changes." />
+    <meta name="keywords" content="AI Chat, SSH host import, remote workspace, read-only access, OpenSSH, SFTP, SSH Agent, AI Art Engine" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <link rel="canonical" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html" />
+    <meta property="og:site_name" content="AI Art Engine" />
+    <meta property="og:type" content="article" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="zh_CN" />
+    <meta property="og:title" content="Use a remote SSH workspace in AI Chat · AI Art Engine" />
+    <meta
+      property="og:description"
+      content="Add an SSH host or import an OpenSSH config in AI Art Engine. Verify the fingerprint, browse SFTP folders and check read-only access before approving remote changes."
+    />
+    <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ssh-chat-en.webp" />
+    <meta property="og:image:width" content="1174" />
+    <meta property="og:image:height" content="780" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Use a remote SSH workspace in AI Chat · AI Art Engine" />
+    <meta
+      name="twitter:description"
+      content="Add an SSH host or import an OpenSSH config in AI Art Engine. Verify the fingerprint, browse SFTP folders and check read-only access before approving remote changes."
+    />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ssh-chat-en.webp" />
+    <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.html" />
+    <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html" />
+    <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.html" />
+    <link rel="icon" href="assets/logo-mark.png" type="image/png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="manual.css?v=20261009d" />
+    <link rel="stylesheet" href="site.css?v=20261111a" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "TechArticle",
+            "headline": "Use a remote SSH workspace in AI Chat · AI Art Engine",
+            "description": "Add an SSH host or import an OpenSSH config in AI Art Engine. Verify the fingerprint, browse SFTP folders and check read-only access before approving remote changes.",
+            "inLanguage": "en",
+            "url": "https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html",
+            "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ssh-chat-en.webp",
+            "dateModified": "2026-12-31",
+            "author": {
+              "@type": "Organization",
+              "name": "AI Art Engine",
+              "url": "https://justin-sky.github.io/ai-art-engine/index.en.html"
+            },
+            "publisher": {
+              "@type": "Organization",
+              "name": "AI Art Engine",
+              "url": "https://justin-sky.github.io/ai-art-engine/index.en.html",
+              "logo": {
+                "@type": "ImageObject",
+                "url": "https://justin-sky.github.io/ai-art-engine/assets/logo-mark.png"
+              }
+            }
+          },
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Home",
+                "item": "https://justin-sky.github.io/ai-art-engine/index.en.html"
+              },
+              {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "Use a remote SSH workspace in AI Chat",
+                "item": "https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#manual">Skip to content</a>
+
+    <header class="top">
+      <a class="brand" href="index.en.html">
+        <img src="assets/logo-mark.png" alt="" width="30" height="30" />
+        <span>AI Art Engine</span>
+      </a>
+      <nav class="nav" aria-label="Main navigation">
+        <a href="quickstart.en.html">Quickstart</a>
+        <a href="manual.en.html">Manual</a>
+        <div class="nav-drop">
+          <button type="button" class="nav-drop-btn is-active" aria-haspopup="true">
+            Guides<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+          <div class="nav-drop-menu">
+            <a href="guide-short-video.en.html"><strong>Short drama</strong><span>Storyboards, review, motion video</span></a>
+            <a href="guide-video.en.html"><strong>Video</strong><span>Free canvas & reference video</span></a>
+            <a href="guide-comfyui.en.html"><strong>ComfyUI</strong><span>API v2 and comfy-api-proxy</span></a>
+            <a href="guide-newapi.en.html"><strong>NewAPI</strong><span>Self-hosted relay gateways</span></a>
+            <a href="guide-mcp.en.html"><strong>MCP setup</strong><span>Drive the app from Claude Code / Codex</span></a>
+            <a href="guide-ssh.en.html" aria-current="page"><strong>SSH workspace</strong><span>Open a remote folder in AI Chat</span></a>
+            <a href="guide-gameplay.en.html"><strong>Playable HTML</strong><span>Interactive gameplay prototypes</span></a>
+            <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>Video tutorials</strong><span>Walkthroughs on bilibili</span></a>
+          </div>
+        </div>
+        <a href="developers.en.html">Developers</a>
+        <a href="https://github.com/Justin-sky/ai-art-engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+        <a href="index.en.html#download">Download</a>
+        <a class="nav-src" href="https://github.com/Justin-sky/ai-art-engine" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.070 3.633 17.700 3.633 17.700c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.070 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.760-1.605-2.665-.3-5.466-1.332-5.466-5.930 0-1.310.465-2.380 1.235-3.220-.135-.303-.540-1.523.105-3.176 0 0 1.005-.322 3.300 1.230.960-.267 1.980-.399 3.000-.405 1.020.006 2.040.138 3.000.405 2.280-1.552 3.285-1.230 3.285-1.230.645 1.653.240 2.873.120 3.176.765.840 1.230 1.910 1.230 3.220 0 4.610-2.805 5.625-5.475 5.920.420.360.810 1.096.810 2.220 0 1.606-.015 2.896-.015 3.286 0 .315.210.690.825.570C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>GitHub</a>
+      </nav>
+      <a class="nav-lang" href="guide-ssh.html" hreflang="zh-CN" lang="zh-CN">中文</a>
+      <button class="theme-toggle" type="button" aria-label="Toggle theme">◐</button>
+      <details class="mobile-menu">
+        <summary aria-label="Open navigation menu"><span aria-hidden="true">☰</span> Menu</summary>
+        <nav class="mobile-nav" aria-label="Mobile navigation">
+          <p class="mobile-group">Docs</p>
+          <a href="index.en.html">Home</a>
+          <a href="quickstart.en.html">Quickstart</a>
+          <a href="manual.en.html">Manual</a>
+          <a href="developers.en.html">Developer docs</a>
+          <p class="mobile-group">Guides</p>
+          <a href="guide-short-video.en.html">Short drama</a>
+          <a href="guide-video.en.html">Video</a>
+          <a href="guide-comfyui.en.html">ComfyUI</a>
+          <a href="guide-newapi.en.html">NewAPI</a>
+          <a href="guide-mcp.en.html">MCP setup</a>
+          <a href="guide-ssh.en.html" aria-current="page">SSH workspace</a>
+          <a href="guide-gameplay.en.html">Playable HTML</a>
+          <p class="mobile-group">Community</p>
+          <a href="index.en.html#download">Download</a>
+          <a href="https://github.com/Justin-sky/ai-art-engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+          <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer">bilibili</a>
+          <a href="https://gitee.com/beijing_blue_whale_era_zhangjian/ai-art-engine" target="_blank" rel="noopener noreferrer">Gitee</a>
+          <a href="https://github.com/Justin-sky/ai-art-engine" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </details>
+    </header>
+
+    <div class="manual-shell">
+      <aside class="toc" aria-label="Contents">
+        <h2>Contents</h2>
+        <ol>
+          <li><a href="#start">Add an SSH workspace</a></li>
+          <li><a href="#hosts">Add or import hosts</a></li>
+          <li><a href="#trust">Verify the fingerprint</a></li>
+          <li><a href="#directory">Choose a folder</a></li>
+          <li><a href="#verify">Check read-only access</a></li>
+          <li><a href="#permissions">Approve changes</a></li>
+          <li><a href="#faq">Troubleshooting</a></li>
+        </ol>
+        <p><a href="manual-workspace.en.html#ssh-workspaces">← Manual · SSH workspaces</a></p>
+      </aside>
+
+      <article class="manual" id="manual">
+        <header class="manual-hero">
+          <p class="eyebrow">AI Chat · SSH / SFTP</p>
+          <h1>Use a remote folder in AI Chat</h1>
+          <p class="lede">Ask AI to find files and explain code on your server. Open <code>/home/dev/projects/SkyForce</code> with read-only access and check the connection with one prompt.</p>
+        </header>
+
+        <section id="start">
+          <h2>1. Add an SSH workspace in AI Chat</h2>
+          <p>In the desktop app, expand the left sidebar in <strong>AI Chat</strong>. Click the folder with a plus sign next to <strong>Projects</strong> and choose <strong>Add remote SSH folder</strong>. If your host is already listed, select it and <a href="#directory">choose a directory</a>.</p>
+          <figure class="shot" style="max-width: 250px">
+            <img src="assets/imgs/ssh-menu-en.webp" width="236" height="112" alt="Projects menu with Add local folder and Add remote SSH folder" loading="lazy" />
+            <figcaption>Choose the SSH option.</figcaption>
+          </figure>
+          <p>You need an SSH account with direct access, SFTP support and an absolute path on a server that uses POSIX paths such as <code>/home/dev</code>. The server doesn’t need AI Art Engine. To send a prompt, <a href="quickstart.en.html#step-model">configure a text model</a>.</p>
+          <div class="tip">The screenshots use sample data. Replace <code>build.example</code>, <code>dev</code> and the example path with your own details. Enter credentials in the host form. Keep passwords, private keys and passphrases out of chat.</div>
+        </section>
+
+        <section id="hosts">
+          <h2>2. Add or import an SSH host</h2>
+          <p>Choose either method below. You can test, edit or delete hosts later under <strong>Settings → SSH hosts</strong>.</p>
+          <h3 id="manual-host">Add a host manually</h3>
+          <ol>
+            <li>Click <strong>Add host manually</strong>. Give it an alias such as <code>dev-server</code>, enter the server’s host name or IP address and port (default <code>22</code>), and enter your remote username.</li>
+            <li>Choose <strong>SSH Agent</strong> if your local agent has the key loaded. You can also select a local <strong>Private key file</strong> with an optional passphrase or choose <strong>Password</strong>.</li>
+            <li>Click <strong>Test connection</strong> and <a href="#trust">verify the fingerprint</a>. When you see “Connected. SFTP is available.” click <strong>Save and select</strong>. In Settings, the button reads <strong>Save</strong>.</li>
+          </ol>
+          <figure class="shot" style="max-width: 570px">
+            <img src="assets/imgs/ssh-host-en.webp" width="556" height="601" alt="Add SSH host form with a successful test for dev-server" loading="lazy" />
+            <figcaption>The alias identifies the entry. The host name and username are used to connect.</figcaption>
+          </figure>
+          <h3 id="import">Import an OpenSSH configuration</h3>
+          <ol>
+            <li>Click <strong>Import SSH config</strong>. The app reads your local <code>~/.ssh/config</code> by default, or <code>%USERPROFILE%\.ssh\config</code> on Windows. Use <strong>Choose config file</strong> to open another OpenSSH file.</li>
+            <li>Check the aliases, addresses, ports and usernames. Select one or more hosts and click <strong>Import selection</strong>. To change authentication for a single host, click <strong>Review and edit</strong> on its row and save it separately.</li>
+            <li>Select the intended host in the dropdown and click <strong>Test connection</strong>. Importing entries does not connect to the servers or overwrite existing aliases.</li>
+          </ol>
+          <figure class="shot" style="max-width: 570px">
+            <img src="assets/imgs/ssh-import-en.webp" width="556" height="414" alt="Import list with backup and staging checked" loading="lazy" />
+            <figcaption>Select multiple hosts in one import. Each row shows the authentication method.</figcaption>
+          </figure>
+          <details class="trouble">
+            <summary>Which configuration fields are supported?</summary>
+            <div class="trouble-body">
+              <p>This example adds a host named <code>dev-server</code>. Specify the path to your key. Keep the private key itself out of this file.</p>
+              <pre><code>Host dev-server
+    HostName build.example
+    User dev
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519</code></pre>
+              <p>The importer reads named <code>Host</code> entries, <code>HostName</code>, <code>User</code>, <code>Port</code> and the first applicable <code>IdentityFile</code>. Wildcards can supply defaults. It ignores commands, <code>Include</code> and <code>Match</code> conditions, and skips entries that require <code>ProxyJump</code> or <code>ProxyCommand</code>.</p>
+            </div>
+          </details>
+        </section>
+
+        <section id="trust">
+          <h2>3. Verify the server fingerprint</h2>
+          <p>Get the SHA256 host key fingerprint from the server administrator through a separate channel. On first connection, compare the host, port and full fingerprint in the dialog. Click <strong>Trust and connect</strong> only if they match. Cancel if you can’t verify them.</p>
+          <p>The private key stays on your machine. The app saves its path and uses system encryption for passwords and key passphrases. If secure storage is unavailable, the app won’t save those credentials.</p>
+        </section>
+
+        <section id="directory">
+          <h2>4. Choose a remote folder over SFTP</h2>
+          <ol>
+            <li>Leave the path empty and click <strong>Browse</strong> to start in your remote home directory. Click <code>projects</code>, then <code>SkyForce</code>. You can also enter the full path <code>/home/dev/projects/SkyForce</code>.</li>
+            <li>Check that the path ends in <code>SkyForce</code>. <strong>The path field shows the folder you’ll open.</strong> If you only see the folder in the list, click it to enter it.</li>
+            <li>Keep <strong>Read only</strong> selected and click <strong>Set as workspace</strong>. Check the host alias, access level and complete path at the top of the chat.</li>
+          </ol>
+          <figure class="shot" style="max-width: 570px">
+            <img src="assets/imgs/ssh-directory-en.webp" width="556" height="569" alt="Read-only folder browser at /home/dev/projects with SkyForce listed" loading="lazy" />
+            <figcaption>You’re still in projects here. Click SkyForce and check the new path before setting the workspace.</figcaption>
+          </figure>
+        </section>
+
+        <section id="verify">
+          <h2>5. Check the result with a read-only request</h2>
+          <p>Select a configured text model, switch to <strong>Craft</strong> and send the prompt below. Ask mode has no file tools.</p>
+          <pre><code>List the files and folders at the top level of this workspace.
+If README.md exists, read its first 10 lines and summarize the project.
+Use only what you can read. Do not edit files or run commands.</code></pre>
+          <p>Compare the names in the reply with your server directory. The host and path in the header distinguish projects with identical names. Reopen the conversation from Projects to continue later. To return to your computer, select a local project or click the folder button and choose <strong>Add local folder</strong>.</p>
+          <figure class="shot" style="max-width: 1188px">
+            <img src="assets/imgs/ssh-chat-en.webp" width="1174" height="780" alt="Chat header showing dev-server, Read only and /home/dev/projects/SkyForce" loading="lazy" />
+            <figcaption>The selected project carries an SSH label. This example still needs a text model before sending a prompt.</figcaption>
+          </figure>
+        </section>
+
+        <section id="permissions">
+          <h2>6. Review changes before applying them</h2>
+          <p>Add the same path again and choose <strong>Allow changes</strong>. This creates a separate project entry. Your existing read-only conversation keeps its permissions. Standard chat shows a diff before writing a file and asks for approval for each remote command. Try a small change first.</p>
+          <pre><code>If docs/ssh-check.md is missing, create it with one line, “Remote folder connected”.
+Show the diff and wait for my approval. Leave any existing file untouched.</code></pre>
+          <div class="tip"><strong>Check the entire command before approving it.</strong> Commands require <code>sh</code>. They start in the chosen directory with the SSH account’s permissions and can reach other paths that account can access. If the connection drops, check what ran before retrying.</div>
+          <p>Files stay on the server. Chat can send relevant excerpts and tool output to your selected model or agent. Use an account with only the permissions you need. SSH projects don’t offer local Git worktrees, canvas tools, skills or local file previews.</p>
+        </section>
+
+        <section id="faq">
+          <h2>Troubleshooting</h2>
+          <details class="trouble">
+            <summary>My host is missing from the import list</summary>
+            <div class="trouble-body"><p>Check the file for a named <code>Host</code> and look for dependencies on a jump host or another file. If you have direct access, <a href="#manual-host">add the host manually</a>. Jump hosts are currently unsupported.</p></div>
+          </details>
+          <details class="trouble">
+            <summary>Terminal login works but browsing fails</summary>
+            <div class="trouble-body"><p>Use Test connection to check SFTP. Check directory permissions and path capitalization. Enter the actual directory’s absolute path. Avoid symbolic links and the filesystem root <code>/</code>.</p></div>
+          </details>
+          <details class="trouble">
+            <summary>The fingerprint changed or my old chat lost access</summary>
+            <div class="trouble-body"><p>A changed fingerprint blocks the connection. Confirm the new key with the administrator before removing and adding the saved hosts for that address and port. Changing the host, port or username, or deleting the host, revokes previous access. Old messages remain available. Add the directory again to start a new chat. The app never falls back to a local folder on disconnect.</p></div>
+          </details>
+          <details class="trouble">
+            <summary>I can read a file but can’t replace it</summary>
+            <div class="trouble-body"><p>Check for Allow changes in the header, a mode and workflow step that permit writing, and write access to the directory. File tools support UTF-8 text up to 256 KiB. Replacing a file requires OpenSSH atomic rename support. If the file changed during review, read it again and review the new diff.</p></div>
+          </details>
+        </section>
+        <nav class="doc-pager" aria-label="Documentation">
+          <a href="manual-setup.en.html#ssh-hosts">
+            <span class="pager-dir">Related settings</span>
+            <span class="pager-title">← SSH hosts</span>
+          </a>
+          <a href="manual-workspace.en.html#agent-workflows">
+            <span class="pager-dir">Next</span>
+            <span class="pager-title">Multi-agent workflows →</span>
+          </a>
+        </nav>
+      </article>
+    </div>
+
+    <footer class="foot">
+      <div class="foot-grid">
+        <div class="foot-about-col">
+          <a class="foot-brand" href="index.en.html">
+            <img src="assets/logo-mark.png" alt="" width="22" height="22" />
+            AI Art Engine
+          </a>
+          <p class="foot-about">A local-first, agent-native AI art asset engine. Projects stay on your machine; models run on your own keys.</p>
+        </div>
+        <nav class="foot-col" aria-label="Docs">
+          <h4>Docs</h4>
+          <ul>
+            <li><a href="quickstart.en.html">Quickstart</a></li>
+            <li><a href="manual.en.html">Manual</a></li>
+            <li><a href="developers.en.html">Developer docs</a></li>
+            <li><a href="https://github.com/Justin-sky/ai-art-engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
+          </ul>
+        </nav>
+        <nav class="foot-col" aria-label="Guides">
+          <h4>Guides</h4>
+          <ul>
+            <li><a href="guide-short-video.en.html">Short drama</a></li>
+            <li><a href="guide-video.en.html">Video</a></li>
+            <li><a href="guide-comfyui.en.html">ComfyUI</a></li>
+            <li><a href="guide-newapi.en.html">NewAPI</a></li>
+            <li><a href="guide-mcp.en.html">MCP setup</a></li>
+            <li><a href="guide-ssh.en.html">SSH workspace</a></li>
+            <li><a href="guide-gameplay.en.html">Playable HTML</a></li>
+          </ul>
+        </nav>
+        <nav class="foot-col" aria-label="Community">
+          <h4>Community</h4>
+          <ul>
+            <li><a href="index.en.html#download">Download</a></li>
+            <li><a href="https://github.com/Justin-sky/ai-art-engine" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+            <li><a href="https://gitee.com/beijing_blue_whale_era_zhangjian/ai-art-engine" target="_blank" rel="noopener noreferrer">Gitee</a></li>
+            <li><a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer">bilibili</a></li>
+            <li><a href="https://github.com/Justin-sky/ai-art-engine/issues" target="_blank" rel="noopener noreferrer">Report an issue</a></li>
+          </ul>
+        </nav>
+      </div>
+      <div class="foot-bottom">
+        <span>© 2026 AI Art Engine · GPL-3.0</span>
+        <span>Docs follow the in-app UI of the latest release</span>
+      </div>
+    </footer>
+    <script>
+      document.querySelectorAll('.mobile-nav a').forEach((link) => {
+        link.addEventListener('click', () => link.closest('.mobile-menu')?.removeAttribute('open'))
+      })
+    </script>
+    <script>
+      // 主题切换：跟随系统 → 浅色 → 深色
+      ;(function () {
+        var KEY = 'site.theme'
+        var btn = document.querySelector('.theme-toggle')
+        if (!btn) return
+        var root = document.documentElement
+        var en = (root.getAttribute('lang') || '').indexOf('en') === 0
+        var query = window.matchMedia('(prefers-color-scheme: dark)')
+        var META = {
+          auto: { icon: '◐', label: en ? 'Theme: system' : '主题：跟随系统' },
+          light: { icon: '☀', label: en ? 'Theme: light' : '主题：浅色' },
+          dark: { icon: '☾', label: en ? 'Theme: dark' : '主题：深色' }
+        }
+        function readPref() {
+          try {
+            var v = localStorage.getItem(KEY)
+            return v === 'light' || v === 'dark' || v === 'auto' ? v : 'dark'
+          } catch (e) { return 'auto' }
+        }
+        function apply() {
+          var pref = readPref()
+          root.classList.toggle('dark', pref === 'dark' || (pref !== 'light' && query.matches))
+          root.classList.toggle('light', pref === 'light')
+          var meta = META[pref]
+          btn.textContent = meta.icon
+          btn.title = meta.label + (en ? ' (click to switch)' : '（点击切换）')
+          btn.setAttribute('aria-label', meta.label)
+        }
+        query.addEventListener('change', apply)
+        btn.addEventListener('click', function () {
+          var cur = readPref()
+          var next = cur === 'dark' ? 'light' : cur === 'light' ? 'auto' : 'dark'
+          try { localStorage.setItem(KEY, next) } catch (e) {}
+          apply()
+        })
+        apply()
+      })()
+    </script>
+      <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
+  </body>
+</html>

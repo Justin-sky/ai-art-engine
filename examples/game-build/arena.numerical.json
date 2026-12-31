@@ -1,0 +1,145 @@
+{
+  "schema": "numerical@1",
+  "id": "damage",
+  "title": "熔炉竞技场 · 伤害结算",
+  "revision": "1",
+  "seed": 2026,
+  "runs": 128,
+  "inputs": [
+    {
+      "id": "powerA",
+      "name": "我方攻击",
+      "value": 14,
+      "min": 0
+    },
+    {
+      "id": "guardA",
+      "name": "我方防御",
+      "value": 5,
+      "min": 0
+    },
+    {
+      "id": "lifeA",
+      "name": "我方生命",
+      "value": 90,
+      "min": 0
+    },
+    {
+      "id": "chanceA",
+      "name": "我方暴击率",
+      "value": 10,
+      "min": 0
+    },
+    {
+      "id": "powerB",
+      "name": "对方攻击",
+      "value": 14,
+      "min": 0
+    },
+    {
+      "id": "guardB",
+      "name": "对方防御",
+      "value": 5,
+      "min": 0
+    },
+    {
+      "id": "lifeB",
+      "name": "对方生命",
+      "value": 90,
+      "min": 0
+    },
+    {
+      "id": "chanceB",
+      "name": "对方暴击率",
+      "value": 10,
+      "min": 0
+    }
+  ],
+  "tables": [],
+  "formulas": [
+    {
+      "id": "armorA",
+      "name": "我方减伤率",
+      "formula": "guardA/(30+guardA)"
+    },
+    {
+      "id": "armorB",
+      "name": "对方减伤率",
+      "formula": "guardB/(30+guardB)"
+    },
+    {
+      "id": "damageA",
+      "name": "我方基础伤害",
+      "formula": "max(1,powerA*(1-armorB))"
+    },
+    {
+      "id": "damageB",
+      "name": "对方基础伤害",
+      "formula": "max(1,powerB*(1-armorA))"
+    }
+  ],
+  "processes": [
+    {
+      "id": "arena",
+      "name": "同步交锋",
+      "maxIterations": 16,
+      "locals": [
+        {
+          "id": "hpA",
+          "name": "我方剩余生命",
+          "initial": "lifeA"
+        },
+        {
+          "id": "critA",
+          "name": "我方暴击倍率",
+          "initial": 1
+        },
+        {
+          "id": "hitA",
+          "name": "我方实际伤害",
+          "initial": 0
+        },
+        {
+          "id": "hpB",
+          "name": "对方剩余生命",
+          "initial": "lifeB"
+        },
+        {
+          "id": "critB",
+          "name": "对方暴击倍率",
+          "initial": 1
+        },
+        {
+          "id": "hitB",
+          "name": "对方实际伤害",
+          "initial": 0
+        }
+      ],
+      "steps": [
+        {
+          "name": "暴击判定",
+          "set": {
+            "critA": "if(randint(1,100)<=chanceA,2,1)",
+            "critB": "if(randint(1,100)<=chanceB,2,1)"
+          }
+        },
+        {
+          "name": "护甲减伤",
+          "set": {
+            "hitA": "round(damageA*critA)",
+            "hitB": "round(damageB*critB)"
+          }
+        },
+        {
+          "name": "生命扣减",
+          "set": {
+            "hpA": "max(0,hpA-hitB)",
+            "hpB": "max(0,hpB-hitA)"
+          }
+        }
+      ],
+      "until": "hpA<=0 || hpB<=0 || iteration>=16",
+      "success": "hpA>hpB"
+    }
+  ]
+}

@@ -57,7 +57,9 @@ const iconPaths = {
 </script>
 <template>
   <section class="mx-eco" data-economy aria-label="Economy" @keydown.stop @pointerdown.stop>
-    <EconomyToolbar :canvas="canvas" />
+    <EconomyToolbar :canvas="canvas">
+      <template #analysis><slot name="analysis" /></template>
+    </EconomyToolbar>
     <input ref="picker" type="file" accept=".json" hidden @change="importFile" />
     <div v-if="e.error" class="eco-warning" role="alert">
       <span>{{ e.error }}</span

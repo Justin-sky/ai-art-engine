@@ -1,0 +1,128 @@
+{
+  "schema": "draft@1",
+  "name": "雾港巡航 · 四选二",
+  "source": "examples/game-build/choices.draft.json",
+  "evidence": "synthetic",
+  "mode": "generic",
+  "notes": [
+    "原创演示。四轮各展示四张，选取两张。每次刷新消耗 2 点补给，整局共有 6 点。",
+    "穿甲弹与散射弹互斥。选择信标后才能获得远程引导。效果按配置值累计。"
+  ],
+  "offer": 4,
+  "take": 2,
+  "refreshes": 2,
+  "cost": 2,
+  "budget": 6,
+  "slots": { "utility": 2 },
+  "cards": [
+    {
+      "id": "pierce",
+      "name": "穿甲弹",
+      "kind": "ammo",
+      "rank": 7,
+      "tags": ["火力"],
+      "limit": 2,
+      "excludes": ["spread"],
+      "effects": { "attack": 14 }
+    },
+    {
+      "id": "spread",
+      "name": "散射弹",
+      "kind": "burst",
+      "rank": 6,
+      "tags": ["火力"],
+      "limit": 2,
+      "excludes": ["pierce"],
+      "effects": { "attack": 9, "range": 2 }
+    },
+    {
+      "id": "hull",
+      "name": "加固船壳",
+      "kind": "shield",
+      "rank": 5,
+      "tags": ["防护"],
+      "limit": 3,
+      "effects": { "hp": 50, "speed": -1 }
+    },
+    {
+      "id": "beacon",
+      "name": "信标",
+      "kind": "guidance",
+      "rank": 4,
+      "slot": "utility",
+      "tags": ["侦查"],
+      "limit": 1,
+      "effects": { "range": 5 }
+    },
+    {
+      "id": "guide",
+      "name": "远程引导",
+      "kind": "guidance",
+      "rank": 10,
+      "slot": "utility",
+      "tags": ["火力", "侦查"],
+      "requires": ["beacon"],
+      "limit": 1,
+      "effects": { "attack": 18, "range": 4 }
+    },
+    {
+      "id": "wind",
+      "name": "顺风帆",
+      "kind": "sail",
+      "rank": 3,
+      "slot": "utility",
+      "tags": ["航速"],
+      "limit": 3,
+      "effects": { "speed": 3 }
+    },
+    {
+      "id": "pump",
+      "name": "排水泵",
+      "kind": "pump",
+      "rank": 2,
+      "slot": "utility",
+      "tags": ["防护"],
+      "limit": 2,
+      "effects": { "hp": 35 }
+    },
+    {
+      "id": "ration",
+      "name": "应急补给",
+      "kind": "repair",
+      "rank": 1,
+      "tags": ["防护"],
+      "limit": 4,
+      "effects": { "hp": 10 }
+    }
+  ],
+  "groups": {
+    "harbor": [
+      ["pierce", 5],
+      ["spread", 4],
+      ["hull", 5],
+      ["beacon", 7],
+      ["wind", 5],
+      ["pump", 3],
+      ["ration", 3]
+    ],
+    "sea": [
+      ["pierce", 6],
+      ["spread", 6],
+      ["hull", 4],
+      ["beacon", 3],
+      ["guide", 9],
+      ["wind", 6],
+      ["pump", 3],
+      ["ration", 2]
+    ]
+  },
+  "defaultPool": "cruise",
+  "pools": {
+    "cruise": [
+      { "group": "harbor", "level": 1, "xp": 0 },
+      { "group": "harbor", "level": 2, "xp": 50, "refreshGroup": "sea" },
+      { "group": "sea", "level": 3, "xp": 120 },
+      { "group": "sea", "level": 4, "xp": 210 }
+    ]
+  }
+}

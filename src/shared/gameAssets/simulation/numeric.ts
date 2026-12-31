@@ -3,11 +3,14 @@ import type { Formula } from '../economy/model'
 import type { NumericalDocument, NumberProcess, NumericTable, Quantity, Calculation } from './types'
 
 export type Values = Record<string, number>
+export const numericLimits = { inputs: 512, formulas: 512, tables: 200, processes: 100 } as const
 export const isKey = (v: unknown): v is string =>
   typeof v === 'string' &&
   /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(v) &&
   !Object.hasOwn(Object.prototype, v) &&
   !/^(true|false|pi|e)$/i.test(v)
+/** D6 and d20 are dice literals. Non-expression identities (table IDs, slots…) can still use them. */
+export const isFormulaKey = (v: unknown): v is string => isKey(v) && !/^d\d+$/i.test(v)
 export function ensure(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
 }
@@ -73,6 +76,10 @@ function addItem(q: Quantity, names: Set<string>) {
   )
   names.add(q.id)
 }
+function addVariable(q: Quantity, names: Set<string>) {
+  addItem(q, names)
+  ensure(isFormulaKey(q.id), 'Variable ID reserved for dice: ' + q.id)
+}
 function validateTable(t: NumericTable) {
   const columns = new Set<string>()
   for (const c of list(t.columns, 128, t.id)) addItem(c, columns)
@@ -90,7 +97,7 @@ function validateProcess(p: NumberProcess, names: Set<string>) {
   const local = new Set(names)
   for (const item of list(p.locals, 128, p.id)) {
     expression(item.initial, local, p.id + '.' + item.id, true)
-    addItem(item, local)
+    addVariable(item, local)
   }
   ensure(
     Number.isInteger(p.maxIterations) && p.maxIterations >= 1 && p.maxIterations <= 4096,
@@ -125,17 +132,18 @@ export function assertNumerical(d: NumericalDocument) {
     Number.isSafeInteger(d.seed) && Number.isInteger(d.runs) && d.runs >= 1 && d.runs <= 10000,
     'Invalid seed or runs'
   )
-  const names = new Set(['iteration'])
+  const names = new Set<string>()
   const tableIds = new Set<string>()
   let cells = 0
-  for (const t of list(d.tables, 200, 'tables')) {
+  for (const t of list(d.tables, numericLimits.tables, 'tables')) {
     addItem(t, tableIds)
     validateTable(t)
     cells += t.rows.length * t.columns.length
     ensure(cells <= 500000, 'Table cell limit exceeded')
   }
-  for (const item of list(d.inputs, 512, 'inputs')) {
-    addItem(item, names)
+  for (const item of list(d.inputs, numericLimits.inputs, 'inputs')) {
+    addVariable(item, names)
+    ensure(item.id !== 'iteration', 'Invalid or duplicate identifier: iteration')
     ensure(
       Number.isFinite(item.value) &&
         (item.min == null || (Number.isFinite(item.min) && item.min <= item.value)) &&
@@ -143,8 +151,8 @@ export function assertNumerical(d: NumericalDocument) {
       'Invalid input range: ' + item.id
     )
   }
-  for (const f of list(d.formulas, 512, 'formulas')) {
-    expression(f.formula, new Set([...names].filter((n) => n !== 'iteration')), f.id)
+  for (const f of list(d.formulas, numericLimits.formulas, 'formulas')) {
+    expression(f.formula, names, f.id)
     if (f.curve) {
       const { table, x, y, mode } = f.curve
       const t = d.tables.find((t) => t.id === table)
@@ -161,11 +169,13 @@ export function assertNumerical(d: NumericalDocument) {
         'Curve keys must increase: ' + f.id
       )
     }
-    addItem(f, names)
+    addVariable(f, names)
+    ensure(f.id !== 'iteration', 'Invalid or duplicate identifier: iteration')
   }
+  names.add('iteration')
   const processes = new Set<string>()
   let work = d.inputs.length + d.formulas.length
-  for (const p of list(d.processes, 100, 'processes')) {
+  for (const p of list(d.processes, numericLimits.processes, 'processes')) {
     addItem(p, processes)
     validateProcess(p, names)
     work += p.maxIterations * (1 + p.steps.reduce((n, s) => n + 1 + Object.keys(s.set).length, 0))
@@ -210,7 +220,17 @@ export interface ProcessResult {
   iterations: number
   stopped: boolean
   values: Values
-  trace: { iteration: number; step: string; values: Values }[]
+  /** Only recorded for traced runs. Replay reconstructs each frame from the initial state and patches. */
+  initial?: Values
+  trace: {
+    iteration: number
+    step: string
+    values: Values
+    index?: number
+    skipped?: boolean
+    /** Number of random draws before evaluating the condition. */
+    offset?: number
+  }[]
   truncated: boolean
 }
 /** Compiled once per experiment. Every invocation gets isolated locals and a deterministic stream. */
@@ -245,20 +265,50 @@ export class NumericalKernel {
   run(id: string, values: Values, rng: () => number, limit = 0): ProcessResult {
     const p = this.processes.get(id)
     ensure(p, 'Unknown process: ' + id)
-    const local: Values = Object.assign(Object.create(null), values, { iteration: 0 })
-    for (const v of p.locals) local[v.id] = valueOf(v.initial, local, rng)
+    // evaluate() produces a null-prototype dictionary shared by every trial of one seat.
+    // Validated identifiers use exact lookup through `in`. Only iteration and locals are writable.
+    // Preserve own-property snapshot semantics for caller-supplied or frozen dictionaries.
+    const local: Values =
+      Object.getPrototypeOf(values) === null && Object.isExtensible(values)
+        ? Object.create(values)
+        : Object.assign(Object.create(null), values)
+    local.iteration = 0
+    let offset = 0
+    const draw =
+      limit > 0
+        ? () => {
+            offset++
+            return rng()
+          }
+        : rng
+    for (const v of p.locals) local[v.id] = valueOf(v.initial, local, draw)
+    const initial =
+      limit > 0 ? Object.fromEntries(p.locals.map((q) => [q.id, local[q.id]!])) : undefined
     const trace: ProcessResult['trace'] = []
     let iterations = 0,
       stopped = false,
       truncated = false
     for (let i = 1; i <= p.maxIterations; i++) {
       iterations = local.iteration = i
-      for (const step of p.steps) {
-        if (step.when != null && !valueOf(step.when, local, rng)) continue
+      for (let index = 0; index < p.steps.length; index++) {
+        const step = p.steps[index]!
+        const before = offset
+        const skipped = step.when != null && !valueOf(step.when, local, draw)
+        if (skipped && !limit) continue
         const patch: Values = {}
-        for (const [k, v] of Object.entries(step.set)) patch[k] = valueOf(v, local, rng)
-        Object.assign(local, patch)
-        if (trace.length < limit) trace.push({ iteration: i, step: step.name, values: patch })
+        if (!skipped) {
+          for (const [k, v] of Object.entries(step.set)) patch[k] = valueOf(v, local, draw)
+          Object.assign(local, patch)
+        }
+        if (trace.length < limit)
+          trace.push({
+            iteration: i,
+            step: step.name,
+            values: patch,
+            index,
+            skipped,
+            offset: before
+          })
         else if (limit > 0) truncated = true
       }
       if (valueOf(p.until, local)) {
@@ -271,11 +321,17 @@ export class NumericalKernel {
       success: !!valueOf(p.success, local),
       iterations,
       stopped,
+      initial,
       values: Object.fromEntries(p.locals.map((q) => [q.id, local[q.id]!])),
       trace,
       truncated
     }
   }
+}
+export function processSeed(seed: number, process: string) {
+  let stream = seed | 0
+  for (const c of process) stream = Math.imul(stream ^ c.charCodeAt(0), 16777619)
+  return stream >>> 0
 }
 export function sampleNumerical(doc: NumericalDocument, inputs: Values = {}, traceLimit = 500) {
   const kernel = new NumericalKernel(doc),
@@ -285,8 +341,7 @@ export function sampleNumerical(doc: NumericalDocument, inputs: Values = {}, tra
       steps = 0
     const sums: Values = Object.create(null)
     let sample: ProcessResult | undefined
-    let stream = doc.seed | 0
-    for (const c of p.id) stream = Math.imul(stream ^ c.charCodeAt(0), 16777619)
+    const stream = processSeed(doc.seed, p.id)
     for (let i = 0; i < doc.runs; i++) {
       const r = kernel.run(p.id, values, createMxRng((stream + i * 7919) >>> 0), i ? 0 : traceLimit)
       sample ??= r

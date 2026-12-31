@@ -19,6 +19,7 @@ import { useGraphNodeRun } from '../../../../composables/useGraphNodeRun'
 import { createModelStore, provideModelStore } from './modelStore'
 import type { CanvasTools } from './studio'
 import MxEconomyStudio from './MxEconomyStudio.vue'
+import AnalysisLauncher from '../analysis/AnalysisLauncher.vue'
 
 const props = defineProps<{ node: GraphNode; hostId?: string | null }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -125,7 +126,9 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="economy-workspace" data-economy-node>
-    <MxEconomyStudio :canvas="canvas" />
+    <MxEconomyStudio :canvas="canvas">
+      <template #analysis><AnalysisLauncher :host-id="hostId" :node-id="node.id" /></template>
+    </MxEconomyStudio>
   </div>
 </template>
 <style scoped>

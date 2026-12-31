@@ -1,0 +1,69 @@
+{
+  "schema": "numerical@1",
+  "id": "kiln",
+  "title": "回炉工坊 · 炉温与燃料",
+  "revision": "1",
+  "notes": "虚构示例，燃料成本随批量分档。",
+  "seed": 119,
+  "runs": 64,
+  "inputs": [
+    {
+      "id": "coal",
+      "name": "燃料单价",
+      "value": 4,
+      "min": 1,
+      "max": 100
+    },
+    {
+      "id": "batch",
+      "name": "批量",
+      "value": 6,
+      "min": 1,
+      "max": 100
+    },
+    {
+      "id": "market",
+      "name": "出售价",
+      "value": 10,
+      "min": 1,
+      "max": 100
+    }
+  ],
+  "tables": [],
+  "formulas": [
+    {
+      "id": "netCost",
+      "name": "摊销成本",
+      "formula": "coal+ceil(batch/4)"
+    },
+    {
+      "id": "net",
+      "name": "每炉结余",
+      "formula": "(market-netCost)*batch"
+    }
+  ],
+  "processes": [
+    {
+      "id": "order",
+      "name": "限时订单",
+      "locals": [
+        {
+          "id": "profit",
+          "name": "累计结余",
+          "initial": 0
+        }
+      ],
+      "steps": [
+        {
+          "name": "交货",
+          "set": {
+            "profit": "profit+net-randint(0,8)"
+          }
+        }
+      ],
+      "maxIterations": 5,
+      "until": "profit>=220",
+      "success": "profit>=220"
+    }
+  ]
+}

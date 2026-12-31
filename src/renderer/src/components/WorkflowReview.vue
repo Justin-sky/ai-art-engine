@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { parseUnifiedDiff } from '@shared/git'
+import { renderChatMarkdown } from '@shared/chatMarkdown'
 import type { WorkflowNode, WorkflowOperation, WorkflowWorker } from '@shared/agentWorkflow'
 import { useStudioI18n } from '../composables/useStudioI18n'
 import { agentNames } from '../features/chat/agents'
@@ -78,11 +79,12 @@ const diff = computed(() => {
     </div>
     <p v-if="node.status === 'waiting'">{{ l.approval }}</p>
     <p v-if="node.error" class="error">{{ node.error }}</p>
+    <p v-if="node.partialReason" data-state="partial">{{ node.partialReason }}</p>
     <p v-if="node.activity">{{ node.activity }}</p>
 
     <details v-if="node.result" :open="reviewing || !node.artifacts?.length">
       <summary>{{ l.result }}</summary>
-      <p>{{ node.result }}</p>
+      <div class="report" v-html="renderChatMarkdown(node.result)" />
     </details>
     <details v-if="node.operations?.length" :open="failureCount > 0">
       <summary>
@@ -233,8 +235,29 @@ time {
   color: var(--blue);
 }
 [data-state='waiting'],
+[data-state='partial'],
 [data-state='stopped'] {
   color: var(--warning);
+}
+.report {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.report :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+}
+.report :deep(th),
+.report :deep(td) {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.report :deep(th) {
+  white-space: nowrap;
 }
 button {
   padding: 4px 8px;

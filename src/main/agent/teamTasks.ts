@@ -10,11 +10,13 @@ import { defErr, defErrSimple, fail, formatBi } from '@shared/errors/appError'
 import { estimateTokenCount } from '@shared/textTokens'
 import { defaultRsiConfig, type RsiConfig, type RsiProgress } from '@shared/rsi'
 import { sanitizeToolCardText } from '@shared/piToolCard'
+import type { LiveSteering } from './liveSteering'
 import { progressNotes } from './agentProgress'
+import { ProjectAnalysis } from './projectAnalysis'
 import { hasAgent, runExternal } from './externalTransport'
 import { checkCandidate, propose, type Candidate } from './rsiCandidate'
 import { createRsiQuery, displayProjectRoot, parseRsiResponse, type RsiInfer } from './rsiQuery'
-import { RsiWorkspace } from './rsiWorkspace'
+import { RsiWorkspace, type RemoteProjectFiles } from './rsiWorkspace'
 import { runTeamSwarm, type TeamSwarm } from './teamSwarm'
 
 export interface Usage {
@@ -31,6 +33,8 @@ export type TeamEvent =
   | { type: 'delta'; text: string }
 
 export interface TeamContext {
+  steering?: LiveSteering
+  remoteFiles?: RemoteProjectFiles
   gameGoal?: string
   objective?: string
   plan: AgentPlan
@@ -215,6 +219,7 @@ function memberAgent(ctx: TeamContext, member: AgentMember): RsiInfer {
     }
   }
   if (member.id === 'pi') Object.assign(infer, ctx.pi)
+  else infer.external = true
   return infer
 }
 
@@ -233,6 +238,7 @@ export async function prepareTeam(ctx: TeamContext) {
 }
 
 interface TaskInput extends TeamContext {
+  onInspection?: (ranges: string) => void
   requireApplied?: boolean
   swarm?: TeamSwarm
   workspace: string
@@ -260,9 +266,22 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
   const cancel = new AbortController()
   const signal = AbortSignal.any([ctx.signal, cancel.signal])
   const note = progressNotes(signal, (text) => event({ type: 'progress_note', text }))
-  const ws = new RsiWorkspace(workspace)
+  const ws = new RsiWorkspace(workspace, ctx.remoteFiles)
   const workspaces = [ws]
-  const config = { ...defaultRsiConfig(), allowEdits: plan.allowEdits === true }
+  const config = {
+    ...defaultRsiConfig(),
+    allowEdits: plan.allowEdits === true && ctx.remoteFiles?.writable !== false
+  }
+  // A local project mention is read-only. Workflow nodes may also have write
+  // permission, but inspection must not become subject to the edit overlay size.
+  const inspectProject =
+    !ctx.remoteFiles &&
+    plan.mode === 'single' &&
+    plan.members[0].id === 'codex' &&
+    (!config.allowEdits || ctx.requireApplied)
+  const analysis = inspectProject
+    ? new ProjectAnalysis(ws, signal, !!ctx.requireApplied)
+    : undefined
   const session = (agent: RsiInfer, readOnly: boolean) => {
     const progress: RsiProgress = {
       stage: 'propose',
@@ -276,8 +295,14 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
     }
     const settings = readOnly ? { ...config, allowEdits: false } : config
     const local = readOnly ? AbortSignal.any([signal]) : signal
-    const query = createRsiQuery(settings, progress, agent, local, ws.root, () => {})
-    return { config: settings, progress, query, signal: local }
+    const query = createRsiQuery(settings, progress, agent, local, ws.root, () => {}, ctx.steering)
+    return {
+      config: settings,
+      progress,
+      query,
+      signal: local,
+      continueWhileProgress: agent.external
+    }
   }
   const solve = async (
     brief: string,
@@ -285,11 +310,12 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
     reader?: RsiInfer,
     activity?: (tool?: string) => void
   ) => {
-    const branch = reader ? new RsiWorkspace(workspace) : ws
+    const branch = reader ? new RsiWorkspace(workspace, ctx.remoteFiles) : ws
     if (reader) workspaces.push(branch)
     return propose({
       ...session(reader ?? infer, !!reader),
       ws: branch,
+      analysis: reader && inspectProject ? new ProjectAnalysis(branch, signal, false) : analysis,
       objective: brief,
       best,
       note: reader ? undefined : note,
@@ -342,10 +368,11 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
         findings: d.answer.slice(0, 6500)
       }))
     }
+    let brief = objective
     let candidate: Candidate
     if (reports.length) {
       note(formatBi(synthesis, reports.length))
-      const brief =
+      brief =
         objective +
         '\n\nSynthesize a final answer in the user’s language. Reconcile the independent reports with your own inspection. ' +
         (draft ? 'Keep the earlier draft changes unless evidence warrants changes. ' : '') +
@@ -353,32 +380,59 @@ export async function runTeamTask(ctx: TaskInput): Promise<string> {
         JSON.stringify(reports)
       candidate = await solve(brief, draft)
     } else candidate = draft ?? (await solve(objective))
-    signal.throwIfAborted()
-    await Promise.all(workspaces.map((w, i) => w.assertFresh(i === 0 ? candidate.files : {})))
-    const answer = displayProjectRoot(candidate.answer, ws.root)
-    if (!candidate.changes) return answer
-    if (!config.allowEdits) throw fail(badTeam)
-    const failures = await checkCandidate(ws, candidate.files, config)
-    if (failures.length) throw new Error(formatBi(testFailed) + ' ' + failures.join(', '))
-    if ((await approve(formatBi(apply), candidate.changes, signal)) !== true) {
-      if (ctx.requireApplied) throw fail(declined)
-      return formatBi(declined) + '\n\n' + answer
-    }
-    signal.throwIfAborted()
-    // Recheck dependencies of independent readers after the approval wait.
-    await Promise.all(workspaces.slice(1).map((w) => w.assertFresh({})))
-    const appliedFiles: WorkflowArtifact[] = []
-    if (ctx.onApplied) {
-      for (const [path, text] of Object.entries(candidate.files)) {
-        const original = await ws.original(path)
-        if (original !== text)
-          appliedFiles.push({ path, kind: original === undefined ? 'created' : 'modified' })
+    // Corrections during validation or an approval wait invalidate only this
+    // draft's approval. Keep the same overlay, reports and workspace lease.
+    const { steering } = ctx
+    let revision = steering?.revision
+    for (;;) {
+      signal.throwIfAborted()
+      if (revision !== steering?.revision) {
+        candidate = await solve(brief, candidate)
+        revision = steering?.revision
       }
+      await Promise.all(
+        workspaces.map((w, i) => w.assertFresh(i === 0 ? candidate.files : {}, signal))
+      )
+      signal.throwIfAborted()
+      if (revision !== steering?.revision) continue
+      const answer = displayProjectRoot(candidate.answer, ws.root)
+      if (analysis && ctx.onInspection) ctx.onInspection(analysis.context().reads.join('\n'))
+      if (
+        !candidate.changes ||
+        (ctx.requireApplied && /^\s*WORKFLOW_(?:BLOCKED|PARTIAL)\s*:/i.test(answer))
+      )
+        return answer
+      if (!config.allowEdits) throw fail(badTeam)
+      const failures = await checkCandidate(ws, candidate.files, config)
+      if (revision !== steering?.revision) continue
+      if (failures.length) throw new Error(formatBi(testFailed) + ' ' + failures.join(', '))
+      const ask = (sig: AbortSignal) => approve(formatBi(apply), candidate.changes, sig)
+      const approved = await (steering ? steering.approve(signal, ask) : ask(signal))
+      signal.throwIfAborted()
+      if (revision !== steering?.revision) continue
+      if (approved !== true) {
+        if (ctx.requireApplied) throw fail(declined)
+        return formatBi(declined) + '\n\n' + answer
+      }
+      signal.throwIfAborted()
+      // Recheck dependencies of independent readers after the approval wait.
+      await Promise.all(workspaces.slice(1).map((w) => w.assertFresh({}, signal)))
+      const appliedFiles: WorkflowArtifact[] = []
+      if (ctx.onApplied) {
+        for (const [path, text] of Object.entries(candidate.files)) {
+          const original = await ws.original(path)
+          if (original !== text)
+            appliedFiles.push({ path, kind: original === undefined ? 'created' : 'modified' })
+        }
+      }
+      if (revision !== steering?.revision) continue
+      steering?.close()
+      await ws.commit(candidate.files, signal)
+      if (appliedFiles.length) ctx.onApplied?.(appliedFiles)
+      return answer + '\n\n' + formatBi(applied) + ' · ' + Object.keys(candidate.files).join(', ')
     }
-    await ws.commit(candidate.files, signal)
-    if (appliedFiles.length) ctx.onApplied?.(appliedFiles)
-    return answer + '\n\n' + formatBi(applied) + ' · ' + Object.keys(candidate.files).join(', ')
   } finally {
+    ctx.steering?.close()
     cancel.abort()
   }
 }

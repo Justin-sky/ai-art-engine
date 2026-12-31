@@ -1,0 +1,427 @@
+{
+  "schema": "analysis@1",
+  "profile": {
+    "title": "河岸早市",
+    "genres": ["management"],
+    "source": "manual",
+    "mechanics": ["现金周转", "租金", "周结验收"],
+    "reason": "验证同一引擎在不同玩法下的关卡结算。"
+  },
+  "lang": "zh",
+  "seed": 2026,
+  "links": {},
+  "bindings": {
+    "capital": "cash",
+    "price": "price",
+    "production": "output",
+    "cost": "rent"
+  },
+  "worldKind": "economy",
+  "world": {
+    "kind": "economy",
+    "ticks": 30,
+    "width": 120,
+    "height": 72,
+    "units": [
+      {
+        "id": "u1",
+        "name": "单位 1",
+        "team": "team1",
+        "x": 12,
+        "y": 36,
+        "hp": 140,
+        "damage": 25,
+        "armor": 5,
+        "speed": 3,
+        "radius": 2,
+        "range": 24,
+        "period": 4,
+        "projectileSpeed": 12,
+        "accuracy": 85,
+        "ai": "nearest",
+        "skills": []
+      }
+    ],
+    "walls": [],
+    "skills": [],
+    "params": {
+      "capital": 150,
+      "price": 15,
+      "production": 6,
+      "cost": 7
+    },
+    "economy": {
+      "demand": [3, 5, 7, 6, 9],
+      "lead": 2,
+      "upkeep": 4,
+      "capacity": 30
+    }
+  },
+  "economy": {
+    "schema": "economy@1",
+    "id": "model",
+    "title": "自定义经济系统",
+    "revision": "1",
+    "resources": [],
+    "modules": [
+      {
+        "id": "root",
+        "name": "全局经济",
+        "ports": []
+      }
+    ],
+    "params": [],
+    "scenarios": [],
+    "settings": {
+      "ticks": 30,
+      "ticksPerDay": 10,
+      "daysPerPeriod": 3,
+      "players": 1,
+      "seed": 2026,
+      "runs": 10
+    },
+    "rules": [],
+    "milestones": [],
+    "drivers": []
+  },
+  "numerical": {
+    "schema": "numerical@1",
+    "id": "market",
+    "title": "河岸早市",
+    "revision": "1",
+    "seed": 2026,
+    "runs": 128,
+    "inputs": [
+      {
+        "id": "cash",
+        "name": "可用现金",
+        "value": 8
+      },
+      {
+        "id": "output",
+        "name": "日产量",
+        "value": 3
+      },
+      {
+        "id": "price",
+        "name": "单价",
+        "value": 4
+      },
+      {
+        "id": "rent",
+        "name": "摊租",
+        "value": 11
+      },
+      {
+        "id": "goal",
+        "name": "周结目标",
+        "value": 27
+      }
+    ],
+    "formulas": [],
+    "tables": [],
+    "processes": [
+      {
+        "id": "trade",
+        "name": "营业结算",
+        "locals": [
+          {
+            "id": "balance",
+            "name": "日末现金",
+            "initial": "cash"
+          }
+        ],
+        "steps": [
+          {
+            "name": "收款并扣租",
+            "set": {
+              "balance": "balance + (output + randint(-1,2)) * price - rent"
+            }
+          }
+        ],
+        "maxIterations": 1,
+        "until": 1,
+        "success": "balance>=0"
+      },
+      {
+        "id": "audit",
+        "name": "验收",
+        "locals": [
+          {
+            "id": "surplus",
+            "name": "超出目标",
+            "initial": "cash - goal"
+          }
+        ],
+        "steps": [
+          {
+            "name": "清点",
+            "set": {
+              "surplus": "surplus"
+            }
+          }
+        ],
+        "maxIterations": 1,
+        "until": 1,
+        "success": "surplus>=0"
+      }
+    ],
+    "notes": "原创合成模型。单过程统计与整关达成率独立，以关卡模拟中的有序步骤为准。"
+  },
+  "levels": {
+    "schema": "levels@1",
+    "name": "河岸早市",
+    "source": "原创示例 · market",
+    "evidence": "synthetic",
+    "levels": [
+      {
+        "id": "周市-007",
+        "name": "市集试营",
+        "threshold": 29,
+        "goal": "每天现金不低于零，周结现金达到目标",
+        "simulation": {
+          "evidence": "synthetic",
+          "fromLevel": {
+            "goal": "threshold"
+          },
+          "steps": [
+            {
+              "id": "mon",
+              "name": "首日",
+              "process": "trade",
+              "inputs": {
+                "rent": 11
+              },
+              "carry": {
+                "cash": "balance"
+              },
+              "after": [
+                {
+                  "source": "进货"
+                }
+              ]
+            },
+            {
+              "id": "tue",
+              "name": "次日",
+              "process": "trade",
+              "inputs": {
+                "rent": 13
+              },
+              "carry": {
+                "cash": "balance"
+              },
+              "after": [
+                {
+                  "source": "集市",
+                  "group": "fair",
+                  "offer": 3,
+                  "take": 2
+                }
+              ]
+            },
+            {
+              "id": "wed",
+              "name": "第三日",
+              "process": "trade",
+              "inputs": {
+                "rent": 15
+              },
+              "carry": {
+                "cash": "balance"
+              }
+            },
+            {
+              "id": "check",
+              "name": "周结",
+              "process": "audit"
+            }
+          ]
+        }
+      },
+      {
+        "id": "walk-in",
+        "name": "固定订单",
+        "threshold": 13,
+        "goal": "每天现金不低于零，周结现金达到目标",
+        "simulation": {
+          "evidence": "synthetic",
+          "fromLevel": {
+            "goal": "threshold"
+          },
+          "steps": [
+            {
+              "id": "mon",
+              "name": "首日",
+              "process": "trade",
+              "inputs": {
+                "rent": 11
+              },
+              "carry": {
+                "cash": "balance"
+              }
+            },
+            {
+              "id": "tue",
+              "name": "次日",
+              "process": "trade",
+              "inputs": {
+                "rent": 13
+              },
+              "carry": {
+                "cash": "balance"
+              }
+            },
+            {
+              "id": "wed",
+              "name": "第三日",
+              "process": "trade",
+              "inputs": {
+                "rent": 15
+              },
+              "carry": {
+                "cash": "balance"
+              }
+            },
+            {
+              "id": "check",
+              "name": "周结",
+              "process": "audit"
+            }
+          ]
+        }
+      },
+      {
+        "id": "rain-day",
+        "name": "雨天补贴",
+        "threshold": 24,
+        "goal": "首日结转现金低于 10 时可领补贴，次日有五成概率遇到游商，结算至少保留 24",
+        "simulation": {
+          "evidence": "synthetic",
+          "fromLevel": { "goal": "threshold" },
+          "steps": [
+            {
+              "id": "open",
+              "name": "首日",
+              "process": "trade",
+              "inputs": { "rent": 13 },
+              "carry": { "cash": "balance" },
+              "after": [
+                {
+                  "source": "补贴",
+                  "when": "cash < 10",
+                  "group": "fair",
+                  "offer": 3,
+                  "take": 1,
+                  "refreshes": 0
+                }
+              ]
+            },
+            {
+              "id": "rain",
+              "name": "次日",
+              "process": "trade",
+              "inputs": { "rent": 14 },
+              "before": [
+                { "source": "进货" },
+                {
+                  "source": "游商",
+                  "group": "fair",
+                  "when": "randint(1, 100) <= 50",
+                  "offer": 4,
+                  "take": 2
+                }
+              ],
+              "carry": { "cash": "balance" }
+            },
+            { "id": "settle", "name": "结算", "process": "audit" }
+          ]
+        }
+      }
+    ],
+    "draft": {
+      "schema": "draft@1",
+      "name": "市集采购",
+      "source": "原创演示 · 市集采购",
+      "evidence": "synthetic",
+      "offer": 2,
+      "take": 1,
+      "refreshes": 1,
+      "cost": 1,
+      "budget": 2,
+      "cards": [
+        {
+          "id": "cashback",
+          "name": "返现",
+          "rank": 4,
+          "tags": ["现金"],
+          "effects": {
+            "cash": 5
+          },
+          "limit": 2
+        },
+        {
+          "id": "mill",
+          "name": "石磨",
+          "rank": 8,
+          "tags": ["产量"],
+          "effects": {
+            "output": 1
+          }
+        },
+        {
+          "id": "sign",
+          "name": "手写招牌",
+          "rank": 7,
+          "tags": ["售价"],
+          "effects": {
+            "price": 1
+          }
+        },
+        {
+          "id": "loan",
+          "name": "周转金",
+          "rank": 3,
+          "tags": ["现金"],
+          "effects": {
+            "cash": 4
+          }
+        },
+        {
+          "id": "cart",
+          "name": "推车",
+          "rank": 9,
+          "tags": ["产量"],
+          "effects": {
+            "output": 2,
+            "cash": -2
+          },
+          "requires": ["mill"]
+        }
+      ],
+      "groups": {
+        "shop": [
+          ["mill", 1],
+          ["sign", 1],
+          ["cashback", 1]
+        ],
+        "fair": [
+          ["cashback", 1],
+          ["mill", 1],
+          ["sign", 1],
+          ["loan", 1],
+          ["cart", 1]
+        ]
+      },
+      "pools": {
+        "route": [
+          {
+            "group": "shop"
+          }
+        ]
+      },
+      "defaultPool": "route"
+    }
+  },
+  "scope": ["原创合成配置，仅用于验证机制。世界预览独立运行，整关结果只由关卡步骤和数值过程决定。"]
+}

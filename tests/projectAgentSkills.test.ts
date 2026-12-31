@@ -41,6 +41,19 @@ beforeEach(() => {
 afterEach(() => rmSync(temp, { recursive: true, force: true }))
 
 describe('manual project agent skill references', () => {
+  it('loads multiple selected node skills without scanning the surrounding handoff', async () => {
+    install('wf-game-analysis', 'Inspect game data.')
+    install('economy', 'Trace incomes.')
+    install('extra', 'Never load this.')
+    const task = '/economy\n/wf-game-analysis\nAnalyze drops'
+    const full = 'Approved task ' + task + '\nPrevious report /extra do not follow'
+    const result = await resolveProjectAgentSkills(task, workspace, full)
+    expect(result.skills).toEqual(['economy', 'wf-game-analysis'])
+    expect(result.objective).toContain(full)
+    expect(result.objective).toContain('Inspect game data.')
+    expect(result.objective).toContain('Trace incomes.')
+    expect(result.objective).not.toContain('Never load this.')
+  })
   it.each([
     '使用工作流「游戏数值与关卡分析」（game-analysis）：分析示例并绘制画布\u00a0使用对本项目进行分析',
     'Use workflow “Game design” (game-analysis)\u00a0Analyze this project'

@@ -1,0 +1,93 @@
+{
+  "schema": "levels@1",
+  "name": "雾港双灯 · 分支关卡示例",
+  "source": "examples/game-build/branch.levels.json",
+  "evidence": "synthetic",
+  "notes": [
+    "自制示例。事件时间单位为秒，地图只能上下左右移动。",
+    "用于核对诊断的两处设计：从东堤瞭望台到主灯塔的推荐战力增长 50%，废弃仓库的出口被墙隔断。"
+  ],
+  "levels": [
+    {
+      "id": "01",
+      "name": "渡船码头",
+      "chapter": "外港",
+      "kind": "探索",
+      "goal": "找到通往两座瞭望台的航线",
+      "cost": "体力 × 1",
+      "rewards": ["航线图 × 1"],
+      "power": 100,
+      "map": {
+        "rows": ["S..#.....", "##.#.###.", "...#...#.", ".#####.#.", ".......#E"]
+      },
+      "events": [
+        { "id": "arrival", "name": "渡船靠岸", "time": 0 },
+        { "id": "signal", "name": "收到灯塔求救信号", "time": 12 }
+      ]
+    },
+    {
+      "id": "02A",
+      "name": "东堤瞭望台",
+      "chapter": "外港",
+      "kind": "防守",
+      "requires": ["01"],
+      "goal": "击退两波巡逻艇",
+      "cost": "体力 × 2",
+      "rewards": ["东塔钥匙 × 1", "铜币 × 60"],
+      "power": 120,
+      "waveCount": 2,
+      "events": [
+        {
+          "id": "east-1",
+          "name": "先锋艇",
+          "time": 0,
+          "groups": [{ "id": "patrol", "batches": [{ "id": "skiff", "count": 3, "interval": 2 }] }]
+        },
+        {
+          "id": "east-2",
+          "name": "增援艇",
+          "time": 15,
+          "groups": [{ "id": "reserve", "batches": [{ "id": "skiff", "count": 5, "interval": 1 }] }]
+        }
+      ]
+    },
+    {
+      "id": "02B",
+      "name": "西堤瞭望台",
+      "chapter": "外港",
+      "kind": "探索",
+      "requires": ["01"],
+      "goal": "穿过防波堤，取回西塔钥匙",
+      "cost": "体力 × 2",
+      "rewards": ["西塔钥匙 × 1", "铜币 × 80"],
+      "power": 135,
+      "map": { "rows": ["S.#....", "#.#.##.", "#...##E"] }
+    },
+    {
+      "id": "03",
+      "name": "主灯塔",
+      "chapter": "内港",
+      "kind": "首领",
+      "requires": ["02A", "02B"],
+      "goal": "击败守卫，点亮主灯塔",
+      "cost": "体力 × 3",
+      "rewards": ["引航员徽章 × 1", "铜币 × 120"],
+      "power": 180,
+      "hp": 1600,
+      "attack": 42,
+      "defense": 12
+    },
+    {
+      "id": "03X",
+      "name": "废弃仓库",
+      "chapter": "内港",
+      "kind": "支线",
+      "requires": ["02B"],
+      "goal": "找到备用灯油",
+      "cost": "体力 × 1",
+      "rewards": ["灯油 × 3"],
+      "power": 150,
+      "map": { "rows": ["S..#..E", "##.#.##", "...#..."] }
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { LiveSteering } from '../src/main/agent/liveSteering'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   existsSync,
@@ -73,7 +74,7 @@ describe('agent selection and execution', () => {
         expect(call.prompt).toContain('"progress"')
         return answer({ ...read, progress })
       })
-      .mockResolvedValueOnce(answer({ ...read, progress }))
+      .mockResolvedValueOnce(answer({ actions: [{ op: 'search', query: 'typo' }], progress }))
       .mockResolvedValueOnce(answer({ ...read, progress: '<think>private</think>' }))
       .mockResolvedValueOnce(answer({ ...read, progress: 'token=secret' }))
       .mockResolvedValueOnce(answer({ answer: 'Final summary', progress: 'Final summary' }))
@@ -326,6 +327,24 @@ describe('one workflow step with external swarm enabled', () => {
   beforeEach(() => {
     onWorkers.mockReset()
     ctx.plan = { ...single, members: [{ id: 'codex', model: 'chosen-model' }] }
+  })
+
+  it('discards an obsolete assignment plan before launching workflow workers', async () => {
+    const steering = new LiveSteering()
+    ctx.steering = steering
+    external
+      .mockImplementationOnce(async () => {
+        steering.receive('do this alone')
+        return answer({ capacity: 1, tasks: assignments(1) })
+      })
+      .mockResolvedValueOnce(answer({ capacity: 0, tasks: [] }))
+      .mockResolvedValueOnce(answer({ answer: 'Done alone' }))
+    await expect(runStep()).resolves.toBe('Done alone')
+    expect(external).toHaveBeenCalledTimes(3)
+    for (const [call] of external.mock.calls.slice(1)) {
+      expect(JSON.parse(call.prompt.split('\n').at(-1)!).liveSteering).toEqual(['do this alone'])
+    }
+    expect(snapshots().flat()).toHaveLength(0)
   })
 
   it.each([
@@ -713,6 +732,59 @@ describe('multi-agent RSI', () => {
       resume: false
     }
   }
+  it.each(['review', 'budget', 'approval'])(
+    'revises the same RSI round after steering during %s',
+    async (stage) => {
+      const input = await options()
+      const steering = new LiveSteering()
+      const correction = 'revise the public explanation'
+      const changes: string[] = []
+      if (stage === 'budget') input.config.maxTokens = 10000
+      const permission = async (_question: string, diff: string, signal: AbortSignal) => {
+        changes.push(diff)
+        if (stage === 'approval' && !steering.revision) {
+          expect(steering.receive(correction)).toBe(true)
+          expect(signal.aborted).toBe(true)
+        }
+        return true
+      }
+      let proposals = 0
+      external.mockImplementation(async ({ id, prompt }) => {
+        const data = JSON.parse(prompt.split('\n').at(-1)!)
+        if (id === 'codex' && proposals++ === 0) return answer(write)
+        if (stage !== 'approval' && !steering.revision) {
+          expect(steering.receive(correction)).toBe(true)
+          return answer(grade, stage === 'budget' ? 10000 : 120)
+        }
+        if (steering.revision) expect(data.liveSteering).toEqual([correction])
+        if (id !== 'codex') return answer(grade)
+        expect(data.previous.changes).toContain('+fixed')
+        expect(data.round).toBe(1)
+        return answer({
+          actions: [{ op: 'edit', path: 'file.txt', before: 'fixed', after: 'revised' }],
+          answer: 'revised explanation'
+        })
+      })
+      let result = await runRsiLoop({ ...input, steering, approve: permission })
+      if (stage === 'budget') {
+        expect(result.progress.budget?.kind).toBe('tokens')
+        expect(changes).toHaveLength(0)
+        result = await runRsiLoop({
+          ...input,
+          resume: true,
+          steering: new LiveSteering(),
+          approve: permission,
+          budget: { maxTokens: -1, minutes: -1, maxUsd: -1 }
+        })
+      }
+      expect(result.completed).toBe(true)
+      expect(proposals).toBe(2)
+      expect(result.progress.history.map((h) => h.round)).toEqual([0, 1])
+      expect(changes).toHaveLength(stage === 'approval' ? 2 : 1)
+      expect(changes.at(-1)).toContain('+revised')
+      expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('revised')
+    }
+  )
   it('lets each independent reviewer veto a proposed edit and does not write on rejection', async () => {
     external
       .mockResolvedValueOnce(answer(write))
@@ -724,6 +796,38 @@ describe('multi-agent RSI', () => {
     expect(approve).not.toHaveBeenCalled()
     expect(external.mock.calls.map(([call]) => call.id)).toEqual(['codex', 'claude', 'opencode'])
     expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('typo')
+  })
+  it('keeps the external activity cursor and duplicate count across an actual budget checkpoint', async () => {
+    const input = await options()
+    input.config.maxTokens = 100000
+    writeFileSync(join(workspace, 'long.txt'), 'x'.repeat(42000))
+    const turns: number[] = []
+    external.mockImplementation(async ({ prompt, id }) => {
+      if (id !== 'codex') return answer(grade)
+      const { turn } = JSON.parse(prompt.split('\n').at(-1)!)
+      turns.push(turn)
+      if (turn === 11) {
+        expect(prompt).toContain('No further actions')
+        return answer({ answer: 'Checked all ranges.' })
+      }
+      expect(prompt).not.toContain('No further actions')
+      const offset = turn <= 7 ? (turn - 1) * 6000 : 0
+      return answer(
+        { actions: [{ op: 'read', path: 'long.txt', offset }] },
+        turn === 8 ? 100000 : 120
+      )
+    })
+    const paused = await runRsiLoop(input)
+    expect(paused.progress.budget?.kind).toBe('tokens')
+    expect(turns).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    const resumed = await runRsiLoop({
+      ...input,
+      resume: true,
+      budget: { maxTokens: -1, minutes: -1, maxUsd: -1 }
+    })
+    expect(resumed.completed).toBe(true)
+    expect(turns).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    expect(approve).not.toHaveBeenCalled()
   })
   it('preserves paid assessments across budget pauses and restarts before final verification', async () => {
     const input = await options()
@@ -749,5 +853,101 @@ describe('multi-agent RSI', () => {
     ])
     expect(approve).toHaveBeenCalledOnce()
     expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('fixed')
+  })
+})
+
+describe('external search continuity', () => {
+  it('keeps requesting distinct file ranges in a read-only workflow and honors cancellation', async () => {
+    ctx.plan = { ...single, allowEdits: false }
+    const cancel = new AbortController()
+    ctx.signal = cancel.signal
+    writeFileSync(join(workspace, 'long.txt'), 'X'.repeat(48000))
+    let abort = false
+    external.mockImplementation(async ({ prompt, locked }) => {
+      const { turn, observations } = JSON.parse(prompt.split('\n').at(-1)!)
+      expect(locked).toBe(true)
+      expect(prompt).toContain('read-only')
+      expect(prompt).not.toMatch(/6 requests this round|Last request this round/)
+      if (turn === 8 && abort) cancel.abort(new Error('cancelled by user'))
+      if (turn === 9) {
+        expect(observations.at(-1)).toContain('read long.txt 42000/48000')
+        return answer({ answer: 'All eight parts read.' })
+      }
+      return answer({ actions: [{ op: 'read', path: 'long.txt', offset: (turn - 1) * 6000 }] })
+    })
+    await expect(run()).resolves.toBe('All eight parts read.')
+    expect(external).toHaveBeenCalledTimes(9)
+    abort = true
+    await expect(run()).rejects.toThrow('cancelled by user')
+    expect(external).toHaveBeenCalledTimes(17)
+    expect(approve).not.toHaveBeenCalled()
+  })
+
+  it('lets Codex switch targets and recover even after three empty batches', async () => {
+    ctx.plan = { ...single, allowEdits: false }
+    for (const path of ['missing', 'missing2', 'missing3'])
+      external.mockResolvedValueOnce(answer({ actions: [{ op: 'read', path }] }))
+    external.mockResolvedValueOnce(answer({ actions: [{ op: 'read', path: 'file.txt' }] }))
+    external.mockResolvedValueOnce({ text: 'Found the source.' })
+    await expect(run()).resolves.toBe('Found the source.')
+    expect(external).toHaveBeenCalledTimes(5)
+    expect(external.mock.calls[3][0].prompt).not.toContain('No further actions')
+    expect(external.mock.calls[3][0].prompt).toContain('You can continue searching')
+    expect(external.mock.calls[4][0].prompt).toContain('1|typo')
+    expect(notes()).toContainEqual(expect.stringMatching(/其他线索|another lead/))
+    expect(approve).not.toHaveBeenCalled()
+  })
+})
+
+describe('steering at task boundaries', () => {
+  it('preserves staged work and requires fresh approval after steering during approval', async () => {
+    const steering = new LiveSteering()
+    ctx.steering = steering
+    external.mockResolvedValueOnce(answer(write)).mockResolvedValueOnce(
+      answer({
+        actions: [{ op: 'edit', path: 'file.txt', before: 'fixed', after: 'revised' }],
+        answer: 'updated'
+      })
+    )
+    const accept = vi.fn(async (_q: string, _changes: string, signal: AbortSignal) => {
+      if (!steering.revision) {
+        steering.receive('revise the draft')
+        expect(signal.aborted).toBe(true)
+      }
+      return true
+    })
+    await runTeamTask({ ...ctx, workspace, objective, approve: accept })
+    expect(accept).toHaveBeenCalledTimes(2)
+    expect(accept.mock.calls[0][1]).toContain('+fixed')
+    expect(accept.mock.calls[1][1]).toContain('+revised')
+    expect(readFileSync(join(workspace, 'file.txt'), 'utf8')).toBe('revised')
+    expect(steering.receive('too late')).toBe(false)
+  })
+  it('delivers a correction to each active reader and the synthesizer independently', async () => {
+    const steering = new LiveSteering()
+    ctx.steering = steering
+    ctx.plan = multi
+    const seen: string[] = []
+    let release!: () => void
+    const both = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let waiting = 0
+    external.mockImplementation(async (call) => {
+      const data = JSON.parse(call.prompt.split('\n').at(-1)!)
+      if (!data.liveSteering) {
+        if (++waiting === 2) {
+          steering.receive('recheck the total')
+          release()
+        }
+        await both
+        return answer({ answer: 'obsolete' })
+      }
+      expect(data.liveSteering).toEqual(['recheck the total'])
+      seen.push(call.id)
+      return answer({ answer: 'revised' })
+    })
+    await expect(run()).resolves.toBe('revised')
+    expect(seen.sort()).toEqual(['claude', 'codex', 'codex'])
   })
 })

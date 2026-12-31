@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { isMember } from '@shared/gameAssets/build/kernel'
+import { catalogPage } from './catalogPage'
+import CatalogPager from './CatalogPager.vue'
 import { useBuild } from './state'
 import { fmt, input } from '../simulation/editor'
 import ChoiceList from './ChoiceList.vue'
@@ -16,17 +17,17 @@ const q = ref(''),
   attr = ref(''),
   changed = ref(false),
   editing = ref(false)
-const inventory = computed(() =>
-  e.doc.components.filter(
+const inventory = computed(() => {
+  const term = q.value.trim().toLowerCase()
+  return e.doc.components.filter(
     (c) =>
       !c.collectionOnly &&
       (!tag.value || c.tags.includes(tag.value)) &&
       (!slot.value || !c.slots.length || c.slots.includes(slot.value)) &&
-      (c.name + ' ' + c.id + ' ' + c.tags.join(' '))
-        .toLowerCase()
-        .includes(q.value.trim().toLowerCase())
+      (!term || (c.name + ' ' + c.id + ' ' + c.tags.join(' ')).toLowerCase().includes(term))
   )
-)
+})
+const { page, pages, rows: items } = catalogPage(inventory, 64, [q, tag, slot])
 const counts = computed(() => {
   const r: Record<string, number> = {}
   for (const k of e.resolved?.selected ?? []) r[k] = (r[k] ?? 0) + 1
@@ -34,14 +35,24 @@ const counts = computed(() => {
 })
 const bonds = computed(() => {
   const list = (e.resolved?.matches ?? []).map((m, i) => ({ m, b: e.doc.synergies[i]! }))
-  const c = e.doc.components.find((x) => x.id === focus.value)
   return list
-    .filter(({ b, m }) => (!only.value || !!m.tiers.length) && (!c || isMember(c, b)))
+    .filter(
+      ({ b, m }) =>
+        (!only.value || !!m.tiers.length) &&
+        (!focus.value || e.kernel?.membersFor(b.id).has(focus.value))
+    )
     .sort(
       (a, b) => Number(!!b.m.tiers.length) - Number(!!a.m.tiers.length) || b.m.count - a.m.count
     )
 })
-const current = computed(() => bonds.value.find((o) => o.b.id === group.value) ?? bonds.value[0])
+const {
+  page: bondPage,
+  pages: bondPages,
+  rows: visibleBonds
+} = catalogPage(bonds, 48, [only, focus, () => e.doc.active])
+const current = computed(
+  () => visibleBonds.value.find((o) => o.b.id === group.value) ?? visibleBonds.value[0]
+)
 const total = computed(() => e.doc.slots.reduce((a, b) => a + b.capacity, 0))
 const activeCount = computed(() => e.resolved?.matches.filter((m) => m.tiers.length).length ?? 0)
 const filtered = computed(() =>
@@ -54,7 +65,14 @@ const filtered = computed(() =>
         Number(a.value !== e.resolved?.attributes[a.id])
     )
 )
-const changes = (id: string) => e.resolved?.changes.filter((v) => v.target === id) ?? []
+const changes = computed(() =>
+  attr.value ? (e.resolved?.changes.filter((v) => v.target === attr.value) ?? []) : []
+)
+const {
+  page: changePage,
+  pages: changePages,
+  rows: visibleChanges
+} = catalogPage(changes, 32, [attr, () => e.doc.active])
 const amount = (id: string) => e.resolved?.attributes[id]
 function drag(ev: DragEvent, id: string) {
   ev.dataTransfer?.setData('application/x-build-component', id)
@@ -81,8 +99,20 @@ defineOptions({ name: 'BuildBoard' })
         <option v-for="p in e.doc.loadouts" :value="p.id" :key="p.id">{{ p.name }}</option>
       </select>
       <button :class="{ active: editing }" @click="editing = !editing">{{ l('edit') }}</button>
-      <button :title="l('new')" @click="e.add('loadouts')">＋</button>
-      <button :title="l('clone')" @click="e.add('loadouts', e.active)">⧉</button>
+      <button
+        :disabled="!e.canAdd('loadouts')"
+        :title="l(e.canAdd('loadouts') ? 'new' : 'catalogFull')"
+        @click="e.add('loadouts')"
+      >
+        ＋
+      </button>
+      <button
+        :disabled="!e.canAdd('loadouts')"
+        :title="l(e.canAdd('loadouts') ? 'clone' : 'catalogFull')"
+        @click="e.add('loadouts', e.active)"
+      >
+        ⧉
+      </button>
       <button
         class="danger"
         :title="l('remove')"
@@ -115,6 +145,7 @@ defineOptions({ name: 'BuildBoard' })
       <div class="b-line">
         <button class="sim-primary" @click="e.add('attributes')">＋ {{ l('attributes') }}</button
         ><button @click="e.go('files')">↑ {{ l('import') }}</button>
+        <slot />
       </div>
     </div>
     <div class="b-columns" v-else>
@@ -138,9 +169,10 @@ defineOptions({ name: 'BuildBoard' })
           </select>
         </div>
         <small>{{ l('drag') }}</small>
-        <div class="b-scroll b-item-list">
+        <CatalogPager v-model="page" :pages="pages" :label="l('equippable')" />
+        <div class="b-scroll b-item-list" :key="page">
           <div
-            v-for="c in inventory"
+            v-for="c in items"
             :key="c.id"
             :data-item="c.id"
             draggable="true"
@@ -156,7 +188,9 @@ defineOptions({ name: 'BuildBoard' })
                 >{{ c.name }} <em v-if="counts[c.id]">×{{ counts[c.id] }}</em></strong
               >
               <small>{{
-                c.tags.join(' · ') || c.slots.map((s) => e.name(s)).join(' · ') || l('allSlots')
+                c.tags.join(' · ') ||
+                c.slots.map((s) => e.name(s, 'slots')).join(' · ') ||
+                l('allSlots')
               }}</small>
             </button>
             <button :title="l('edit')" @click="e.go('components', c.id)">⋯</button>
@@ -215,7 +249,8 @@ defineOptions({ name: 'BuildBoard' })
                 @dragover.prevent
                 @drop.stop.prevent="drop($event, s.id, i)"
               >
-                <button :title="l('filterMember')" @click="inspect(id)">{{ e.name(id) }}</button
+                <button :title="l('filterMember')" @click="inspect(id)">
+                  {{ e.name(id, 'components') }}</button
                 ><button :title="l('remove')" @click="e.active.picks[s.id]!.splice(i, 1)">×</button>
               </div>
               <button
@@ -230,8 +265,22 @@ defineOptions({ name: 'BuildBoard' })
           </section>
         </div>
         <div v-for="(err, i) in e.resolved?.issues" :key="i" class="b-bad">
-          {{ l('issue.' + err.code) }} · {{ e.name(err.id) }}
-          {{ typeof err.detail === 'string' ? e.name(err.detail) : err.detail }}
+          {{ l('issue.' + err.code) }} ·
+          {{
+            e.name(
+              err.id,
+              err.code === 'budget'
+                ? 'loadouts'
+                : err.code === 'missing' || err.code === 'capacity'
+                  ? 'slots'
+                  : 'components'
+            )
+          }}
+          {{
+            typeof err.detail === 'string'
+              ? e.name(err.detail, err.code === 'slot' ? 'slots' : 'components')
+              : err.detail
+          }}
         </div>
         <ChoiceList
           :list="e.doc.components"
@@ -242,15 +291,18 @@ defineOptions({ name: 'BuildBoard' })
         />
         <div class="b-line">
           <h3>{{ l('relations') }}</h3>
-          <button v-if="focus" class="active" @click="focus = ''">{{ e.name(focus) }} ×</button
+          <button v-if="focus" class="active" @click="focus = ''">
+            {{ e.name(focus, 'components') }} ×</button
           ><span class="sim-flex" /><label class="b-check"
             ><input v-model="only" type="checkbox" />{{ l('filterActive') }}</label
-          ><button @click="e.add('synergies')">＋ {{ l('synergies') }}</button>
+          ><button @click="e.go('network', current?.b.id)">{{ l('network') }} ↗</button>
+          <button @click="e.add('synergies')">＋ {{ l('synergies') }}</button>
         </div>
         <Relations v-if="current" :id="current.b.id" />
+        <CatalogPager v-model="bondPage" :pages="bondPages" :label="l('synergies')" />
         <div class="b-rules">
           <button
-            v-for="{ m, b } in bonds"
+            v-for="{ m, b } in visibleBonds"
             :key="b.id"
             :data-synergy="b.id"
             :class="{ lit: m.tiers.length, selected: current?.b.id === b.id }"
@@ -296,8 +348,9 @@ defineOptions({ name: 'BuildBoard' })
             ><strong :class="{ accent: v.value !== amount(v.id) }">{{ fmt(amount(v.id)) }}</strong>
           </button>
           <div v-if="attr === v.id" class="b-stack b-detail">
+            <CatalogPager v-model="changePage" :pages="changePages" :label="l('contributions')" />
             <button
-              v-for="(c, i) in changes(v.id)"
+              v-for="(c, i) in visibleChanges"
               :key="i"
               @click="
                 e.go(
@@ -310,8 +363,16 @@ defineOptions({ name: 'BuildBoard' })
                 )
               "
             >
-              {{ c.kind === 'bound' ? l('bound') : e.name(c.source) }} · {{ l(c.op) }}
-              {{ c.applied ? fmt(c.amount) : l('skipped') }}<br />{{ fmt(c.before) }} →
+              {{
+                c.kind === 'bound'
+                  ? l('bound')
+                  : e.name(c.source, c.kind === 'component' ? 'components' : 'synergies')
+              }}
+              <span v-if="c.kind === 'synergy'"> · {{ l('threshold') }} {{ c.tier }}</span>
+              · {{ l(c.op) }} {{ c.applied ? fmt(c.amount) : l('skipped') }}<br />{{
+                fmt(c.before)
+              }}
+              →
               {{ fmt(c.after) }}
             </button>
             <button @click="e.go('attributes', v.id)">{{ l('edit') }} {{ v.name }} →</button>

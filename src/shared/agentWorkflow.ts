@@ -2,6 +2,10 @@ import { externalIds, validAgentPlan, type AgentMember } from './agents'
 
 export type WorkflowAgent = AgentMember['id']
 export type WorkflowPermission = 'read-only' | 'confirm'
+export type WorkflowAction =
+  'start' | 'pause' | 'resume' | 'stop' | 'retry' | 'continueAnalysis' | 'acceptPartial'
+// Persist reports separately from short status/error messages.
+export const WORKFLOW_RESULT_CHARS = 128 * 1024
 export interface WorkflowOperation {
   id: string
   name: string
@@ -49,11 +53,16 @@ export interface WorkflowNode {
   /** Optional ceiling on simultaneous children, excluding the lead. Unset lets the agent decide. */
   maxSubagents?: number
   workers?: WorkflowWorker[]
-  status: 'pending' | 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'stopped'
+  status:
+    'pending' | 'queued' | 'running' | 'waiting' | 'completed' | 'partial' | 'failed' | 'stopped'
   startedAt?: number
   finishedAt?: number
   activity?: string
   result?: string
+  /** Kept on acceptance so the next agent can distinguish gaps from verified results. */
+  partialReason?: string
+  /** Project-relative read ranges for resuming this step. No source text. */
+  inspectedSources?: string
   error?: string
   attempt: number
 }
@@ -62,7 +71,8 @@ export interface AgentWorkflow {
   id: string
   title: string
   nodes: WorkflowNode[]
-  status: 'draft' | 'running' | 'pausing' | 'paused' | 'completed' | 'failed' | 'stopped'
+  status:
+    'draft' | 'running' | 'pausing' | 'paused' | 'partial' | 'completed' | 'failed' | 'stopped'
   createdAt: number
   /** Text explicitly selected by the user in the handoff preview. Never part of templates. */
   handoff?: string
@@ -192,9 +202,16 @@ export function isAgentWorkflow(value: unknown): value is AgentWorkflow {
     (w.reviewNodeId !== undefined && !identifier(w.reviewNodeId)) ||
     (w.workspace !== undefined && !shortText(w.workspace, 4096)) ||
     !Number.isFinite(w.createdAt) ||
-    !['draft', 'running', 'pausing', 'paused', 'completed', 'failed', 'stopped'].includes(
-      w.status
-    ) ||
+    ![
+      'draft',
+      'running',
+      'pausing',
+      'paused',
+      'partial',
+      'completed',
+      'failed',
+      'stopped'
+    ].includes(w.status) ||
     !Array.isArray(w.nodes) ||
     w.nodes.length < 1 ||
     w.nodes.length > 24
@@ -221,9 +238,16 @@ export function isAgentWorkflow(value: unknown): value is AgentWorkflow {
               (op.detail === undefined || shortText(op.detail, 240)) &&
               (op.output === undefined || shortText(op.output, 640))
           ))) &&
-      ['pending', 'queued', 'running', 'waiting', 'completed', 'failed', 'stopped'].includes(
-        n.status
-      ) &&
+      [
+        'pending',
+        'queued',
+        'running',
+        'waiting',
+        'completed',
+        'partial',
+        'failed',
+        'stopped'
+      ].includes(n.status) &&
       Number.isSafeInteger(n.attempt) &&
       n.attempt >= 0 &&
       [n.startedAt, n.connectedAt, n.finishedAt].every(
@@ -245,7 +269,12 @@ export function isAgentWorkflow(value: unknown): value is AgentWorkflow {
               (a.truncated === undefined || typeof a.truncated === 'boolean') &&
               (a.binary === undefined || typeof a.binary === 'boolean')
           ))) &&
-      [n.activity, n.error, n.result].every(
+      (n.result === undefined ||
+        (typeof n.result === 'string' && n.result.length <= WORKFLOW_RESULT_CHARS)) &&
+      (n.partialReason === undefined || shortText(n.partialReason, 2000)) &&
+      (n.inspectedSources === undefined || shortText(n.inspectedSources, 32_768)) &&
+      (n.status !== 'partial' || (!!n.partialReason && !!n.result?.trim())) &&
+      [n.activity, n.error].every(
         (s) => s === undefined || (typeof s === 'string' && s.length <= 8000)
       )
     )
@@ -253,21 +282,37 @@ export function isAgentWorkflow(value: unknown): value is AgentWorkflow {
 }
 
 export function canStartWorkflow(value: unknown): value is AgentWorkflow {
-  if (!isAgentWorkflow(value) || !['draft', 'paused', 'failed', 'stopped'].includes(value.status))
+  if (
+    !isAgentWorkflow(value) ||
+    !['draft', 'paused', 'partial', 'failed', 'stopped'].includes(value.status)
+  )
     return false
   const first = value.nodes.findIndex((n) => n.status !== 'completed')
   if (first < 0)
     return (
       value.status === 'paused' &&
-      !!value.nodes.at(-1)?.review &&
+      !!(value.nodes.at(-1)?.review || value.nodes.at(-1)?.partialReason) &&
       value.reviewNodeId === value.nodes.at(-1)?.id
     )
   return (
     first >= 0 &&
     (value.status !== 'draft' || first === 0) &&
-    ['pending', 'failed', 'stopped'].includes(value.nodes[first].status) &&
+    (value.status === 'partial'
+      ? value.nodes[first].status === 'partial'
+      : ['pending', 'failed', 'stopped'].includes(value.nodes[first].status)) &&
     value.nodes.slice(first + 1).every((n) => n.status === 'pending')
   )
+}
+
+/** Only an explicit user decision may advance past an incomplete step. Prepare
+ * the run on a copy so cancellation during preflight cannot lose the choice. */
+export function acceptWorkflowPartial(workflow: AgentWorkflow): boolean {
+  if (workflow.status !== 'partial' || !canStartWorkflow(workflow)) return false
+  const node = workflow.nodes.find((n) => n.status === 'partial')!
+  node.status = 'completed'
+  workflow.status = 'paused'
+  workflow.reviewNodeId = node.id
+  return true
 }
 
 export function editWorkflowNode(
@@ -322,7 +367,9 @@ export function editWorkflowNode(
 /** Reopen a step and invalidate dependent results. Files in the shared directory stay untouched. */
 export function reopenWorkflow(workflow: AgentWorkflow, nodeId: string): AgentWorkflow | undefined {
   if (['running', 'pausing'].includes(workflow.status)) return
-  const index = workflow.nodes.findIndex((n) => n.id === nodeId && n.status === 'completed')
+  const index = workflow.nodes.findIndex(
+    (n) => n.id === nodeId && (n.status === 'completed' || n.status === 'partial')
+  )
   if (index < 0) return
   const nodes = workflow.nodes.map((n, i) => {
     if (i < index) return n
@@ -371,7 +418,8 @@ export function stopWorkflow(workflow: AgentWorkflow): AgentWorkflow {
     status: 'stopped',
     reviewNodeId: undefined,
     nodes: workflow.nodes.map((n) =>
-      n.id === workflow.reviewNodeId || ['running', 'waiting', 'queued'].includes(n.status)
+      n.id === workflow.reviewNodeId ||
+      ['running', 'waiting', 'queued', 'partial'].includes(n.status)
         ? {
             ...n,
             status: 'stopped',

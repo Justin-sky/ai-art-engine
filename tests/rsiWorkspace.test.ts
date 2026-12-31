@@ -354,3 +354,28 @@ describe('promotion and recovery', () => {
     expect(disk('src/file.ts')).toBe('up')
   })
 })
+
+describe('source search in asset-heavy projects', () => {
+  it('finds the real source before similarly named scripts and metadata without hiding explicit metadata queries', async () => {
+    const dir = 'Assets/Scripts/Gameplay'
+    mkdirSync(join(root, dir, 'Player'), { recursive: true })
+    for (let i = 0; i < 45; i++)
+      writeFileSync(join(root, dir, 'Helper' + i + '.meta'), 'class Player')
+    writeFileSync(join(root, dir, 'FollowPlayer.cs'), 'class FollowPlayer')
+    const path = dir + '/Player/Player.cs'
+    writeFileSync(join(root, path), 'public class Player {}')
+    writeFileSync(join(root, path + '.meta'), 'guid: metadata')
+    expect((await workspace.search('Player.cs', {})).split('\n')[0]).toContain(path + ':1:')
+    expect((await workspace.search('class Player', {})).split('\n')[0]).toContain(path + ':1:')
+    expect(await workspace.search(dir + '/', {})).toContain(path + ':1:')
+    expect(await workspace.search(path.replaceAll('/', '\\'), {})).toContain(path + ':1:')
+    expect(await workspace.search('Player.cs.meta', {})).toContain(path + '.meta:1:')
+  })
+  it('stops searching when cancelled', async () => {
+    const cancel = new AbortController()
+    const request = workspace.search('file', {}, cancel.signal)
+    cancel.abort(new Error('cancelled'))
+    await expect(request).rejects.toThrow('cancelled')
+    expect(workspace.dump()).toEqual({})
+  })
+})

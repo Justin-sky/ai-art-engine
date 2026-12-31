@@ -1,0 +1,80 @@
+{
+  "card": [
+    ["draw", "decksize", "handlimit", "牌库数量", "手牌上限"],
+    ["energy", "cardcost", "discardcount", "卡牌消耗", "弃牌数"]
+  ],
+  "rhythm": [
+    ["reaction", "bpm", "每分钟节拍"],
+    ["window", "perfectwindow", "完美判定"]
+  ],
+  "racing": [
+    ["speed", "topspeed", "最高车速"],
+    ["acceleration", "handling"]
+  ],
+  "shooter": [
+    ["magazinesize", "ammocapacity", "弹匣容量", "弹夹容量"],
+    ["reloadtime", "firerate", "装填时间", "射速"]
+  ],
+  "tower": [
+    ["towerdamage", "towerrange", "塔伤害", "塔射程"],
+    ["wavecount", "waveinterval", "波次数", "波次间隔"]
+  ],
+  "strategy": [
+    ["troopcount", "troopcapacity", "兵力", "带兵上限"],
+    ["marchtime", "supplycost", "行军时间", "补给消耗"]
+  ],
+  "idle": [
+    ["offlineincome", "offlinerate", "离线收益", "离线产出"],
+    ["offlinecap", "offlinehours", "离线上限", "离线时长"]
+  ],
+  "puzzle": [
+    ["movelimit", "maxmoves", "步数上限", "最大步数"],
+    ["matchcount", "matchsize", "targetscore", "消除数量", "目标分数"]
+  ],
+  "story": [
+    ["trust", "affection", "好感度"],
+    ["endingthreshold", "choicevalue", "结局阈值", "选项分值"]
+  ],
+  "turn": [
+    ["initiative", "turnorder", "先攻", "行动顺序"],
+    ["turnlimit", "turncost", "turncount", "回合上限", "回合消耗", "回合数"]
+  ],
+  "autochess": [
+    ["shoprefreshcost", "rerollcost", "刷新费用", "商店刷新费用"],
+    ["benchsize", "chesspoolsize", "备战位", "棋子池容量"]
+  ],
+  "rogue": [
+    ["perkrarity", "perkchoices", "强化选项数", "强化稀有度"],
+    ["runlength", "roomcount", "房间数量", "每局时长"]
+  ],
+  "mmo": [
+    ["raidsize", "raidlimit", "团队人数", "团本人数"],
+    ["healingpersecond", "aggro", "仇恨值", "每秒治疗"]
+  ],
+  "moba": [
+    ["lanecount", "minioninterval", "兵线数量", "出兵间隔"],
+    ["nexushealth", "lastgold", "lasthitgold", "水晶生命", "补刀金币"]
+  ],
+  "rts": [
+    ["gatherrate", "workerlimit", "采集速率", "工人上限"],
+    ["supplylimit", "trainingtime", "人口上限", "训练时间"]
+  ],
+  "survival": [
+    ["hunger", "hungerrate", "饥饿", "饥饿速率"],
+    ["thirst", "thirstrate", "口渴", "口渴速率"]
+  ],
+  "fighter": [
+    ["startupframes", "hitstun", "起手帧", "受击硬直"],
+    ["blockstun", "recoveryframes", "防御硬直", "收招帧"]
+  ],
+  "sports": [
+    ["matchduration", "halflength", "比赛时长", "半场时长"],
+    ["goals", "shotpower", "进球数", "射门力量"]
+  ],
+  "sandbox": [
+    ["chunksize", "worldseed", "区块大小", "世界种子"],
+    ["blockhardness", "crafttime", "方块硬度", "制作时间"]
+  ],
+  "management": [["price"], ["cost"]],
+  "action": [["power"], ["health"]]
+}

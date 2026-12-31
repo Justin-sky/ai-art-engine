@@ -297,6 +297,7 @@ export class PiAskUserBroker {
   ask(opts: {
     question: string
     canvasApproval?: boolean
+    sshApproval?: boolean
     options?: string[]
     hint?: string
     sessionId?: string
@@ -341,6 +342,7 @@ export class PiAskUserBroker {
         requestId,
         question: opts.question,
         ...(opts.canvasApproval ? { canvasApproval: true } : {}),
+        ...(opts.sshApproval ? { sshApproval: true } : {}),
         ...(opts.options?.length ? { options: opts.options } : {}),
         ...(opts.hint ? { hint: opts.hint } : {}),
         ...(opts.sessionId ? { sessionId: opts.sessionId } : {})

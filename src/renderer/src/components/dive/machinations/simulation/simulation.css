@@ -435,7 +435,8 @@
     border: 0;
     border-bottom: 1px solid var(--border);
   }
-  .sim-nav button {
+  .sim-ui .sim-nav button {
+    flex: none;
     padding: 5px 8px;
     gap: 6px;
     min-width: max-content;

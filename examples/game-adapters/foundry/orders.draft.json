@@ -1,0 +1,50 @@
+{
+  "schema": "draft@1",
+  "name": "合约条款",
+  "source": "orders.draft.json",
+  "evidence": "synthetic",
+  "offer": 2,
+  "take": 1,
+  "refreshes": 0,
+  "cost": 0,
+  "budget": 0,
+  "cards": [
+    {
+      "id": "bonus",
+      "name": "加急溢价",
+      "rank": 2,
+      "effects": {
+        "premium": 2
+      }
+    },
+    {
+      "id": "coupon",
+      "name": "燃料补贴",
+      "rank": 1,
+      "effects": {
+        "discount": -1
+      }
+    }
+  ],
+  "groups": {
+    "supply": [
+      ["bonus", 1],
+      ["coupon", 1]
+    ]
+  },
+  "defaultPool": "standard",
+  "pools": {
+    "standard": [
+      {
+        "group": "supply"
+      }
+    ]
+  },
+  "simulation": {
+    "process": "order",
+    "inputs": {
+      "premium": "market",
+      "discount": "coal"
+    }
+  }
+}

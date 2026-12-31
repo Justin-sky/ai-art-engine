@@ -74,7 +74,7 @@
             "url": "https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-workspace.en.html",
             "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-en.webp",
-            "dateModified": "2026-12-29",
+            "dateModified": "2026-12-31",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine",
@@ -144,6 +144,7 @@
             <a href="guide-comfyui.en.html"><strong>ComfyUI</strong><span>API v2 and comfy-api-proxy</span></a>
             <a href="guide-newapi.en.html"><strong>NewAPI</strong><span>Self-hosted relay gateways</span></a>
             <a href="guide-mcp.en.html"><strong>MCP setup</strong><span>Drive the app from Claude Code / Codex</span></a>
+            <a href="guide-ssh.en.html"><strong>SSH workspace</strong><span>Open a remote folder in AI Chat</span></a>
             <a href="guide-gameplay.en.html"><strong>Playable HTML</strong><span>Interactive gameplay prototypes</span></a>
             <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>Video tutorials</strong><span>Walkthroughs on bilibili</span></a>
           </div>
@@ -169,6 +170,7 @@
           <a href="guide-comfyui.en.html">ComfyUI</a>
           <a href="guide-newapi.en.html">NewAPI</a>
           <a href="guide-mcp.en.html">MCP setup</a>
+          <a href="guide-ssh.en.html">SSH workspace</a>
           <a href="guide-gameplay.en.html">Playable HTML</a>
           <p class="mobile-group">Community</p>
           <a href="index.en.html#download">Download</a>
@@ -188,6 +190,7 @@
           <li><a href="#workspace">5. Workspace</a></li>
           <li><a href="#ai-chat">5.5 ◈ AI Chat &amp; multi-project sidebar</a></li>
           <li><a href="#agent-workflows">5.5.1 Multi-agent workflows &amp; favorites</a></li>
+          <li><a href="#ssh-workspaces">5.5.2 SSH workspaces</a></li>
           <li><a href="#skills">5.6 Skills</a></li>
           <li><a href="#marketplace">5.7 Skill Marketplace</a></li>
           <li><a href="#schedules">5.8 Scheduled automations (24h)</a></li>
@@ -364,6 +367,15 @@
             <strong>Follow progress with a bot.</strong> Under <strong>Settings → Bot integrations</strong>, enable task notifications and remote sessions independently. You can check progress or send tasks by direct message. Approve writes on the desktop.
           </div>
 
+          <h3 id="ssh-workspaces">5.5.2 SSH workspaces</h3>
+          <p>In <strong>AI Chat → Projects</strong>, click the folder with a plus sign and select <strong>Add remote SSH folder</strong>. Select or <a href="manual-setup.en.html#ssh-hosts">add an SSH host</a>. Browse or enter an absolute remote path. Check the path and access level, then click <strong>Set as workspace</strong>. See the <a href="guide-ssh.en.html">illustrated walkthrough</a>.</p>
+          <ul>
+            <li><strong>Read only</strong> is the default. AI can list directories, read and search text over SFTP. Ask mode has no file tools.</li>
+            <li>With <strong>Allow changes</strong>, standard chat shows a diff for review before writing and asks you to approve each command. Commands use the SSH account and can reach paths outside the project. Local Full access does not extend remote privileges.</li>
+            <li>Add the same directory with different permissions to keep separate project entries. Check the host, access level and path in the header. Switching projects leaves queued tasks on their original target. A connection failure stops the task without switching to a local folder.</li>
+          </ul>
+          <p>SSH projects do not create local Git worktrees or offer local canvas tools, skills or previews. Switch to a local project to use them again. See <a href="guide-ssh.en.html#faq">connection and permission troubleshooting</a>.</p>
+
           <h3 id="skills">5.6 Skills</h3>
           <p>
             The chat agent carries a rich catalog of <strong>creation skills</strong> (covering film storyboarding, Machinations economy design, and 3D directing), and you can install community skill bundles or drop in custom skills via the <strong>Skills</strong> tab of the
@@ -507,6 +519,7 @@
             <li><a href="guide-comfyui.en.html">ComfyUI</a></li>
             <li><a href="guide-newapi.en.html">NewAPI</a></li>
             <li><a href="guide-mcp.en.html">MCP setup</a></li>
+            <li><a href="guide-ssh.en.html">SSH workspace</a></li>
             <li><a href="guide-gameplay.en.html">Playable HTML</a></li>
           </ul>
         </nav>
@@ -676,7 +689,7 @@
         apply()
       })()
     </script>
-      <script src="site-search.js?v=20261009d" defer></script>
-    <script src="site-enhance.js?v=20261009d" defer></script>
+      <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
   </body>
 </html>

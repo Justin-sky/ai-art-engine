@@ -54,6 +54,7 @@
         { url: 'guide-comfyui.en.html', label: 'ComfyUI' },
         { url: 'guide-newapi.en.html', label: 'NewAPI' },
         { url: 'guide-mcp.en.html', label: 'MCP Server' },
+        { url: 'guide-ssh.en.html', label: 'SSH workspace' },
         { url: 'guide-gameplay.en.html', label: 'Playable HTML5' },
         { url: 'developers.en.html', label: 'Developer Docs' }
       ]
@@ -71,6 +72,7 @@
         { url: 'guide-comfyui.html', label: 'ComfyUI 教程' },
         { url: 'guide-newapi.html', label: 'NewAPI 教程' },
         { url: 'guide-mcp.html', label: 'MCP 接入' },
+        { url: 'guide-ssh.html', label: 'SSH 工作目录' },
         { url: 'guide-gameplay.html', label: '可玩 HTML5' },
         { url: 'developers.html', label: '开发者文档' }
       ]

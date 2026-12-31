@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline'"
+    />
+    <title>INTL · 10001 全关逐帧核对</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #0a1422;
+        color: #edf5fc;
+        font:
+          15px/1.55 system-ui,
+          'Microsoft YaHei',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1180px;
+        padding: 26px;
+        margin: auto;
+      }
+      header,
+      .row,
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+      }
+      h1 {
+        font-size: 27px;
+        margin: 0 0 6px;
+      }
+      small,
+      p,
+      th {
+        color: #a7bbce;
+      }
+      small {
+        font-size: 13px;
+      }
+      b {
+        color: #67e5d1;
+      }
+      p {
+        margin: 8px 0 16px;
+      }
+      button,
+      select {
+        border: 1px solid #38536d;
+        background: #192c41;
+        color: inherit;
+        border-radius: 8px;
+        padding: 9px 13px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover,
+      button:focus-visible,
+      select:focus-visible {
+        border-color: #69e5d1;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: auto;
+      }
+      #play {
+        background: #69e5d1;
+        color: #0d2434;
+        font-weight: bold;
+      }
+      section {
+        background: #101f30;
+        border: 1px solid #233950;
+        padding: 18px;
+        border-radius: 14px;
+      }
+      article {
+        display: grid;
+        grid-template-columns: minmax(310px, 40%) 1fr;
+        gap: 16px;
+      }
+      canvas {
+        width: 100%;
+        display: block;
+      }
+      #board {
+        max-height: 510px;
+        object-fit: contain;
+      }
+      .legend {
+        font-size: 13px;
+        justify-content: center;
+        margin-top: 10px;
+      }
+      .legend span:before {
+        content: '●';
+        color: var(--c);
+        margin-right: 5px;
+      }
+      #pos {
+        width: 100%;
+        accent-color: #60e2cb;
+      }
+      table {
+        width: 100%;
+        text-align: right;
+        border-collapse: collapse;
+        margin: 9px 0;
+      }
+      td,
+      th {
+        padding: 8px 4px;
+        border-bottom: 1px solid #2a4158;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      th {
+        font-weight: 400;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .diff,
+      .warn {
+        color: #ffbb76;
+      }
+      .bar {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .bar div {
+        flex: auto;
+      }
+      .bar strong {
+        display: block;
+        font-size: 22px;
+      }
+      #plot {
+        height: 84px;
+        cursor: crosshair;
+        margin: 8px 0 2px;
+      }
+      #total {
+        padding: 8px 14px;
+        background: #132b3b;
+        border-radius: 8px;
+      }
+      footer {
+        margin-top: 14px;
+      }
+      #note {
+        font-size: 14px;
+        margin: 10px 0 0;
+      }
+      button,
+      select {
+        white-space: nowrap;
+      }
+      input {
+        cursor: pointer;
+      }
+      @media (max-width: 830px) {
+        article {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding: 14px;
+        }
+        section {
+          padding: 12px;
+        }
+        .row {
+          gap: 7px;
+        }
+        h1 {
+          font-size: 22px;
+        }
+        table {
+          font-size: 14px;
+        }
+        #board {
+          max-height: 340px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <small>CLIENTDEV_2021　/　INTL　/　UNITY PLAY MODE</small>
+          <h1>10001 关 · 逐帧核对</h1>
+        </div>
+        <div id="total"></div>
+      </header>
+      <p>
+        战斗画面来自分析模型。Unity
+        在同一组输入下重算碰撞、伤害和清场条件。未接入正式账号、服务器掉落或结算。惊喜波以选卡节点记录，没有独立战斗帧。
+      </p>
+      <article>
+        <section>
+          <div class="row"><b id="stage"></b><small id="clock"></small></div>
+          <canvas
+            id="board"
+            width="760"
+            height="1000"
+            aria-label="按模型位置绘制的俯视战场"
+          ></canvas>
+          <div class="legend">
+            <span style="--c: #61e3cc">我方</span><span style="--c: #ff9e7e">空中</span
+            ><span style="--c: #e5ac55">地面</span><span style="--c: #ff597d">敌弹</span
+            ><span style="--c: #b496e8">物品</span>
+          </div>
+        </section>
+        <section>
+          <div class="row">
+            <select id="wave" aria-label="波次"></select
+            ><button id="nextDiff">下一处差异</button><small>30 Hz · 受控回放</small>
+          </div>
+          <div class="bar" style="margin-top: 16px">
+            <div><small>模型帧</small><strong id="step"></strong></div>
+            <div><small>Unity 帧</small><strong id="actual"></strong></div>
+            <div><small>本波剩余帧</small><strong id="left"></strong></div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>核对项</th>
+                <th>模型</th>
+                <th>Unity</th>
+                <th>差异数</th>
+              </tr>
+            </thead>
+            <tbody id="metrics"></tbody>
+          </table>
+          <div class="row"><small>每帧伤害 · 橙线为差异帧</small><small id="range"></small></div>
+          <canvas id="plot" width="1200" height="170" aria-label="全关伤害走势，点按跳转"></canvas>
+          <input id="pos" type="range" min="0" value="0" step="1" aria-label="战斗帧" />
+          <div class="row">
+            <button id="prev">← 上帧</button><button id="play">播放</button
+            ><button id="next">下帧 →</button
+            ><select id="speed" aria-label="回放速度">
+              <option value=".25">0.25 ×</option>
+              <option value="1" selected>1 ×</option>
+              <option value="4">4 ×</option>
+            </select>
+          </div>
+          <p id="note"></p>
+        </section>
+      </article>
+      <footer><small id="scope"></small></footer>
+    </main>
+    <script>
+      const { report: r, rows, views } = /*DATA*/ null
+      const $ = (k) => document.getElementById(k),
+        fmt = (v) => v.toLocaleString('zh-CN')
+      const diff = rows
+        .filter((q) => q[17] || q[18] || q[8] !== q[9] || q[15] !== q[16])
+        .map((q) => q[0])
+      const byWave = new Map()
+      for (const q of rows) {
+        if (!byWave.has(q[1])) byWave.set(q[1], [q[0], q[0]])
+        byWave.get(q[1])[1] = q[0]
+      }
+      for (const w of r.waves) {
+        const o = new Option(
+          '第 ' + (w.id - 1000) + ' 波 · ' + w.id + (byWave.has(w.id) ? '' : ' · 选卡'),
+          w.id
+        )
+        o.disabled = !byWave.has(w.id)
+        $('wave').add(o)
+      }
+      $('total').textContent =
+        r.waves.length + ' 波　' + fmt(r.steps) + ' 帧　' + fmt(diff.length) + ' 个差异帧'
+      $('total').classList.toggle('warn', !!diff.length)
+      $('pos').max = rows.length - 1
+      $('nextDiff').disabled = !diff.length
+      $('scope').textContent =
+        '共核对我方扫掠 ' +
+        fmt(r.outgoing) +
+        ' 次、敌弹和机体接触 ' +
+        fmt(r.incoming) +
+        ' 次、伤害 ' +
+        fmt(r.damage) +
+        ' 次。坐标、敌方生命周期、攻击参数和随机结果由模型提供。画面每帧最多展示 48 个目标、96 个我方弹位、150 个敌弹、100 件物品。统计使用全部记录。'
+      const ctx = $('board').getContext('2d'),
+        plot = $('plot').getContext('2d')
+      const X = (x) => 380 + 94 * x,
+        Z = (z) => 965 - z * 94
+      const dot = (x, z, color, size) => {
+        ctx.fillStyle = color
+        ctx.beginPath()
+        ctx.arc(X(x), Z(z), size, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      let i = 0,
+        timer = null
+      const per = rows.map((q, n) => q[8] - (rows[n - 1]?.[1] === q[1] ? rows[n - 1][8] : 0))
+      const peak = Math.max(...per, 1)
+      function show(n) {
+        i = Math.min(rows.length - 1, Math.max(0, n))
+        const q = rows[i],
+          [targets, out, enemy, items, trails] = views[i]
+        $('pos').value = i
+        $('wave').value = q[1]
+        $('step').textContent = fmt(i)
+        $('actual').textContent = fmt(q[2])
+        $('left').textContent = byWave.get(q[1])[1] - i
+        $('clock').textContent = (i / 30).toFixed(3) + ' s · HP ' + fmt(q[5])
+        $('stage').textContent = '波次 ' + q[1] + '　模型投影'
+        const eq = (a, b) => +(a !== b)
+        $('metrics').innerHTML = [
+          ['本帧接触', q[13], q[14], q[17]],
+          ['本帧伤害', per[i], q[9] - (rows[i - 1]?.[1] === q[1] ? rows[i - 1][9] : 0), q[18]],
+          ['本波累计', q[8], q[9], eq(q[8], q[9])],
+          ['清场判定', q[15] ? '完成' : '继续', q[16] ? '完成' : '继续', eq(q[15], q[16])]
+        ]
+          .map(
+            ([name, a, b, d]) =>
+              '<tr class="' +
+              (d ? 'diff' : '') +
+              '"><td>' +
+              name +
+              '</td><td>' +
+              fmt(a) +
+              '</td><td>' +
+              fmt(b) +
+              '</td><td>' +
+              d +
+              '</td></tr>'
+          )
+          .join('')
+        $('range').textContent = '0 – ' + fmt(rows.length - 1)
+        $('note').classList.toggle('warn', diff.includes(i))
+        $('note').textContent =
+          (diff.includes(i) ? '本帧存在差异。' : '本帧所核项目一致。') +
+          ' 我方扫掠 ' +
+          q[11] +
+          ' 次，来袭检测 ' +
+          q[12] +
+          ' 次，伤害计算 ' +
+          q[10] +
+          ' 次。'
+        ctx.fillStyle = '#091624'
+        ctx.fillRect(0, 0, 760, 1000)
+        ctx.strokeStyle = '#1b3145'
+        ctx.lineWidth = 1
+        for (let x = 4; x < 760; x += 94) {
+          ctx.beginPath()
+          ctx.moveTo(x, 0)
+          ctx.lineTo(x, 1000)
+          ctx.stroke()
+        }
+        for (let z = 0; z < 11; z++) {
+          ctx.beginPath()
+          ctx.moveTo(0, Z(z))
+          ctx.lineTo(760, Z(z))
+          ctx.stroke()
+        }
+        for (const [x, z, id, hp, max, w, h, g] of targets) {
+          const col = g ? '#e5ac55' : '#fd9975'
+          ctx.fillStyle = col + '35'
+          ctx.strokeStyle = col
+          ctx.lineWidth = 3
+          ctx.fillRect(X(x - w), Z(z + h), 188 * w, 188 * h)
+          ctx.strokeRect(X(x - w), Z(z + h), 188 * w, 188 * h)
+          ctx.fillStyle = col
+          ctx.fillRect(X(x - w), Z(z + h) - 9, (188 * w * hp) / max, 5)
+          if (w > 0.44) {
+            ctx.font = '20px system-ui'
+            ctx.fillText(id, X(x - w) + 4, Z(z) + 5)
+          }
+        }
+        for (const [x, z] of items) dot(x, z, '#b496e8', 4)
+        for (const [x, z] of out) dot(x, z, '#7fcffc', 4)
+        for (const [x, z] of enemy) dot(x, z, '#ff597d', 7)
+        for (const [x, z, a, b, c] of trails) {
+          ctx.beginPath()
+          ctx.strokeStyle = c ? '#fff190' : '#94e5fd88'
+          ctx.moveTo(X(x), Z(z))
+          ctx.lineTo(X(a), Z(b))
+          ctx.stroke()
+        }
+        const x = X(q[3]),
+          y = Z(q[4])
+        ctx.fillStyle = '#61e3cc'
+        ctx.beginPath()
+        ctx.moveTo(x, y - 25)
+        ctx.lineTo(x - 21, y + 17)
+        ctx.lineTo(x, y + 8)
+        ctx.lineTo(x + 21, y + 17)
+        ctx.closePath()
+        ctx.fill()
+        const P = (n) => (n * 1198) / (rows.length - 1)
+        plot.fillStyle = '#091624'
+        plot.fillRect(0, 0, 1200, 170)
+        let b = 0
+        for (const [first, end] of byWave.values()) {
+          if (++b % 2) {
+            plot.fillStyle = '#122c40'
+            plot.fillRect(P(first), 0, P(end) - P(first), 170)
+          }
+        }
+        plot.fillStyle = '#59b8bc'
+        per.forEach((v, j) => {
+          if (v > 0) {
+            const h = Math.max(3, Math.sqrt(v / peak) * 168)
+            plot.fillRect(P(j), 170 - h, 2, h)
+          }
+        })
+        plot.fillStyle = '#ffac65'
+        for (const d of diff) plot.fillRect(P(d) - 2, 0, 5, 170)
+        plot.fillStyle = 'white'
+        plot.fillRect(P(i), 0, 2, 170)
+      }
+      function stop() {
+        clearInterval(timer)
+        timer = null
+        $('play').textContent = '播放'
+      }
+      function seek(n) {
+        stop()
+        show(n)
+      }
+      $('prev').onclick = () => seek(i - 1)
+      $('next').onclick = () => seek(i + 1)
+      $('nextDiff').onclick = () => seek(diff.find((n) => n > i) ?? diff[0])
+      $('wave').onchange = () => seek(byWave.get(+$('wave').value)[0])
+      $('pos').oninput = (e) => seek(+e.target.value)
+      $('plot').onclick = (e) =>
+        seek(Math.round((e.offsetX / $('plot').clientWidth) * (rows.length - 1)))
+      $('play').onclick = () => {
+        if (timer) return stop()
+        if (i === rows.length - 1) show(0)
+        $('play').textContent = '暂停'
+        let n = i
+        timer = setInterval(() => {
+          n += +$('speed').value
+          show(Math.floor(n))
+          if (i === rows.length - 1) stop()
+        }, 1000 / 30)
+      }
+      document.onkeydown = (e) => {
+        if (e.target.tagName === 'SELECT') return
+        if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault()
+          seek(i + (e.key === 'ArrowRight' ? 1 : -1))
+        }
+      }
+      show(rows.findIndex((q) => q[10] > 0))
+    </script>
+  </body>
+</html>

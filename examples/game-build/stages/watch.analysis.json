@@ -1,0 +1,436 @@
+{
+  "schema": "analysis@1",
+  "profile": {
+    "title": "雪线哨站",
+    "genres": ["tower"],
+    "source": "manual",
+    "mechanics": ["三波防守", "跨波耐久", "修理箱"],
+    "reason": "验证同一引擎在不同玩法下的关卡结算。"
+  },
+  "lang": "zh",
+  "seed": 2026,
+  "links": {},
+  "bindings": {
+    "health": "wall",
+    "damage": "shot"
+  },
+  "worldKind": "battle",
+  "world": {
+    "kind": "battle",
+    "ticks": 80,
+    "width": 120,
+    "height": 72,
+    "units": [
+      {
+        "id": "u1",
+        "name": "单位 1",
+        "team": "blue",
+        "x": 12,
+        "y": 24,
+        "hp": 140,
+        "damage": 25,
+        "armor": 5,
+        "speed": 0,
+        "radius": 2,
+        "range": 55,
+        "period": 4,
+        "projectileSpeed": 12,
+        "accuracy": 85,
+        "ai": "nearest",
+        "skills": ["surge", "mark"]
+      },
+      {
+        "id": "u2",
+        "name": "单位 2",
+        "team": "blue",
+        "x": 12,
+        "y": 48,
+        "hp": 140,
+        "damage": 25,
+        "armor": 5,
+        "speed": 0,
+        "radius": 2,
+        "range": 55,
+        "period": 4,
+        "projectileSpeed": 12,
+        "accuracy": 85,
+        "ai": "weakest",
+        "skills": ["aid", "mark"]
+      },
+      {
+        "id": "u3",
+        "name": "单位 3",
+        "team": "red",
+        "x": 108,
+        "y": 24,
+        "hp": 140,
+        "damage": 25,
+        "armor": 5,
+        "speed": 3,
+        "radius": 2,
+        "range": 24,
+        "period": 4,
+        "projectileSpeed": 12,
+        "accuracy": 85,
+        "ai": "nearest",
+        "skills": ["surge", "mark"]
+      },
+      {
+        "id": "u4",
+        "name": "单位 4",
+        "team": "red",
+        "x": 108,
+        "y": 48,
+        "hp": 140,
+        "damage": 25,
+        "armor": 5,
+        "speed": 3,
+        "radius": 2,
+        "range": 24,
+        "period": 4,
+        "projectileSpeed": 12,
+        "accuracy": 85,
+        "ai": "weakest",
+        "skills": ["aid", "mark"]
+      }
+    ],
+    "walls": [
+      {
+        "x": 55,
+        "y": 22,
+        "width": 10,
+        "height": 28
+      }
+    ],
+    "skills": [
+      {
+        "id": "surge",
+        "name": "蓄力",
+        "trigger": "tick",
+        "target": "self",
+        "cooldown": 9,
+        "range": 0,
+        "chance": 100,
+        "effect": "buff",
+        "amount": 6,
+        "buff": {
+          "stat": "damage",
+          "duration": 12,
+          "stacks": 2
+        }
+      },
+      {
+        "id": "aid",
+        "name": "救援",
+        "trigger": "tick",
+        "target": "ally",
+        "cooldown": 7,
+        "range": 36,
+        "chance": 100,
+        "effect": "heal",
+        "amount": 18
+      },
+      {
+        "id": "mark",
+        "name": "破甲",
+        "trigger": "hit",
+        "target": "source",
+        "cooldown": 5,
+        "range": 70,
+        "chance": 60,
+        "effect": "buff",
+        "amount": -2,
+        "buff": {
+          "stat": "armor",
+          "duration": 8,
+          "stacks": 2
+        }
+      }
+    ],
+    "params": {}
+  },
+  "economy": {
+    "schema": "economy@1",
+    "id": "model",
+    "title": "自定义经济系统",
+    "revision": "1",
+    "resources": [],
+    "modules": [
+      {
+        "id": "root",
+        "name": "全局经济",
+        "ports": []
+      }
+    ],
+    "params": [],
+    "scenarios": [],
+    "settings": {
+      "ticks": 30,
+      "ticksPerDay": 10,
+      "daysPerPeriod": 3,
+      "players": 1,
+      "seed": 2026,
+      "runs": 10
+    },
+    "rules": [],
+    "milestones": [],
+    "drivers": []
+  },
+  "numerical": {
+    "schema": "numerical@1",
+    "id": "watch",
+    "title": "雪线哨站",
+    "revision": "1",
+    "seed": 2026,
+    "runs": 128,
+    "inputs": [
+      {
+        "id": "wall",
+        "name": "城墙耐久",
+        "value": 30
+      },
+      {
+        "id": "power",
+        "name": "炮台威力",
+        "value": 5
+      },
+      {
+        "id": "reload",
+        "name": "装填增益",
+        "value": 0
+      },
+      {
+        "id": "pressure",
+        "name": "本波压力",
+        "value": 6
+      }
+    ],
+    "formulas": [
+      {
+        "id": "shot",
+        "name": "有效火力",
+        "formula": "power + reload"
+      }
+    ],
+    "tables": [],
+    "processes": [
+      {
+        "id": "hold",
+        "name": "守住阵线",
+        "locals": [
+          {
+            "id": "life",
+            "name": "剩余耐久",
+            "initial": "wall"
+          }
+        ],
+        "steps": [
+          {
+            "name": "抵御冲击",
+            "set": {
+              "life": "life - max(0, pressure + randint(0,4) - shot)"
+            }
+          }
+        ],
+        "maxIterations": 3,
+        "until": "life<=0 || iteration>=3",
+        "success": "life>0"
+      }
+    ],
+    "notes": "原创合成模型。单过程统计与整关达成率独立，以关卡模拟中的有序步骤为准。"
+  },
+  "levels": {
+    "schema": "levels@1",
+    "name": "雪线哨站",
+    "source": "原创示例 · watch",
+    "evidence": "synthetic",
+    "levels": [
+      {
+        "id": "north-01",
+        "name": "北坡隘口",
+        "hp": 30,
+        "goal": "撑过三波并保留至少 1 点耐久",
+        "waveCount": 3,
+        "events": [
+          {
+            "id": "w1",
+            "name": "先锋",
+            "time": 0
+          },
+          {
+            "id": "w2",
+            "name": "雪崩",
+            "time": 3
+          },
+          {
+            "id": "w3",
+            "name": "重围",
+            "time": 6
+          }
+        ],
+        "simulation": {
+          "evidence": "synthetic",
+          "fromLevel": {
+            "wall": "hp"
+          },
+          "effects": {
+            "补墙": "wall",
+            "火力": "power"
+          },
+          "steps": [
+            {
+              "id": "entry",
+              "event": "w1",
+              "process": "hold",
+              "inputs": {
+                "pressure": 6
+              },
+              "carry": {
+                "wall": "life"
+              },
+              "after": [
+                {
+                  "source": "升级"
+                }
+              ]
+            },
+            {
+              "id": "pass",
+              "event": "w2",
+              "before": [
+                {
+                  "source": "修理箱",
+                  "group": "crate",
+                  "offer": 2,
+                  "take": 1,
+                  "refreshes": 0
+                }
+              ],
+              "process": "hold",
+              "inputs": {
+                "pressure": 8
+              },
+              "carry": {
+                "wall": "life"
+              },
+              "after": [
+                {
+                  "source": "升级"
+                }
+              ]
+            },
+            {
+              "id": "last",
+              "event": "w3",
+              "process": "hold",
+              "inputs": {
+                "pressure": 10
+              },
+              "carry": {
+                "wall": "life"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "draft": {
+      "schema": "draft@1",
+      "name": "哨站补给",
+      "source": "原创演示 · 哨站补给",
+      "evidence": "synthetic",
+      "offer": 3,
+      "take": 1,
+      "refreshes": 1,
+      "cost": 1,
+      "budget": 2,
+      "cards": [
+        {
+          "id": "patch",
+          "name": "修补",
+          "rank": 5,
+          "tags": ["耐久"],
+          "effects": {
+            "补墙": 4
+          },
+          "limit": 2
+        },
+        {
+          "id": "shell",
+          "name": "重弹",
+          "rank": 9,
+          "tags": ["火力"],
+          "effects": {
+            "火力": 2
+          }
+        },
+        {
+          "id": "spring",
+          "name": "弹簧",
+          "rank": 7,
+          "tags": ["火力"],
+          "effects": {
+            "reload": 1
+          }
+        },
+        {
+          "id": "wall-kit",
+          "name": "加固",
+          "rank": 6,
+          "tags": ["耐久"],
+          "effects": {
+            "补墙": 7
+          }
+        },
+        {
+          "id": "spare",
+          "name": "备件",
+          "rank": 1,
+          "tags": ["耐久"],
+          "effects": {
+            "补墙": 2
+          },
+          "limit": 2
+        },
+        {
+          "id": "burst",
+          "name": "齐射",
+          "rank": 10,
+          "tags": ["火力"],
+          "effects": {
+            "reload": 2
+          },
+          "requires": ["shell"]
+        }
+      ],
+      "groups": {
+        "core": [
+          ["patch", 1],
+          ["shell", 1],
+          ["spring", 1],
+          ["wall-kit", 1],
+          ["spare", 1],
+          ["burst", 1]
+        ],
+        "crate": [
+          ["shell", 1],
+          ["wall-kit", 1],
+          ["patch", 1],
+          ["spare", 1]
+        ]
+      },
+      "pools": {
+        "route": [
+          {
+            "group": "core"
+          },
+          {
+            "group": "core"
+          }
+        ]
+      },
+      "defaultPool": "route"
+    }
+  },
+  "scope": ["原创合成配置，仅用于验证机制。世界预览独立运行，整关结果只由关卡步骤和数值过程决定。"]
+}

@@ -43,6 +43,7 @@ const api: StudioApi = {
   openProject: (projectJsonPath: string) =>
     ipcRenderer.invoke(IpcChannels.PROJECT_OPEN, projectJsonPath),
   restoreLastProject: () => ipcRenderer.invoke(IpcChannels.PROJECT_RESTORE_LAST),
+  sshWorkspace: (input) => ipcRenderer.invoke(IpcChannels.SSH_WORKSPACE, input),
   isChatProjectDirectory: (path: string) =>
     ipcRenderer.invoke(IpcChannels.CHAT_PROJECT_IS_DIRECTORY, path),
   saveProject: (config: ProjectConfig) => ipcRenderer.invoke(IpcChannels.PROJECT_SAVE, config),

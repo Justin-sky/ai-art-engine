@@ -28,6 +28,7 @@
   <a href="https://justin-sky.github.io/ai-art-engine/quickstart.en.html"><b>🚀 5-Min Quickstart</b></a> ·
   <a href="https://justin-sky.github.io/ai-art-engine/manual.en.html"><b>📖 User Manual</b></a> ·
   <a href="https://justin-sky.github.io/ai-art-engine/guide-mcp.en.html"><b>🔌 MCP Guide</b></a> ·
+  <a href="https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html"><b>SSH workspaces</b></a> ·
   <a href="https://space.bilibili.com/3707036976024122"><b>🎬 Video Tutorials</b></a> ·
   <a href="https://github.com/Justin-sky/ai-art-engine/releases"><b>⬇️ Download</b></a> ·
   <a href="./CHANGELOG.md"><b>📝 Changelog</b></a> ·
@@ -134,6 +135,7 @@ Describe the subject, lighting and framing in an image node (`asset.image`). Gen
 - **Sessions and delegation**. Pi runs inside the desktop app. Switch models, fork a conversation or export a session. In Craft, describe your task and Pi will decide whether to draft a workflow. You can also use `/workflow` to specify steps or `/swarm` for independent checks.
 - **On-demand tools**. Pi uses `load_toolset` to load canvas, editor, Blender and external MCP tools as needed. Assign canvas operations, media generation and local commands to Pi.
 - **Permissions**. Choose Ask, Plan or Craft for your task. You can make a step read-only or require confirmation before changes. See the [Pi Agent guide](./docs/PI_AGENT.md).
+- **[SSH workspaces](https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html)**. In AI Chat, use Projects to add an SSH host or import an OpenSSH config. Browse a remote folder and open it read-only. Choose Allow changes to review file diffs and approve remote commands individually.
 
 ### 7. 🔌 102 Bi-Directional Local MCP Tools & One-Command External Agent Setup
 
@@ -295,7 +297,8 @@ Yes — released under <b>GPL-3.0</b> with no login wall, no subscription, and z
 <details>
 <summary><b>Q2: Are my project files or proprietary game assets uploaded to any server?</b></summary>
 <br />
-<b>100% local-first.</b> Workspaces, node graphs, and generated media live as plain folders and JSON files on your own disk — ready for Git. Pairing local ComfyUI / Ollama with built-in offline OCR and local ONNX vision enables <b>fully air-gapped offline production</b>.
+<b>Local projects.</b> Workspaces, node graphs, and generated media live as plain folders and JSON files on your own disk — ready for Git. Pairing local ComfyUI / Ollama with built-in offline OCR and local ONNX vision enables <b>fully air-gapped offline production</b>.
+<br /><b>SSH projects.</b> Files stay on the server. Chat can send relevant excerpts and tool output to the selected model or agent. Review the <a href="https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html#permissions">remote access settings</a> before sharing a project.
 </details>
 
 <details>

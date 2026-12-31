@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { DuelCell } from '@shared/gameAssets/build/types'
-import { traceDuel } from '@shared/gameAssets/build/analyze'
+import type { DuelCell, Finding } from '@shared/gameAssets/build/types'
+import { indexedMatrix, useDuelReplay } from './matrix'
+import { catalogPage } from './catalogPage'
+import CatalogPager from './CatalogPager.vue'
 import { useBuild, download } from './state'
 import { fmt } from '../simulation/editor'
 import ChoiceList from './ChoiceList.vue'
 import FormulaEditor from '../simulation/FormulaEditor.vue'
+import ProcessReplay from '../simulation/ProcessReplay.vue'
 const e = useBuild()
 const { l } = e
 const percent = (n: number) => Number((100 * n).toFixed(2)) + '%'
@@ -13,40 +16,28 @@ const delta = (n: number, rate = false) =>
   (n > 0 ? '+' : '') + (rate ? Number((100 * n).toFixed(2)) + ' ' + l('pp') : fmt(n))
 const sr = computed(() => e.report?.search)
 const rows = computed(() => e.report?.loadouts.filter((p) => !p.issues.length) ?? [])
+const { page, pages, rows: visibleRows, reveal } = catalogPage(rows, 16)
 const pair = ref<DuelCell>()
 const seedIndex = ref(0)
-const replay = computed(() => {
-  const v = pair.value
-  if (!v || !e.numerical || !e.report) return undefined
-  try {
-    return {
-      trace: traceDuel(
-        e.doc,
-        e.numerical,
-        v.row,
-        v.column,
-        (e.report.seed >>> 0) + seedIndex.value * 7919
-      )
-    }
-  } catch (err) {
-    return { error: String(err) }
-  }
-})
-const trace = computed(() => replay.value?.trace)
+const { trace, replayError, replayPending } = useDuelReplay(e, pair, seedIndex)
 const proc = computed(() => e.numerical?.processes.find((p) => p.id === e.doc.bindings.process))
-const varName = (key: string) => proc.value?.locals.find((v) => v.id === key)?.name ?? key
+function findingName(f: Finding) {
+  if (['flat', 'capped', 'empty'].includes(f.code)) return e.doc.title
+  if (f.code === 'unlinked') return f.id
+  if (f.code === 'common') return e.name(f.id, 'components')
+  if (f.code === 'inactive') return e.name(f.id, 'synergies')
+  return e.name(f.id, 'loadouts')
+}
+function inspectMatch(pair: DuelCell) {
+  e.doc.active = pair.row
+  e.opponent = pair.column
+  e.go('impact')
+}
 const statNames = computed(() =>
   Object.fromEntries((e.numerical?.inputs ?? []).map((q) => [q.id, q.name]))
 )
-const matrix = computed(() => new Map(e.report?.matrix.map((c) => [c.row + '/' + c.column, c])))
-const cell = (a: string, b: string) => matrix.value.get(a + '/' + b)
-function previous(a: string, b: string) {
-  return e.baseline?.matrix.find((c) => c.row === a && c.column === b)
-}
-function avg(a: string) {
-  const cells = e.report?.matrix.filter((c) => c.row === a) ?? []
-  return cells.reduce((n, c) => n + c.points, 0) / Math.max(1, cells.length)
-}
+const matrix = computed(() => indexedMatrix(e.report, e.baseline))
+const cell = (a: string, b: string) => matrix.value.cell(a, b)
 function tint(a: string, b: string) {
   const p = cell(a, b)?.points ?? 0.5
   return {
@@ -66,11 +57,17 @@ watch(
   }
 )
 function choose(a: string, b: string) {
+  reveal(rows.value.findIndex((v) => v.id === a))
   pair.value = cell(a, b)
   seedIndex.value = 0
 }
 const inactive = computed(() => e.report?.findings.filter((f) => f.code === 'inactive') ?? [])
 const alerts = computed(() => e.report?.findings.filter((f) => f.code !== 'inactive') ?? [])
+const {
+  page: alertPage,
+  pages: alertPages,
+  rows: visibleAlerts
+} = catalogPage(alerts, 64, [() => e.report])
 const compare = computed(() => e.baseline?.loadouts.find((i) => i.id === e.doc.active))
 const changed = computed(() =>
   e.doc.attributes.filter(
@@ -123,7 +120,7 @@ defineOptions({ name: 'BuildAnalysis' })
       </div>
       <div v-if="e.baseline" class="b-card">
         <div class="b-line">
-          <strong>{{ l('baseline') }} · {{ e.baseline.active.name }}</strong
+          <strong>{{ l('baseline') }} · {{ compare?.name ?? e.baseline.active.name }}</strong
           ><small
             >{{ l('runs') }} {{ e.baseline.runs }} · {{ l('seed') }} {{ e.baseline.seed }}</small
           >
@@ -222,15 +219,17 @@ defineOptions({ name: 'BuildAnalysis' })
                   <td>
                     <div class="b-line">
                       <span v-for="(ids, k) in row.picks" :key="k"
-                        >{{ e.name(String(k)) }} ·
-                        {{ ids.map((v) => e.name(v)).join(' + ') || '—' }}</span
+                        >{{ e.name(String(k), 'slots') }} ·
+                        {{ ids.map((v) => e.name(v, 'components')).join(' + ') || '—' }}</span
                       >
                     </div>
                   </td>
                   <td>{{ fmt(row.spent) }}</td>
                   <td class="sim-value">{{ fmt(row.score) }}</td>
                   <td>
-                    <button @click="e.saveCandidate(row)">{{ l('use') }}</button>
+                    <button :disabled="!e.canAdd('loadouts')" @click="e.saveCandidate(row)">
+                      {{ l(e.canAdd('loadouts') ? 'use' : 'catalogFull') }}
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -259,6 +258,7 @@ defineOptions({ name: 'BuildAnalysis' })
           <p class="sim-note">{{ l('matchHint') }}</p>
         </div>
         <template v-if="e.report?.matrix.length">
+          <CatalogPager v-model="page" :pages="pages" :label="l('matrix')" />
           <div class="b-grid-scroll">
             <table class="b-matrix" data-build-matrix>
               <thead>
@@ -269,7 +269,7 @@ defineOptions({ name: 'BuildAnalysis' })
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="a in rows" :key="a.id">
+                <tr v-for="a in visibleRows" :key="a.id">
                   <th>{{ a.name }}</th>
                   <td v-for="b in rows" :key="b.id">
                     <button
@@ -279,8 +279,8 @@ defineOptions({ name: 'BuildAnalysis' })
                       @click="choose(a.id, b.id)"
                     >
                       <strong>{{ percent(cell(a.id, b.id)!.rate) }}</strong>
-                      <small v-if="previous(a.id, b.id)">{{
-                        delta(cell(a.id, b.id)!.rate - previous(a.id, b.id)!.rate, true)
+                      <small v-if="matrix.previous(a.id, b.id)">{{
+                        delta(cell(a.id, b.id)!.rate - matrix.previous(a.id, b.id)!.rate, true)
                       }}</small>
                       <small v-else-if="cell(a.id, b.id)!.draws"
                         >{{ l('draws') }}
@@ -289,7 +289,7 @@ defineOptions({ name: 'BuildAnalysis' })
                     ><span v-else>—</span>
                   </td>
                   <td>
-                    <strong>{{ percent(avg(a.id)) }}</strong>
+                    <strong>{{ percent(matrix.mean(a.id)) }}</strong>
                   </td>
                 </tr>
               </tbody>
@@ -303,13 +303,14 @@ defineOptions({ name: 'BuildAnalysis' })
           </div>
           <section v-if="pair" class="b-card" data-replay>
             <div class="b-line">
-              <h3>{{ e.name(pair.row) }} × {{ e.name(pair.column) }}</h3>
+              <h3>{{ e.name(pair.row, 'loadouts') }} × {{ e.name(pair.column, 'loadouts') }}</h3>
               <strong
                 >{{ pair.wins }} {{ l('wins') }} · {{ pair.draws }} {{ l('draws') }} ·
                 {{ pair.losses }} {{ l('losses') }}</strong
               ><span>{{ l('meanSteps') }} {{ fmt(pair.meanSteps) }}</span>
               <div class="sim-flex" />
               <button @click="choose(pair.column, pair.row)">⇆ {{ l('swap') }}</button>
+              <button @click="inspectMatch(pair)">{{ l('impact') }} →</button>
             </div>
             <div class="b-line">
               <strong>{{ l('trace') }}</strong>
@@ -334,42 +335,28 @@ defineOptions({ name: 'BuildAnalysis' })
                 <span>{{ trace.result.iterations }} {{ l('roundNo') }}</span>
               </template>
             </div>
-            <div v-if="replay?.error" class="b-bad">{{ replay.error }}</div>
+            <div v-if="replayPending" role="status">{{ l('loading') }}…</div>
+            <div v-if="replayError" class="b-bad">{{ replayError }}</div>
             <template v-if="trace">
               <details class="b-choice">
                 <summary>{{ l('bindings') }}</summary>
                 <div class="b-line" v-for="side in ['self', 'other'] as const" :key="side">
                   <strong>{{ l(side) }}</strong>
                   <span v-for="(id, k) in e.doc.bindings[side]" :key="k"
-                    >{{ e.name(id) }} → {{ statNames[k] }} · {{ fmt(trace.inputs[k]) }}</span
+                    >{{ e.name(id, 'attributes') }} → {{ statNames[k] }} ·
+                    {{ fmt(trace.inputs[k]) }}</span
                   >
                 </div>
               </details>
-              <p v-if="trace.result.truncated" class="b-bad">{{ l('traceLimit') }}</p>
-              <div class="sim-scroll">
-                <table class="sim-table">
-                  <thead>
-                    <tr>
-                      <th>{{ l('roundNo') }}</th>
-                      <th>{{ l('step') }}</th>
-                      <th>{{ l('change') }}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="(t, i) in trace.result.trace" :key="i">
-                      <td>{{ t.iteration }}</td>
-                      <td>{{ t.step }}</td>
-                      <td>
-                        <div class="b-line">
-                          <span v-for="(v, k) in t.values" :key="k"
-                            >{{ varName(k) }}　<b class="sim-value">{{ fmt(v) }}</b></span
-                          >
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              <ProcessReplay
+                v-if="proc && e.numerical"
+                :doc="e.numerical"
+                :process="proc"
+                :values="trace.inputs"
+                :seed="trace.seed"
+                :result="trace.result"
+                :draw="trace.draw"
+              />
             </template>
           </section>
         </template>
@@ -408,15 +395,24 @@ defineOptions({ name: 'BuildAnalysis' })
             <p class="sim-note">{{ l('lockedHint') }}</p>
             <div class="b-options">
               <button v-for="f in inactive" :key="f.id" @click="e.go('synergies', f.id)">
-                {{ e.name(f.id) }} · {{ f.value }}
+                {{ e.name(f.id, 'synergies') }} · {{ f.value }}
               </button>
             </div>
           </details>
-          <div class="b-finding" v-for="(f, i) in alerts" :key="i">
+          <CatalogPager v-model="alertPage" :pages="alertPages" :label="l('findings')" />
+          <div class="b-finding" v-for="(f, i) in visibleAlerts" :key="i">
             <strong>{{ l('find.' + f.code) }}</strong
             ><span
-              >{{ f.id === e.doc.id ? e.doc.title : e.name(f.id) }}
-              {{ f.detail ? ' · ' + e.name(f.detail) : '' }}</span
+              >{{ findingName(f) }}
+              {{
+                f.detail
+                  ? ' · ' +
+                    e.name(
+                      f.detail,
+                      ['bound', 'amplified'].includes(f.code) ? 'attributes' : 'loadouts'
+                    )
+                  : ''
+              }}</span
             ><strong v-if="f.value != null">{{
               ['weak', 'dominant', 'common', 'draws', 'stalemate'].includes(f.code)
                 ? percent(f.value)
@@ -442,7 +438,8 @@ defineOptions({ name: 'BuildAnalysis' })
                             : 'board',
                     f.id
                   )
-                  if (e.doc.loadouts.some((v) => v.id === f.id)) e.doc.active = f.id
+                  if (e.page === 'board' && e.doc.loadouts.some((v) => v.id === f.id))
+                    e.doc.active = f.id
                 }
               "
             >

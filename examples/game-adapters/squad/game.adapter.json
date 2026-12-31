@@ -1,0 +1,27 @@
+{
+  "schema": "game-adapter@1",
+  "title": "雪原行军",
+  "genres": ["strategy", "turn"],
+  "bindings": [
+    {
+      "target": "attr.power",
+      "file": "units.csv",
+      "field": "strike"
+    },
+    {
+      "target": "attr.health",
+      "file": "units.csv",
+      "field": "stability"
+    },
+    {
+      "target": "attr.armor",
+      "file": "units.csv",
+      "field": "plating"
+    },
+    {
+      "target": "attr.accuracy",
+      "file": "units.csv",
+      "field": "precision"
+    }
+  ]
+}

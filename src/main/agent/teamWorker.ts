@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path'
 import { validAgentPlan, type AgentPlan } from '@shared/agents'
 import { validateRsiConfig, type RsiConfig, type RsiBudget } from '@shared/rsi'
 import { sanitizeToolCardText } from '@shared/piToolCard'
+import { LiveSteering } from './liveSteering'
 import { clearRsiRun, runRsiLoop } from './rsiLoop'
 import { prepareTeam, runTeamTask, type TeamEvent, type Usage } from './teamTasks'
 
@@ -18,10 +19,12 @@ interface Start {
   budget?: RsiBudget
   resume?: boolean
   progressNotes?: boolean
+  liveSteering?: boolean
 }
 
 const send = (message: object) => process.stdout.write(JSON.stringify(message) + '\n')
 const controller = new AbortController()
+let steering: LiveSteering | undefined
 let pending: { id: string; answer: (allow: boolean) => void } | undefined
 
 function approve(question: string, detail: string, signal: AbortSignal): Promise<boolean> {
@@ -69,8 +72,13 @@ async function run(job: Start) {
     }
     send({ type: 'event', event: e })
   }
+  if (job.liveSteering === true) {
+    steering = new LiveSteering()
+    send({ type: 'steering-ready' })
+  }
   const context = {
     plan,
+    steering,
     workspace,
     objective,
     approve,
@@ -138,6 +146,14 @@ lines.on('line', (line) => {
         lines.close()
         process.stdin.pause()
       })
+  } else if (message?.type === 'steer' && steering && typeof message.id === 'string') {
+    const ok =
+      !controller.signal.aborted &&
+      typeof message.text === 'string' &&
+      message.text.length <= 32000 &&
+      !message.text.includes('\0') &&
+      steering.receive(message.text)
+    send({ type: 'steered', id: message.id, ok })
   } else if (message?.type === 'approval' && pending && pending.id === message.id)
     pending.answer(message.allow === true)
   else if (message?.type === 'cancel') abort()

@@ -1,0 +1,23 @@
+{
+  "power": ["atk", "attack", "attackpower", "baseattack", "baseatk", "攻击", "攻击力", "基础攻击"],
+  "armor": ["def", "defence", "defense", "护甲", "防御", "防御力"],
+  "health": ["hp", "maxhp", "basehp", "maxhealth", "生命", "血量", "生命值", "最大生命值"],
+  "speed": ["movespeed", "spd", "移动速度", "速度"],
+  "range": ["attackrange", "射程", "攻击范围"],
+  "accuracy": ["hitrate", "命中", "命中率", "准确率"],
+  "energy": ["mana", "能量", "体力"],
+  "draw": ["drawcount", "抽牌数"],
+  "window": ["hitwindow", "判定窗口"],
+  "reaction": ["反应时间", "timingoffset"],
+  "acceleration": ["加速度"],
+  "handling": ["操控"],
+  "cost": ["unitcost", "成本", "单价成本"],
+  "price": ["unitprice", "sellprice", "售价", "单价"],
+  "production": ["outputquantity", "产量"],
+  "capital": ["startcash", "初始资金", "本金"],
+  "trust": ["信任度", "信任"],
+  "skill": ["能力"],
+  "reward": ["奖励数量", "rewardamount"],
+  "expense": ["兑换费用"],
+  "stamina": ["恢复量"]
+}

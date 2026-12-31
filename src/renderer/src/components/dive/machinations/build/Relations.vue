@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { isMember } from '@shared/gameAssets/build/kernel'
+import { synergyTargets, type SynergyTarget } from '@shared/gameAssets/build/synergyNetwork'
 import { useBuild } from './state'
 import { fmt } from '../simulation/editor'
 const props = defineProps<{ id: string }>()
@@ -8,17 +8,43 @@ const e = useBuild()
 const { l } = e
 const synergy = computed(() => e.doc.synergies.find((b) => b.id === props.id))
 const match = computed(() => e.resolved?.matches.find((b) => b.id === props.id))
-const members = computed(() =>
+const copies = computed(() => {
+  const counts = new Map<string, number>()
+  for (const id of match.value?.members ?? []) counts.set(id, (counts.get(id) ?? 0) + 1)
+  return counts
+})
+const included = (id: string) => copies.value.has(id)
+const allMembers = computed(() => {
+  if (!synergy.value || !e.kernel) return []
+  const ids = e.kernel.membersFor(props.id)
+  return e.doc.components
+    .filter((c) => ids.has(c.id))
+    .sort((a, b) => Number(included(b.id)) - Number(included(a.id)))
+})
+const targets = computed(() =>
   synergy.value
-    ? e.doc.components
-        .filter((c) => isMember(c, synergy.value!))
-        .sort((a, b) => Number(included(b.id)) - Number(included(a.id)))
+    ? [...synergyTargets(synergy.value, e.resolved?.changes ?? []).values()].sort(
+        (a, b) => Number(b.state === 'applied') - Number(a.state === 'applied')
+      )
     : []
 )
-const included = (id: string) => !!match.value?.members.includes(id)
-const stats = computed(() => [
-  ...new Set(synergy.value?.tiers.flatMap((t) => t.effects.map((m) => m.target)) ?? [])
-])
+const limit = 24
+const members = computed(() => allMembers.value.slice(0, limit))
+const stats = computed(() => targets.value.slice(0, limit))
+function explanation(t: SynergyTarget) {
+  return [
+    e.name(t.id, 'attributes') + ' · ' + l('final') + ' ' + fmt(e.resolved?.attributes[t.id]),
+    ...t.changes.map(
+      (c) =>
+        l('threshold') +
+        ' ' +
+        c.tier +
+        ' · ' +
+        (c.applied ? fmt(c.before) + ' → ' + fmt(c.after) : l('skipped'))
+    ),
+    ...(t.changes.length ? [] : [l('waiting')])
+  ].join('\n')
+}
 const height = computed(() =>
   Math.max(112, Math.max(members.value.length, stats.value.length) * 38 + 6)
 )
@@ -45,6 +71,7 @@ defineOptions({ name: 'BuildRelations' })
           @click="e.go('components', c.id)"
         >
           {{ included(c.id) ? '✓ ' : '' }}{{ c.name }}
+          <strong v-if="(copies.get(c.id) ?? 0) > 1"> ×{{ copies.get(c.id) }}</strong>
         </button>
       </div>
       <svg :viewBox="'0 0 100 ' + height" preserveAspectRatio="none">
@@ -68,18 +95,34 @@ defineOptions({ name: 'BuildRelations' })
       </button>
       <svg :viewBox="'0 0 100 ' + height" preserveAspectRatio="none">
         <path
-          v-for="(id2, i) in stats"
-          :key="id2"
+          v-for="(t, i) in stats"
+          :key="t.id"
+          :data-target="t.id"
           :d="curve(i, 'right')"
-          :class="{ on: match.tiers.length }"
-        />
+          :class="{ on: t.state === 'applied', skipped: t.state === 'skipped' }"
+        >
+          <title>{{ explanation(t) }}</title>
+        </path>
       </svg>
       <div class="b-branch">
-        <button v-for="k in stats" :key="k" :title="e.name(k)" @click="e.go('attributes', k)">
-          {{ e.name(k) }} <strong>{{ fmt(e.resolved?.attributes[k]) }}</strong>
+        <button
+          v-for="t in stats"
+          :key="t.id"
+          :title="explanation(t)"
+          @click="e.go('attributes', t.id)"
+        >
+          {{ e.name(t.id, 'attributes') }}
+          <strong v-if="t.state === 'applied'"
+            >{{ l('final') }} {{ fmt(e.resolved?.attributes[t.id]) }}</strong
+          >
+          <small v-else>{{ l(t.state === 'skipped' ? 'skipped' : 'waiting') }}</small>
         </button>
       </div>
     </div>
+    <button v-if="allMembers.length > limit || targets.length > limit" @click="e.go('network', id)">
+      {{ l('members') }} {{ members.length }} / {{ allMembers.length }} · {{ l('attributes') }}
+      {{ stats.length }} / {{ targets.length }} · {{ l('network') }} ↗
+    </button>
   </div>
 </template>
 <style scoped>
@@ -112,6 +155,10 @@ defineOptions({ name: 'BuildRelations' })
 }
 .b-network path.on {
   stroke: var(--sim-accent);
+}
+.b-network path.skipped {
+  stroke: var(--sim-warn);
+  stroke-dasharray: 3 4;
 }
 .b-branch,
 .b-center {

@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+
+    <script>
+      // 提前应用本地主题选择，避免加载闪烁
+      ;(function () {
+        try {
+          var pref = localStorage.getItem('site.theme')
+          if (
+            pref !== 'light' &&
+            (pref === 'dark' || pref == null || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches))
+          ) {
+            document.documentElement.classList.add('dark')
+          }
+        } catch (e) {}
+      })()
+    </script>
+    <title>在 AI 对话中使用 SSH 远程工作目录 · AI Art Engine</title>
+    <meta name="description" content="在 AI Art Engine 中手动添加 SSH 主机或导入 OpenSSH 配置，核验指纹，浏览 SFTP 目录。先以只读权限验证工程，再按需审批文件写入和远程命令。" />
+    <meta name="keywords" content="AI 对话, SSH 主机导入, 远程工作目录, 只读权限, OpenSSH, SFTP, SSH Agent, AI Art Engine" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <link rel="canonical" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.html" />
+    <meta property="og:site_name" content="AI Art Engine" />
+    <meta property="og:type" content="article" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:title" content="在 AI 对话中使用 SSH 远程工作目录 · AI Art Engine" />
+    <meta
+      property="og:description"
+      content="在 AI Art Engine 中手动添加 SSH 主机或导入 OpenSSH 配置，核验指纹，浏览 SFTP 目录。先以只读权限验证工程，再按需审批文件写入和远程命令。"
+    />
+    <meta property="og:url" content="https://justin-sky.github.io/ai-art-engine/guide-ssh.html" />
+    <meta property="og:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ssh-chat-zh.webp" />
+    <meta property="og:image:width" content="1174" />
+    <meta property="og:image:height" content="780" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="在 AI 对话中使用 SSH 远程工作目录 · AI Art Engine" />
+    <meta
+      name="twitter:description"
+      content="在 AI Art Engine 中手动添加 SSH 主机或导入 OpenSSH 配置，核验指纹，浏览 SFTP 目录。先以只读权限验证工程，再按需审批文件写入和远程命令。"
+    />
+    <meta name="twitter:image" content="https://justin-sky.github.io/ai-art-engine/assets/imgs/ssh-chat-zh.webp" />
+    <link rel="alternate" hreflang="zh-CN" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.html" />
+    <link rel="alternate" hreflang="en" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.en.html" />
+    <link rel="alternate" hreflang="x-default" href="https://justin-sky.github.io/ai-art-engine/guide-ssh.html" />
+    <link rel="icon" href="assets/logo-mark.png" type="image/png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="manual.css?v=20261009d" />
+    <link rel="stylesheet" href="site.css?v=20261111a" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "TechArticle",
+            "headline": "在 AI 对话中使用 SSH 远程工作目录 · AI Art Engine",
+            "description": "在 AI Art Engine 中手动添加 SSH 主机或导入 OpenSSH 配置，核验指纹，浏览 SFTP 目录。先以只读权限验证工程，再按需审批文件写入和远程命令。",
+            "inLanguage": "zh-CN",
+            "url": "https://justin-sky.github.io/ai-art-engine/guide-ssh.html",
+            "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/guide-ssh.html",
+            "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/ssh-chat-zh.webp",
+            "dateModified": "2026-12-31",
+            "author": {
+              "@type": "Organization",
+              "name": "AI Art Engine",
+              "url": "https://justin-sky.github.io/ai-art-engine/"
+            },
+            "publisher": {
+              "@type": "Organization",
+              "name": "AI Art Engine",
+              "url": "https://justin-sky.github.io/ai-art-engine/",
+              "logo": {
+                "@type": "ImageObject",
+                "url": "https://justin-sky.github.io/ai-art-engine/assets/logo-mark.png"
+              }
+            }
+          },
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "首页",
+                "item": "https://justin-sky.github.io/ai-art-engine/"
+              },
+              {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "在 AI 对话中使用 SSH 远程工作目录",
+                "item": "https://justin-sky.github.io/ai-art-engine/guide-ssh.html"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#manual">跳到正文</a>
+
+    <header class="top">
+      <a class="brand" href="index.html">
+        <img src="assets/logo-mark.png" alt="" width="30" height="30" />
+        <span>AI Art Engine</span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="quickstart.html">快速上手</a>
+        <a href="manual.html">使用手册</a>
+        <div class="nav-drop">
+          <button type="button" class="nav-drop-btn is-active" aria-haspopup="true">
+            教程<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+          <div class="nav-drop-menu">
+            <a href="guide-short-video.html"><strong>短剧教程</strong><span>分镜 · 定妆 · 审核 · 动态视频</span></a>
+            <a href="guide-video.html"><strong>视频教程</strong><span>自由画布与参考视频</span></a>
+            <a href="guide-comfyui.html"><strong>ComfyUI 教程</strong><span>API 2 与 comfy-api-proxy</span></a>
+            <a href="guide-newapi.html"><strong>NewAPI 教程</strong><span>自建中转网关接入</span></a>
+            <a href="guide-mcp.html"><strong>MCP 接入</strong><span>Claude Code / Codex 驱动应用</span></a>
+            <a href="guide-ssh.html" aria-current="page"><strong>SSH 工作目录</strong><span>在 AI 对话中访问远程工程</span></a>
+            <a href="guide-gameplay.html"><strong>可玩 HTML</strong><span>生成可交互的玩法原型</span></a>
+            <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>B 站视频教程</strong><span>视频演示与更新解读</span></a>
+          </div>
+        </div>
+        <a href="developers.html">开发者</a>
+        <a href="https://github.com/Justin-sky/ai-art-engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新日志</a>
+        <a href="index.html#download">下载</a>
+        <a class="nav-src" href="https://github.com/Justin-sky/ai-art-engine" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.070 3.633 17.700 3.633 17.700c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.070 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.760-1.605-2.665-.3-5.466-1.332-5.466-5.930 0-1.310.465-2.380 1.235-3.220-.135-.303-.540-1.523.105-3.176 0 0 1.005-.322 3.300 1.230.960-.267 1.980-.399 3.000-.405 1.020.006 2.040.138 3.000.405 2.280-1.552 3.285-1.230 3.285-1.230.645 1.653.240 2.873.120 3.176.765.840 1.230 1.910 1.230 3.220 0 4.610-2.805 5.625-5.475 5.920.420.360.810 1.096.810 2.220 0 1.606-.015 2.896-.015 3.286 0 .315.210.690.825.570C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>GitHub</a>
+      </nav>
+      <a class="nav-lang" href="guide-ssh.en.html" hreflang="en" lang="en">EN</a>
+      <button class="theme-toggle" type="button" aria-label="切换主题">◐</button>
+      <details class="mobile-menu">
+        <summary aria-label="打开导航菜单"><span aria-hidden="true">☰</span> 菜单</summary>
+        <nav class="mobile-nav" aria-label="移动端导航">
+          <p class="mobile-group">文档</p>
+          <a href="index.html">首页</a>
+          <a href="quickstart.html">快速上手</a>
+          <a href="manual.html">使用手册</a>
+          <a href="developers.html">开发者文档</a>
+          <p class="mobile-group">专题教程</p>
+          <a href="guide-short-video.html">短剧教程</a>
+          <a href="guide-video.html">视频教程</a>
+          <a href="guide-comfyui.html">ComfyUI 教程</a>
+          <a href="guide-newapi.html">NewAPI 教程</a>
+          <a href="guide-mcp.html">MCP 接入</a>
+          <a href="guide-ssh.html" aria-current="page">SSH 工作目录</a>
+          <a href="guide-gameplay.html">可玩 HTML</a>
+          <p class="mobile-group">社区</p>
+          <a href="index.html#download">下载</a>
+          <a href="https://github.com/Justin-sky/ai-art-engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新日志</a>
+          <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer">bilibili</a>
+          <a href="https://gitee.com/beijing_blue_whale_era_zhangjian/ai-art-engine" target="_blank" rel="noopener noreferrer">Gitee</a>
+          <a href="https://github.com/Justin-sky/ai-art-engine" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </details>
+    </header>
+
+    <div class="manual-shell">
+      <aside class="toc" aria-label="目录">
+        <h2>目录</h2>
+        <ol>
+          <li><a href="#start">添加 SSH 工作目录</a></li>
+          <li><a href="#hosts">手动添加或导入主机</a></li>
+          <li><a href="#trust">核对指纹</a></li>
+          <li><a href="#directory">选择远程目录</a></li>
+          <li><a href="#verify">验证只读访问</a></li>
+          <li><a href="#permissions">审批写入和命令</a></li>
+          <li><a href="#faq">常见问题</a></li>
+        </ol>
+        <p><a href="manual-workspace.html#ssh-workspaces">← 使用手册 · SSH 工作目录</a></p>
+      </aside>
+
+      <article class="manual" id="manual">
+        <header class="manual-hero">
+          <p class="eyebrow">AI 对话 · SSH / SFTP</p>
+          <h1>把远程目录设为 AI 对话的工作目录</h1>
+          <p class="lede">项目在服务器上，也可以直接让 AI 查找文件、解释代码。本教程用只读权限打开 <code>/home/dev/projects/SkyForce</code>，再用一条提问验证连接。</p>
+        </header>
+
+        <section id="start">
+          <h2>1. 在 AI 对话中添加 SSH 工作目录</h2>
+          <p>在桌面端展开 <strong>AI 对话</strong> 的左侧栏，点击 <strong>工程列表</strong> 右边带加号的文件夹，选择 <strong>添加 SSH 远程目录</strong>。如果已有主机，选中后可直接<a href="#directory">选择目录</a>。</p>
+          <figure class="shot" style="max-width: 250px">
+            <img src="assets/imgs/ssh-menu-zh.webp" width="236" height="112" alt="工程列表的文件夹加号下有添加本地目录和添加 SSH 远程目录两个选项" loading="lazy" />
+            <figcaption>选择下方的 SSH 选项。</figcaption>
+          </figure>
+          <p>准备好可直连、支持 SFTP 的 SSH 账号和远程目录的绝对路径。服务器需要使用 <code>/home/dev</code> 这样的 POSIX 路径，无需安装 AI Art Engine。对话还需要<a href="quickstart.html#step-model">配置文本模型</a>。</p>
+          <div class="tip">截图使用示例数据。将 <code>build.example</code>、<code>dev</code> 和示例路径换成自己的信息。请在主机表单中填写凭据，别把密码、私钥或口令发给 AI。</div>
+        </section>
+
+        <section id="hosts">
+          <h2>2. 手动添加或导入 SSH 主机</h2>
+          <p>两种方式任选一种。以后可以在 <strong>设置 → SSH 主机</strong> 中测试、编辑和删除主机。</p>
+          <h3 id="manual-host">手动添加主机</h3>
+          <ol>
+            <li>点 <strong>手动添加主机</strong>，填写便于辨认的别名，如 <code>dev-server</code>。主机地址填域名或 IP，端口默认是 <code>22</code>。用户名填服务器上的登录账号。</li>
+            <li>已有密钥加载到本机 <strong>SSH Agent</strong> 时可直接选择它。也可以选择本机 <strong>私钥文件</strong> 并按需填写口令，或选择 <strong>密码</strong>。</li>
+            <li>点 <strong>测试连接</strong>，按<a href="#trust">下一节</a>核对指纹。看到「连接成功，SFTP 可用」后，点 <strong>保存并选择</strong>。在设置页中按钮名为「保存」。</li>
+          </ol>
+          <figure class="shot" style="max-width: 570px">
+            <img src="assets/imgs/ssh-host-zh.webp" width="556" height="601" alt="添加 SSH 主机，示例别名 dev-server，已通过连接测试" loading="lazy" />
+            <figcaption>手动添加时，别名供自己识别，主机地址和用户名用于连接。</figcaption>
+          </figure>
+          <h3 id="import">从 SSH 配置导入</h3>
+          <ol>
+            <li>点 <strong>从 SSH 配置导入</strong>，应用会读取本机 <code>~/.ssh/config</code>。Windows 默认文件是 <code>%USERPROFILE%\.ssh\config</code>。也可以点 <strong>选择配置文件</strong> 打开其他 OpenSSH 配置。</li>
+            <li>核对别名、地址、端口和用户名，勾选一台或多台主机，再点 <strong>导入已选</strong>。如需先调整某台主机的认证方式，点该行的 <strong>检查并编辑</strong>，修改后单独保存。</li>
+            <li>回到主机下拉框选中目标主机，点 <strong>测试连接</strong>。导入本身不会发起连接，也不会覆盖同名主机。</li>
+          </ol>
+          <figure class="shot" style="max-width: 570px">
+            <img src="assets/imgs/ssh-import-zh.webp" width="556" height="414" alt="从配置文件中勾选 backup 和 staging 两台主机" loading="lazy" />
+            <figcaption>已有配置时可批量导入，列表会显示每台主机的认证方式。</figcaption>
+          </figure>
+          <details class="trouble">
+            <summary>配置里哪些字段会生效？</summary>
+            <div class="trouble-body">
+              <p>下面的示例会导入一台名为 <code>dev-server</code> 的主机。配置只写私钥路径，不要写私钥内容。</p>
+              <pre><code>Host dev-server
+    HostName build.example
+    User dev
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519</code></pre>
+              <p>应用读取具名 <code>Host</code>、<code>HostName</code>、<code>User</code>、<code>Port</code> 和首个适用的 <code>IdentityFile</code>。通配符可提供默认值。应用不执行配置命令，不展开 <code>Include</code> 或 <code>Match</code> 条件，跳过需要 <code>ProxyJump</code> 或 <code>ProxyCommand</code> 的条目。</p>
+            </div>
+          </details>
+        </section>
+
+        <section id="trust">
+          <h2>3. 首次连接时核对指纹</h2>
+          <p>向服务器管理员单独获取主机密钥的 SHA256 指纹。核对弹窗中的主机、端口和完整指纹，确认一致后再点 <strong>信任并连接</strong>。不一致或暂时无法核实时，请取消连接。</p>
+          <p>私钥文件留在本机，应用只保存其路径。密码和私钥口令由系统加密保存。如果系统安全存储不可用，应用会拒绝保存这些凭据。</p>
+        </section>
+
+        <section id="directory">
+          <h2>4. 通过 SFTP 选择远程目录</h2>
+          <ol>
+            <li>将路径栏留空，点 <strong>浏览</strong> 从远程主目录开始。逐层点击 <code>projects</code> 和 <code>SkyForce</code>。也可直接输入绝对路径 <code>/home/dev/projects/SkyForce</code>。</li>
+            <li>确认路径栏最后一级是 <code>SkyForce</code>。<strong>路径栏里的目录就是将要打开的目录</strong>。看到文件夹出现在列表里时，还需要点进去。</li>
+            <li>保持默认的 <strong>只读</strong>，点 <strong>设为工作目录</strong>。在对话顶部核对主机别名、权限和完整路径。</li>
+          </ol>
+          <figure class="shot" style="max-width: 570px">
+            <img src="assets/imgs/ssh-directory-zh.webp" width="556" height="569" alt="路径栏为 /home/dev/projects，列表中可点击 SkyForce，权限为只读" loading="lazy" />
+            <figcaption>此时仍在 projects。点击 SkyForce，确认路径更新后再设为工作目录。</figcaption>
+          </figure>
+        </section>
+
+        <section id="verify">
+          <h2>5. 发一条只读请求，核对结果</h2>
+          <p>选择一个已配置的文本模型，使用 <strong>Craft</strong> 模式发送下面的请求。Ask 模式不会调用文件工具。</p>
+          <pre><code>列出当前工作目录下第一层的文件和文件夹。
+如果有 README.md，读取开头 10 行并概括项目用途。
+只报告实际读到的内容，不修改文件，也不执行命令。</code></pre>
+          <p>将回复中的文件名与服务器上的目录对照。即使同名工程也可以通过顶部的主机和完整路径区分。下次从工程列表打开该会话即可继续。若要回到本机，选择本地工程或点文件夹加号 → <strong>添加本地目录</strong>。</p>
+          <figure class="shot" style="max-width: 1188px">
+            <img src="assets/imgs/ssh-chat-zh.webp" width="1174" height="780" alt="对话顶部显示 dev-server、只读和 /home/dev/projects/SkyForce" loading="lazy" />
+            <figcaption>选中后，工程列表显示 SSH 标签。图中还未配置文本模型，发送前请先选好模型。</figcaption>
+          </figure>
+        </section>
+
+        <section id="permissions">
+          <h2>6. 需要写入时怎样操作</h2>
+          <p>重新添加同一目录并选择 <strong>允许修改</strong>，工程列表中会出现独立入口。原先的只读会话保留原权限。普通对话写入前会展示差异，每条远程命令都需要单独确认。可以先试一条小改动。</p>
+          <pre><code>如果 docs/ssh-check.md 不存在，请新建它，只写一行“远程目录已连接”。
+写入前展示差异，等我确认。若文件已存在，保持原样。</code></pre>
+          <div class="tip"><strong>批准命令前请检查完整内容。</strong>远程命令需要 <code>sh</code>，以 SSH 账号权限从所选目录启动，可能访问该账号有权访问的其他路径。连接中断时先核实执行结果，再决定是否重试。</div>
+          <p>文件留在服务器上。对话按需把文件片段和工具输出交给所选模型或代理。请使用权限合适的账号。SSH 目录不提供本地 Git 工作树、画布、技能或本地文件预览。</p>
+        </section>
+
+        <section id="faq">
+          <h2>常见问题</h2>
+          <details class="trouble">
+            <summary>导入列表里没有我的主机</summary>
+            <div class="trouble-body"><p>检查选中的文件是否包含具名 <code>Host</code>，以及该条目是否依赖跳板机或其他配置文件。若确认可以直连，可<a href="#manual-host">手动添加</a>。需要跳板机的连接暂不支持。</p></div>
+          </details>
+          <details class="trouble">
+            <summary>能登录终端，但浏览目录失败</summary>
+            <div class="trouble-body"><p>点「测试连接」确认 SFTP 可用。再检查账号是否能读取目标目录、路径大小写是否匹配。输入实际目录的绝对路径，避开符号链接和文件系统根目录 <code>/</code>。</p></div>
+          </details>
+          <details class="trouble">
+            <summary>指纹改变，或旧会话提示授权已失效</summary>
+            <div class="trouble-body"><p>指纹变化会阻止连接。先向管理员核实新指纹。只有确认主机已更换密钥，才应移除该地址和端口的旧记录并重新添加。更改主机地址、端口、用户名或删除主机会使原授权失效。历史消息仍可查看，重新添加目录即可开始新会话。断线不会改用本地目录。</p></div>
+          </details>
+          <details class="trouble">
+            <summary>可以读取，为什么不能覆盖文件？</summary>
+            <div class="trouble-body"><p>检查对话顶部是否为「允许修改」、当前模式和工作流步骤是否允许写入，以及账号的目录权限。文件工具支持不超过 256 KiB 的 UTF-8 文本。覆盖文件需要服务器支持 OpenSSH 原子重命名。文件在审批期间发生变化时，请重新读取并审核差异。</p></div>
+          </details>
+        </section>
+        <nav class="doc-pager" aria-label="文档导航">
+          <a href="manual-setup.html#ssh-hosts">
+            <span class="pager-dir">相关设置</span>
+            <span class="pager-title">← SSH 主机</span>
+          </a>
+          <a href="manual-workspace.html#agent-workflows">
+            <span class="pager-dir">下一步</span>
+            <span class="pager-title">多 Agent 工作流 →</span>
+          </a>
+        </nav>
+      </article>
+    </div>
+
+    <footer class="foot">
+      <div class="foot-grid">
+        <div class="foot-about-col">
+          <a class="foot-brand" href="index.html">
+            <img src="assets/logo-mark.png" alt="" width="22" height="22" />
+            AI Art Engine
+          </a>
+          <p class="foot-about">本地优先的 Agent 原生 AI 美术资产引擎。工程与素材保存在本机，模型使用你自己的密钥。</p>
+        </div>
+        <nav class="foot-col" aria-label="文档">
+          <h4>文档</h4>
+          <ul>
+            <li><a href="quickstart.html">快速上手</a></li>
+            <li><a href="manual.html">使用手册</a></li>
+            <li><a href="developers.html">开发者文档</a></li>
+            <li><a href="https://github.com/Justin-sky/ai-art-engine/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新日志</a></li>
+          </ul>
+        </nav>
+        <nav class="foot-col" aria-label="专题教程">
+          <h4>专题教程</h4>
+          <ul>
+            <li><a href="guide-short-video.html">短剧教程</a></li>
+            <li><a href="guide-video.html">视频教程</a></li>
+            <li><a href="guide-comfyui.html">ComfyUI 教程</a></li>
+            <li><a href="guide-newapi.html">NewAPI 教程</a></li>
+            <li><a href="guide-mcp.html">MCP 接入</a></li>
+            <li><a href="guide-ssh.html">SSH 工作目录</a></li>
+            <li><a href="guide-gameplay.html">可玩 HTML</a></li>
+          </ul>
+        </nav>
+        <nav class="foot-col" aria-label="社区">
+          <h4>社区</h4>
+          <ul>
+            <li><a href="index.html#download">下载</a></li>
+            <li><a href="https://github.com/Justin-sky/ai-art-engine" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+            <li><a href="https://gitee.com/beijing_blue_whale_era_zhangjian/ai-art-engine" target="_blank" rel="noopener noreferrer">Gitee</a></li>
+            <li><a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer">bilibili</a></li>
+            <li><a href="https://github.com/Justin-sky/ai-art-engine/issues" target="_blank" rel="noopener noreferrer">问题反馈</a></li>
+          </ul>
+        </nav>
+      </div>
+      <div class="foot-bottom">
+        <span>© 2026 AI Art Engine · GPL-3.0</span>
+        <span>文档以最新版应用内界面为准</span>
+      </div>
+    </footer>
+    <script>
+      document.querySelectorAll('.mobile-nav a').forEach((link) => {
+        link.addEventListener('click', () => link.closest('.mobile-menu')?.removeAttribute('open'))
+      })
+    </script>
+    <script>
+      // 主题切换：跟随系统 → 浅色 → 深色
+      ;(function () {
+        var KEY = 'site.theme'
+        var btn = document.querySelector('.theme-toggle')
+        if (!btn) return
+        var root = document.documentElement
+        var en = (root.getAttribute('lang') || '').indexOf('en') === 0
+        var query = window.matchMedia('(prefers-color-scheme: dark)')
+        var META = {
+          auto: { icon: '◐', label: en ? 'Theme: system' : '主题：跟随系统' },
+          light: { icon: '☀', label: en ? 'Theme: light' : '主题：浅色' },
+          dark: { icon: '☾', label: en ? 'Theme: dark' : '主题：深色' }
+        }
+        function readPref() {
+          try {
+            var v = localStorage.getItem(KEY)
+            return v === 'light' || v === 'dark' || v === 'auto' ? v : 'dark'
+          } catch (e) { return 'auto' }
+        }
+        function apply() {
+          var pref = readPref()
+          root.classList.toggle('dark', pref === 'dark' || (pref !== 'light' && query.matches))
+          root.classList.toggle('light', pref === 'light')
+          var meta = META[pref]
+          btn.textContent = meta.icon
+          btn.title = meta.label + (en ? ' (click to switch)' : '（点击切换）')
+          btn.setAttribute('aria-label', meta.label)
+        }
+        query.addEventListener('change', apply)
+        btn.addEventListener('click', function () {
+          var cur = readPref()
+          var next = cur === 'dark' ? 'light' : cur === 'light' ? 'auto' : 'dark'
+          try { localStorage.setItem(KEY, next) } catch (e) {}
+          apply()
+        })
+        apply()
+      })()
+    </script>
+      <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
+  </body>
+</html>

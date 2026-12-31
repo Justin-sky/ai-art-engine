@@ -75,7 +75,7 @@
             "url": "https://justin-sky.github.io/ai-art-engine/manual-workspace.html",
             "mainEntityOfPage": "https://justin-sky.github.io/ai-art-engine/manual-workspace.html",
             "image": "https://justin-sky.github.io/ai-art-engine/assets/imgs/workflow-10-zh.webp",
-            "dateModified": "2026-12-29",
+            "dateModified": "2026-12-31",
             "author": {
               "@type": "Organization",
               "name": "AI Art Engine",
@@ -145,6 +145,7 @@
             <a href="guide-comfyui.html"><strong>ComfyUI 教程</strong><span>API 2 与 comfy-api-proxy</span></a>
             <a href="guide-newapi.html"><strong>NewAPI 教程</strong><span>自建中转网关接入</span></a>
             <a href="guide-mcp.html"><strong>MCP 接入</strong><span>Claude Code / Codex 驱动应用</span></a>
+            <a href="guide-ssh.html"><strong>SSH 工作目录</strong><span>在 AI 对话中访问远程工程</span></a>
             <a href="guide-gameplay.html"><strong>可玩 HTML</strong><span>生成可交互的玩法原型</span></a>
             <a href="https://space.bilibili.com/3707036976024122" target="_blank" rel="noopener noreferrer"><strong>B 站视频教程</strong><span>视频演示与更新解读</span></a>
           </div>
@@ -170,6 +171,7 @@
           <a href="guide-comfyui.html">ComfyUI 教程</a>
           <a href="guide-newapi.html">NewAPI 教程</a>
           <a href="guide-mcp.html">MCP 接入</a>
+          <a href="guide-ssh.html">SSH 工作目录</a>
           <a href="guide-gameplay.html">可玩 HTML</a>
           <p class="mobile-group">社区</p>
           <a href="index.html#download">下载</a>
@@ -189,6 +191,7 @@
           <li><a href="#workspace">5. 工作区</a></li>
           <li><a href="#ai-chat">5.5 ◈ AI 对话与多工程侧栏</a></li>
           <li><a href="#agent-workflows">5.5.1 多 Agent 工作流与跨项目收藏</a></li>
+          <li><a href="#ssh-workspaces">5.5.2 SSH 远程工作目录</a></li>
           <li><a href="#skills">5.6 技能（Skills）</a></li>
           <li><a href="#marketplace">5.7 技能市场</a></li>
           <li><a href="#schedules">5.8 定时任务（24h 自动化）</a></li>
@@ -351,6 +354,15 @@
             <strong>用 Bot 跟进进度。</strong>在「设置 → Bot 接入」中可以分别开启任务通知和远程会话。通过私聊查进度或发送任务时，仍需在桌面端处理写入审批。
           </div>
 
+          <h3 id="ssh-workspaces">5.5.2 SSH 远程工作目录</h3>
+          <p>在 <strong>AI 对话 → 工程列表</strong> 点击文件夹加号，选择 <strong>添加 SSH 远程目录</strong>。选取或<a href="manual-setup.html#ssh-hosts">添加 SSH 主机</a>，浏览目录或输入远程绝对路径。确认路径栏和访问权限，再点 <strong>设为工作目录</strong>。<a href="guide-ssh.html">查看完整图文教程</a>。</p>
+          <ul>
+            <li><strong>只读</strong> 是默认权限。AI 可以通过 SFTP 列目录、读取和搜索文本。Ask 模式不使用文件工具。</li>
+            <li><strong>允许修改</strong> 时，普通对话会先展示文件差异，每条远程命令单独确认。命令以 SSH 账号权限运行，可能访问工程以外的路径。本机的「完全访问」不会扩大远程权限。</li>
+            <li>同一目录可以分别添加为只读和可写工程。在顶栏核对主机、权限和路径。切换工程不会改变已排队任务的目标。若连接失败，任务停止，应用不会回退到本地目录。</li>
+          </ul>
+          <p>SSH 工程不创建本地 Git 工作树，也不挂载本地画布、技能和预览。选择本地工程即可恢复这些工具。需要排查问题时请看<a href="guide-ssh.html#faq">连接和权限说明</a>。</p>
+
           <h3 id="skills">5.6 技能（Skills）</h3>
           <p>
             AI 对话的 Agent 携带一套<strong>创作技能</strong>（来自应用内置的分镜 / 数值 / 导演台专业规范，对话时自动注入）；
@@ -487,6 +499,7 @@
             <li><a href="guide-comfyui.html">ComfyUI 教程</a></li>
             <li><a href="guide-newapi.html">NewAPI 教程</a></li>
             <li><a href="guide-mcp.html">MCP 接入</a></li>
+            <li><a href="guide-ssh.html">SSH 工作目录</a></li>
             <li><a href="guide-gameplay.html">可玩 HTML</a></li>
           </ul>
         </nav>
@@ -657,7 +670,7 @@
         applyTheme()
       }
     </script>
-      <script src="site-search.js?v=20261009d" defer></script>
-    <script src="site-enhance.js?v=20261009d" defer></script>
+      <script src="site-search.js?v=20261231a" defer></script>
+    <script src="site-enhance.js?v=20261231a" defer></script>
   </body>
 </html>

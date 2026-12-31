@@ -1,0 +1,346 @@
+{
+  "schema": "build@1",
+  "id": "foundry",
+  "title": "熔炉竞技场 · 三流派",
+  "revision": "1",
+  "attributes": [
+    {
+      "id": "power",
+      "name": "攻击",
+      "value": 14,
+      "min": 0
+    },
+    {
+      "id": "guard",
+      "name": "防御",
+      "value": 5,
+      "min": 0
+    },
+    {
+      "id": "life",
+      "name": "生命",
+      "value": 90,
+      "min": 0
+    },
+    {
+      "id": "chance",
+      "name": "暴击率",
+      "value": 10,
+      "min": 0,
+      "max": 100,
+      "unit": "%"
+    }
+  ],
+  "slots": [
+    {
+      "id": "weapon",
+      "name": "武器",
+      "capacity": 1,
+      "min": 1
+    },
+    {
+      "id": "relic",
+      "name": "饰品",
+      "capacity": 2,
+      "min": 1
+    }
+  ],
+  "components": [
+    {
+      "id": "spear",
+      "name": "赤焰枪",
+      "tags": ["烈焰"],
+      "slots": ["weapon"],
+      "limit": 1,
+      "cost": 3,
+      "effects": [
+        {
+          "target": "power",
+          "op": "add",
+          "amount": 5
+        }
+      ]
+    },
+    {
+      "id": "blade",
+      "name": "回旋刃",
+      "tags": ["迅捷"],
+      "slots": ["weapon"],
+      "limit": 1,
+      "cost": 3,
+      "effects": [
+        {
+          "target": "chance",
+          "op": "add",
+          "amount": 24
+        }
+      ]
+    },
+    {
+      "id": "hammer",
+      "name": "裂地锤",
+      "tags": ["坚守"],
+      "slots": ["weapon"],
+      "limit": 1,
+      "cost": 3,
+      "effects": [
+        {
+          "target": "guard",
+          "op": "add",
+          "amount": 4
+        },
+        {
+          "target": "power",
+          "op": "add",
+          "amount": 2
+        }
+      ]
+    },
+    {
+      "id": "crest",
+      "name": "燃羽徽章",
+      "tags": ["烈焰", "迅捷"],
+      "slots": ["relic"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "target": "chance",
+          "op": "add",
+          "amount": 9
+        }
+      ]
+    },
+    {
+      "id": "helm",
+      "name": "山岩盔",
+      "tags": ["坚守"],
+      "slots": ["relic"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "target": "life",
+          "op": "add",
+          "amount": 20
+        }
+      ],
+      "excludes": ["wing"]
+    },
+    {
+      "id": "heart",
+      "name": "炽心石",
+      "tags": ["烈焰", "坚守"],
+      "slots": ["relic"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "target": "power",
+          "op": "add",
+          "amount": 2
+        }
+      ]
+    },
+    {
+      "id": "wing",
+      "name": "风翼",
+      "tags": ["迅捷"],
+      "slots": ["relic"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "target": "chance",
+          "op": "add",
+          "amount": 15
+        },
+        {
+          "target": "power",
+          "op": "add",
+          "amount": 1
+        }
+      ]
+    }
+  ],
+  "synergies": [
+    {
+      "id": "emberBond",
+      "name": "熔火共鸣",
+      "tags": ["烈焰"],
+      "members": [],
+      "match": "any",
+      "scope": "selected",
+      "stack": "all",
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "target": "power",
+              "op": "percent",
+              "amount": 20
+            }
+          ]
+        },
+        {
+          "count": 3,
+          "effects": [
+            {
+              "target": "chance",
+              "op": "add",
+              "amount": 16
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stoneBond",
+      "name": "磐石共鸣",
+      "tags": ["坚守"],
+      "members": [],
+      "match": "any",
+      "scope": "selected",
+      "stack": "all",
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "target": "guard",
+              "op": "add",
+              "amount": 3
+            }
+          ]
+        },
+        {
+          "count": 3,
+          "effects": [
+            {
+              "target": "life",
+              "op": "percent",
+              "amount": 15
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "galeBond",
+      "name": "疾风共鸣",
+      "tags": ["迅捷"],
+      "members": [],
+      "match": "any",
+      "scope": "selected",
+      "stack": "all",
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "target": "power",
+              "op": "add",
+              "amount": 3
+            }
+          ]
+        },
+        {
+          "count": 3,
+          "effects": [
+            {
+              "target": "chance",
+              "op": "add",
+              "amount": 22
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "ember",
+      "name": "熔火流",
+      "tags": ["烈焰"],
+      "match": "any",
+      "min": 2
+    },
+    {
+      "id": "stone",
+      "name": "磐石流",
+      "tags": ["坚守"],
+      "match": "any",
+      "min": 2
+    },
+    {
+      "id": "gale",
+      "name": "疾风流",
+      "tags": ["迅捷"],
+      "match": "any",
+      "min": 2
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "blaze",
+      "name": "炽焰突袭",
+      "picks": {
+        "weapon": ["spear"],
+        "relic": ["crest", "heart"]
+      }
+    },
+    {
+      "id": "wall",
+      "name": "重甲反击",
+      "picks": {
+        "weapon": ["hammer"],
+        "relic": ["helm", "heart"]
+      }
+    },
+    {
+      "id": "wind",
+      "name": "疾风连击",
+      "picks": {
+        "weapon": ["blade"],
+        "relic": ["wing", "crest"]
+      }
+    },
+    {
+      "id": "mixed",
+      "name": "战地斥候",
+      "picks": {
+        "weapon": ["spear"],
+        "relic": ["wing", "crest"]
+      },
+      "archetype": "gale"
+    }
+  ],
+  "active": "blaze",
+  "budget": 5,
+  "score": "power*(1+chance/100)+life/10+guard",
+  "settings": {
+    "seed": 2026,
+    "runs": 128,
+    "limit": 10000,
+    "top": 8,
+    "alertRate": 0.7,
+    "alertFactor": 8
+  },
+  "bindings": {
+    "process": "arena",
+    "self": {
+      "powerA": "power",
+      "guardA": "guard",
+      "lifeA": "life",
+      "chanceA": "chance"
+    },
+    "other": {
+      "powerB": "power",
+      "guardB": "guard",
+      "lifeB": "life",
+      "chanceB": "chance"
+    },
+    "draw": "hpA==hpB"
+  }
+}

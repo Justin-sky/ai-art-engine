@@ -1,0 +1,956 @@
+{
+  "schema": "build@1",
+  "id": "cultivationQA",
+  "title": "寻道大千玩法验收 · 模拟构筑",
+  "revision": "qa-1",
+  "notes": "按公开玩法设计的验收假设。非游戏原始数据。灵兽永久解锁和精怪收集使用独立图鉴印记，四格血脉合并计数。",
+  "attributes": [
+    {
+      "id": "atk",
+      "name": "攻击",
+      "value": 130,
+      "min": 0,
+      "evidence": "assumed"
+    },
+    {
+      "id": "def",
+      "name": "防御",
+      "value": 52,
+      "min": 0,
+      "evidence": "assumed"
+    },
+    {
+      "id": "life",
+      "name": "生命",
+      "value": 1090,
+      "min": 1,
+      "evidence": "assumed"
+    },
+    {
+      "id": "crit",
+      "name": "暴击",
+      "value": 9,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "combo",
+      "name": "连击",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiEvade",
+      "name": "抗闪避",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "evade",
+      "name": "闪避",
+      "value": 8,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "counter",
+      "name": "反击",
+      "value": 7,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "stun",
+      "name": "击晕",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiCrit",
+      "name": "抗暴击",
+      "value": 6,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiCombo",
+      "name": "抗连击",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiCounter",
+      "name": "抗反击",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "antiStun",
+      "name": "抗击晕",
+      "value": 5,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "pet",
+      "name": "灵兽倍率",
+      "value": 0,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    },
+    {
+      "id": "heal",
+      "name": "濒危回复",
+      "value": 0,
+      "min": 0,
+      "unit": "%",
+      "max": 100,
+      "evidence": "assumed"
+    }
+  ],
+  "slots": [
+    {
+      "id": "weapon",
+      "name": "兵器",
+      "min": 1,
+      "capacity": 1
+    },
+    {
+      "id": "robe",
+      "name": "法袍",
+      "min": 1,
+      "capacity": 1
+    },
+    {
+      "id": "mount",
+      "name": "座驾",
+      "min": 1,
+      "capacity": 1
+    },
+    {
+      "id": "beast",
+      "name": "上阵灵兽",
+      "min": 1,
+      "capacity": 1
+    },
+    {
+      "id": "spirit",
+      "name": "上阵精怪",
+      "min": 1,
+      "capacity": 1
+    },
+    {
+      "id": "blood",
+      "name": "血脉四位",
+      "min": 4,
+      "capacity": 4
+    }
+  ],
+  "components": [
+    {
+      "id": "burstBlade",
+      "name": "双曜刃",
+      "slots": ["weapon"],
+      "tags": ["连暴"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "crit",
+          "amount": 24
+        },
+        {
+          "op": "add",
+          "target": "combo",
+          "amount": 18
+        }
+      ]
+    },
+    {
+      "id": "burstRobe",
+      "name": "逐日衣",
+      "slots": ["robe"],
+      "tags": ["连暴"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "combo",
+          "amount": 12
+        },
+        {
+          "op": "add",
+          "target": "atk",
+          "amount": 6
+        }
+      ]
+    },
+    {
+      "id": "evadeBlade",
+      "name": "流风扇",
+      "slots": ["weapon"],
+      "tags": ["闪避"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "evade",
+          "amount": 22
+        },
+        {
+          "op": "add",
+          "target": "atk",
+          "amount": 3
+        }
+      ]
+    },
+    {
+      "id": "evadeRobe",
+      "name": "踏雾衣",
+      "slots": ["robe"],
+      "tags": ["闪避"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "evade",
+          "amount": 11
+        },
+        {
+          "op": "add",
+          "target": "life",
+          "amount": 80
+        }
+      ]
+    },
+    {
+      "id": "counterBlade",
+      "name": "镇石锤",
+      "slots": ["weapon"],
+      "tags": ["反击"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "counter",
+          "amount": 35
+        },
+        {
+          "op": "add",
+          "target": "atk",
+          "amount": 7
+        }
+      ]
+    },
+    {
+      "id": "counterRobe",
+      "name": "回锋甲",
+      "slots": ["robe"],
+      "tags": ["反击"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "counter",
+          "amount": 12
+        },
+        {
+          "op": "add",
+          "target": "def",
+          "amount": 8
+        }
+      ]
+    },
+    {
+      "id": "stunBlade",
+      "name": "惊雷杖",
+      "slots": ["weapon"],
+      "tags": ["击晕"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "stun",
+          "amount": 20
+        },
+        {
+          "op": "add",
+          "target": "atk",
+          "amount": 5
+        }
+      ]
+    },
+    {
+      "id": "stunRobe",
+      "name": "鸣雷袍",
+      "slots": ["robe"],
+      "tags": ["击晕"],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "stun",
+          "amount": 8
+        },
+        {
+          "op": "add",
+          "target": "life",
+          "amount": 45
+        }
+      ]
+    },
+    {
+      "id": "resistCounter",
+      "name": "岩舟 · 抗反击",
+      "slots": ["mount"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "antiCounter",
+          "amount": 32
+        }
+      ]
+    },
+    {
+      "id": "resistEvade",
+      "name": "逐风梭 · 抗闪避",
+      "slots": ["mount"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "antiEvade",
+          "amount": 32
+        }
+      ]
+    },
+    {
+      "id": "resistCrit",
+      "name": "玉辇 · 抗暴击",
+      "slots": ["mount"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "antiCrit",
+          "amount": 32
+        }
+      ]
+    },
+    {
+      "id": "resistStun",
+      "name": "雷舟 · 抗击晕",
+      "slots": ["mount"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "antiStun",
+          "amount": 32
+        }
+      ]
+    },
+    {
+      "id": "resistCombo",
+      "name": "孤帆 · 抗连击",
+      "slots": ["mount"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "antiCombo",
+          "amount": 32
+        }
+      ]
+    },
+    {
+      "id": "falcon",
+      "name": "赤羽隼",
+      "slots": ["beast"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "pet",
+          "amount": 85
+        }
+      ]
+    },
+    {
+      "id": "tortoise",
+      "name": "青岩龟",
+      "slots": ["beast"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "pet",
+          "amount": 45
+        },
+        {
+          "op": "add",
+          "target": "def",
+          "amount": 5
+        }
+      ]
+    },
+    {
+      "id": "sage",
+      "name": "回春藤 · 濒危回复",
+      "slots": ["spirit"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "heal",
+          "amount": 18
+        }
+      ]
+    },
+    {
+      "id": "lamp",
+      "name": "追星灯 · 助攻",
+      "slots": ["spirit"],
+      "tags": [],
+      "limit": 1,
+      "cost": 1,
+      "effects": [
+        {
+          "op": "add",
+          "target": "atk",
+          "amount": 8
+        }
+      ]
+    },
+    {
+      "id": "falconMark",
+      "name": "赤羽隼 · 已解锁",
+      "slots": [],
+      "tags": [],
+      "limit": 1,
+      "cost": 0,
+      "collectionOnly": true,
+      "effects": []
+    },
+    {
+      "id": "tortoiseMark",
+      "name": "青岩龟 · 已解锁",
+      "slots": [],
+      "tags": [],
+      "limit": 1,
+      "cost": 0,
+      "collectionOnly": true,
+      "effects": []
+    },
+    {
+      "id": "sageMark",
+      "name": "回春藤 · 已收集",
+      "slots": [],
+      "tags": [],
+      "limit": 1,
+      "cost": 0,
+      "collectionOnly": true,
+      "effects": []
+    },
+    {
+      "id": "lampMark",
+      "name": "追星灯 · 已收集",
+      "slots": [],
+      "tags": [],
+      "limit": 1,
+      "cost": 0,
+      "collectionOnly": true,
+      "effects": []
+    },
+    {
+      "id": "azure",
+      "name": "苍龙灵髓",
+      "slots": ["blood"],
+      "tags": ["灵髓"],
+      "limit": 4,
+      "cost": 1,
+      "effects": []
+    },
+    {
+      "id": "tiger",
+      "name": "白虎灵髓",
+      "slots": ["blood"],
+      "tags": ["灵髓"],
+      "limit": 4,
+      "cost": 1,
+      "effects": []
+    },
+    {
+      "id": "bird",
+      "name": "朱雀灵髓",
+      "slots": ["blood"],
+      "tags": ["灵髓"],
+      "limit": 4,
+      "cost": 1,
+      "effects": []
+    },
+    {
+      "id": "mist",
+      "name": "玄武灵髓",
+      "slots": ["blood"],
+      "tags": ["灵髓"],
+      "limit": 4,
+      "cost": 1,
+      "effects": []
+    }
+  ],
+  "synergies": [
+    {
+      "id": "azureLine",
+      "name": "苍龙血脉",
+      "members": ["azure"],
+      "tags": [],
+      "match": "any",
+      "scope": "selected",
+      "stack": "highest",
+      "duplicates": true,
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "op": "add",
+              "target": "crit",
+              "amount": 6
+            },
+            {
+              "op": "add",
+              "target": "combo",
+              "amount": 5
+            }
+          ]
+        },
+        {
+          "count": 4,
+          "effects": [
+            {
+              "op": "add",
+              "target": "crit",
+              "amount": 15
+            },
+            {
+              "op": "add",
+              "target": "combo",
+              "amount": 12
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tigerLine",
+      "name": "白虎血脉",
+      "members": ["tiger"],
+      "tags": [],
+      "match": "any",
+      "scope": "selected",
+      "stack": "highest",
+      "duplicates": true,
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "op": "add",
+              "target": "counter",
+              "amount": 7
+            }
+          ]
+        },
+        {
+          "count": 4,
+          "effects": [
+            {
+              "op": "add",
+              "target": "counter",
+              "amount": 16
+            },
+            {
+              "op": "add",
+              "target": "atk",
+              "amount": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "birdLine",
+      "name": "朱雀血脉",
+      "members": ["bird"],
+      "tags": [],
+      "match": "any",
+      "scope": "selected",
+      "stack": "highest",
+      "duplicates": true,
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "op": "add",
+              "target": "stun",
+              "amount": 4
+            }
+          ]
+        },
+        {
+          "count": 4,
+          "effects": [
+            {
+              "op": "add",
+              "target": "stun",
+              "amount": 10
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mistLine",
+      "name": "玄武血脉",
+      "members": ["mist"],
+      "tags": [],
+      "match": "any",
+      "scope": "selected",
+      "stack": "highest",
+      "duplicates": true,
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "op": "add",
+              "target": "evade",
+              "amount": 5
+            }
+          ]
+        },
+        {
+          "count": 4,
+          "effects": [
+            {
+              "op": "add",
+              "target": "evade",
+              "amount": 10
+            },
+            {
+              "op": "add",
+              "target": "life",
+              "amount": 40
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "spiritSeal",
+      "name": "灵兽图鉴 · 羽岩相守",
+      "members": ["falconMark", "tortoiseMark"],
+      "tags": [],
+      "match": "any",
+      "scope": "collection",
+      "stack": "highest",
+      "duplicates": false,
+      "tiers": [
+        {
+          "count": 2,
+          "effects": [
+            {
+              "op": "add",
+              "target": "atk",
+              "amount": 6
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vineBonus",
+      "name": "精怪图鉴 · 藤息",
+      "members": ["sageMark"],
+      "tags": [],
+      "match": "any",
+      "scope": "collection",
+      "stack": "highest",
+      "duplicates": false,
+      "tiers": [
+        {
+          "count": 1,
+          "effects": [
+            {
+              "op": "add",
+              "target": "life",
+              "amount": 65
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lampBonus",
+      "name": "精怪图鉴 · 星火",
+      "members": ["lampMark"],
+      "tags": [],
+      "match": "any",
+      "scope": "collection",
+      "stack": "highest",
+      "duplicates": false,
+      "tiers": [
+        {
+          "count": 1,
+          "effects": [
+            {
+              "op": "add",
+              "target": "atk",
+              "amount": 4
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "burst",
+      "name": "连暴流",
+      "tags": ["连暴"],
+      "match": "any",
+      "min": 2
+    },
+    {
+      "id": "evade",
+      "name": "闪避流",
+      "tags": ["闪避"],
+      "match": "any",
+      "min": 2
+    },
+    {
+      "id": "counter",
+      "name": "反击流",
+      "tags": ["反击"],
+      "match": "any",
+      "min": 2
+    },
+    {
+      "id": "stun",
+      "name": "击晕流",
+      "tags": ["击晕"],
+      "match": "any",
+      "min": 2
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "burst1",
+      "name": "连暴 · 苍龙试配",
+      "picks": {
+        "weapon": ["burstBlade"],
+        "robe": ["burstRobe"],
+        "mount": ["resistCounter"],
+        "beast": ["falcon"],
+        "spirit": ["lamp"],
+        "blood": ["azure", "azure", "azure", "tiger"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    },
+    {
+      "id": "evade1",
+      "name": "闪避 · 四玄武",
+      "picks": {
+        "weapon": ["evadeBlade"],
+        "robe": ["evadeRobe"],
+        "mount": ["resistCrit"],
+        "beast": ["tortoise"],
+        "spirit": ["sage"],
+        "blood": ["mist", "mist", "mist", "mist"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    },
+    {
+      "id": "counter1",
+      "name": "反击 · 四白虎",
+      "picks": {
+        "weapon": ["counterBlade"],
+        "robe": ["counterRobe"],
+        "mount": ["resistCombo"],
+        "beast": ["tortoise"],
+        "spirit": ["sage"],
+        "blood": ["tiger", "tiger", "tiger", "tiger"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    },
+    {
+      "id": "stun1",
+      "name": "击晕 · 四朱雀",
+      "picks": {
+        "weapon": ["stunBlade"],
+        "robe": ["stunRobe"],
+        "mount": ["resistCounter"],
+        "beast": ["falcon"],
+        "spirit": ["lamp"],
+        "blood": ["bird", "bird", "bird", "bird"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    },
+    {
+      "id": "burst2",
+      "name": "连暴 · 追风四龙",
+      "picks": {
+        "weapon": ["burstBlade"],
+        "robe": ["burstRobe"],
+        "mount": ["resistEvade"],
+        "beast": ["tortoise"],
+        "spirit": ["sage"],
+        "blood": ["azure", "azure", "azure", "azure"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    },
+    {
+      "id": "evade2",
+      "name": "闪避 · 抗晕",
+      "picks": {
+        "weapon": ["evadeBlade"],
+        "robe": ["evadeRobe"],
+        "mount": ["resistStun"],
+        "beast": ["falcon"],
+        "spirit": ["lamp"],
+        "blood": ["mist", "mist", "mist", "bird"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    },
+    {
+      "id": "counter2",
+      "name": "反击 · 破闪",
+      "picks": {
+        "weapon": ["counterBlade"],
+        "robe": ["counterRobe"],
+        "mount": ["resistEvade"],
+        "beast": ["falcon"],
+        "spirit": ["lamp"],
+        "blood": ["tiger", "tiger", "tiger", "azure"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    },
+    {
+      "id": "stun2",
+      "name": "击晕 · 续战",
+      "picks": {
+        "weapon": ["stunBlade"],
+        "robe": ["stunRobe"],
+        "mount": ["resistCrit"],
+        "beast": ["tortoise"],
+        "spirit": ["sage"],
+        "blood": ["bird", "bird", "bird", "tiger"]
+      },
+      "owned": ["falconMark", "tortoiseMark", "sageMark", "lampMark"]
+    }
+  ],
+  "active": "burst1",
+  "budget": 9,
+  "score": "atk*(1+crit*0.006)*(1+combo*0.007)+life/20+def+evade+counter*0.7+stun",
+  "settings": {
+    "seed": 2026,
+    "runs": 128,
+    "limit": 10000,
+    "top": 8,
+    "alertRate": 0.7,
+    "alertFactor": 8,
+    "locked": ["weapon", "robe", "beast", "spirit"]
+  },
+  "bindings": {
+    "process": "duel",
+    "self": {
+      "atkA": "atk",
+      "defA": "def",
+      "lifeA": "life",
+      "critA": "crit",
+      "comboA": "combo",
+      "antiEvadeA": "antiEvade",
+      "evadeA": "evade",
+      "counterA": "counter",
+      "stunA": "stun",
+      "antiCritA": "antiCrit",
+      "antiComboA": "antiCombo",
+      "antiCounterA": "antiCounter",
+      "antiStunA": "antiStun",
+      "petA": "pet",
+      "healA": "heal"
+    },
+    "other": {
+      "atkB": "atk",
+      "defB": "def",
+      "lifeB": "life",
+      "critB": "crit",
+      "comboB": "combo",
+      "antiEvadeB": "antiEvade",
+      "evadeB": "evade",
+      "counterB": "counter",
+      "stunB": "stun",
+      "antiCritB": "antiCrit",
+      "antiComboB": "antiCombo",
+      "antiCounterB": "antiCounter",
+      "antiStunB": "antiStun",
+      "petB": "pet",
+      "healB": "heal"
+    },
+    "draw": "hpA==hpB"
+  }
+}
